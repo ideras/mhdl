@@ -1,0 +1,9 @@
+// expect: E031  bits 15..0 of 'r' are never driven
+//   mhdl check examples/checks/e031_no_driver.hdl
+chip NoDriver {
+    in  a[16];
+    out r[32];
+    impl {
+        r[31..16] <- a;
+    }
+}

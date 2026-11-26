@@ -1,0 +1,11 @@
+// expect: E040  loop: a -> b -> a
+// Two inverters feeding each other: a combinational loop with no chip that
+// samples at the edge.
+//   mhdl check examples/checks/e040_gate_loop.hdl
+chip GateLoop {
+    out y;
+    impl {
+        Not a(x <- y, y -> p);
+        Not b(x <- p, y -> y);
+    }
+}

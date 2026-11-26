@@ -1,0 +1,61 @@
+// Gates built only from Nand, the first lab of the course.
+//
+//   mhdl check examples/core/gates.hdl --lib core --allow Nand
+//
+// In a lab these chips would be called Not, And, Or, Xor and Mux, and would
+// replace the built-ins (warning W003). Here their names start with "Nand"
+// so that gates_bench.hdl can compare them with the built-ins.
+
+chip NandNot<N = 1> {
+    in  a[N];
+    out y[N];
+    impl {
+        Nand<N> n(a <- a, b <- a, y -> y);
+    }
+}
+
+chip NandAnd<N = 1> {
+    in  a[N], b[N];
+    out y[N];
+    impl {
+        Nand<N>    n(a <- a, b <- b, y -> t);
+        NandNot<N> inv(a <- t, y -> y);
+    }
+}
+
+chip NandOr<N = 1> {
+    in  a[N], b[N];
+    out y[N];
+    impl {
+        NandNot<N> invA(a <- a, y -> notA);
+        NandNot<N> invB(a <- b, y -> notB);
+        Nand<N>    n(a <- notA, b <- notB, y -> y);
+    }
+}
+
+chip NandXor<N = 1> {
+    in  a[N], b[N];
+    out y[N];
+    impl {
+        Nand<N> n1(a <- a, b <- b, y -> t);
+        Nand<N> n2(a <- a, b <- t, y -> u);
+        Nand<N> n3(a <- t, b <- b, y -> v);
+        Nand<N> n4(a <- u, b <- v, y -> y);
+    }
+}
+
+// y = sel ? b : a. The 1-bit sel is fanned out to N bits with a for loop.
+chip NandMux<N = 1> {
+    in  a[N], b[N], sel;
+    out y[N];
+    impl {
+        wire s[N];
+        for i = 0 .. N-1 {
+            s[i] <- sel;
+        }
+        NandNot<N> invS(a <- s, y -> notS);
+        NandAnd<N> keepA(a <- a, b <- notS, y -> fromA);
+        NandAnd<N> keepB(a <- b, b <- s, y -> fromB);
+        NandOr<N>  join(a <- fromA, b <- fromB, y -> y);
+    }
+}

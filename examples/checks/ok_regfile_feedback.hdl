@@ -1,0 +1,15 @@
+// expect: ok
+// The partner of e040_regfile_loop.hdl. rd1 feeds wd through an adder, but wd
+// is sampled at the edge, so there is no combinational loop: every cycle,
+// register $t0 grows by one.
+//   mhdl check examples/checks/ok_regfile_feedback.hdl
+//   mhdl run   examples/checks/ok_regfile_feedback.hdl --top RegFeedback \
+//       --until top.t0==4 --table --changes
+chip RegFeedback {
+    out t0[32];
+    impl {
+        RegFile<32, 32> rf(ra1 <- 5'd8, ra2 <- 5'd0, wa <- 5'd8, wd <- next, we <- true,
+                           rd1 -> t0, rd2 -> _);
+        Add<32> inc(a <- t0, b <- '0, cin <- true, sum -> next, cout -> _);
+    }
+}

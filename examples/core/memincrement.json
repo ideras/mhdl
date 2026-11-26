@@ -1,0 +1,14 @@
+{
+  "kind": "chip",
+  "top": "MemIncrement",
+  "files": ["memories.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "cell 3 starts at 0",               "set": { "addr": 3 }, "expect": { "value": 0 }, "tick": 1 },
+    { "name": "one edge: 1",                      "set": { "addr": 3 }, "expect": { "value": 1 }, "tick": 2 },
+    { "name": "two more edges: 3",                "set": { "addr": 3 }, "expect": { "value": 3 } },
+    { "name": "other cells are untouched",        "set": { "addr": 5 }, "expect": { "value": 0 }, "tick": 1 },
+    { "name": "cell 5 grew, cell 3 kept its value", "set": { "addr": 3 }, "expect": { "value": 3 } },
+    { "name": "cell 5 is 1",                      "set": { "addr": 5 }, "expect": { "value": 1 } }
+  ]
+}

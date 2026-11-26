@@ -1,0 +1,215 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Mini-HDL",
+  "scopeName": "source.mhdl",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#chip-declaration"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#compile-time-values"
+    },
+    {
+      "include": "#literals"
+    },
+    {
+      "include": "#arrows"
+    },
+    {
+      "include": "#range"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#builtin-chips"
+    },
+    {
+      "include": "#functions"
+    },
+    {
+      "include": "#discard"
+    },
+    {
+      "include": "#pin-name"
+    },
+    {
+      "include": "#instance-type"
+    },
+    {
+      "include": "#brackets"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.mhdl",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.mhdl",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "chip-declaration": {
+      "match": "\\b(chip)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.chip.mhdl"
+        },
+        "2": {
+          "name": "entity.name.type.chip.mhdl"
+        }
+      }
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.mhdl",
+          "match": "\\b(for|if|else)\\b"
+        },
+        {
+          "name": "storage.type.port.mhdl",
+          "match": "\\b(in|out|wire|const)\\b"
+        },
+        {
+          "name": "keyword.other.mhdl",
+          "match": "\\b(impl|probe)\\b"
+        },
+        {
+          "name": "constant.language.boolean.mhdl",
+          "match": "\\b(true|false)\\b"
+        }
+      ]
+    },
+    "literals": {
+      "patterns": [
+        {
+          "name": "constant.numeric.sized.mhdl",
+          "match": "\\b\\d+'[bBdDhH][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.fill.mhdl",
+          "match": "(?<![A-Za-z0-9_])'[01]\\b"
+        },
+        {
+          "name": "constant.numeric.hex.mhdl",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.mhdl",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.mhdl",
+          "match": "\\b\\d[0-9_]*\\b"
+        }
+      ]
+    },
+    "arrows": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.input.mhdl",
+          "match": "<-"
+        },
+        {
+          "name": "keyword.operator.arrow.output.mhdl",
+          "match": "->"
+        }
+      ]
+    },
+    "range": {
+      "name": "keyword.operator.range.mhdl",
+      "match": "\\.\\."
+    },
+    "operators": {
+      "name": "keyword.operator.mhdl",
+      "match": "<<|>>|==|!=|<=|>=|&&|\\|\\||[+\\-*/%=]"
+    },
+    "builtin-chips": {
+      "name": "support.class.builtin.mhdl",
+      "match": "\\b(Nand|Not|And|Or|Xor|Nor|OrReduce|AndReduce|Eq|Mux|Mux4|Decoder|Add|SignExt|ZeroExt|ShiftL|DFF|Reg|ROM|RAM|InstrMem|DataMem|RegFile|ALU|Split|Merge|HalfAdder|FullAdder|ALUControl|MipsControl)\\b"
+    },
+    "functions": {
+      "name": "support.function.mhdl",
+      "match": "\\b(clog2)\\b(?=\\s*\\()"
+    },
+    "discard": {
+      "name": "variable.language.discard.mhdl",
+      "match": "(?<![A-Za-z0-9_])_(?![A-Za-z0-9_])"
+    },
+    "pin-name": {
+      "name": "variable.parameter.pin.mhdl",
+      "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*(<-|->))"
+    },
+    "instance-type": {
+      "name": "entity.name.type.mhdl",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b(?=\\s*[<(]|\\s+[A-Za-z_])"
+    },
+    "brackets": {
+      "name": "punctuation.definition.bracket.mhdl",
+      "match": "[<>]"
+    },
+    "compile-time-values": {
+      "patterns": [
+        {
+          "name": "meta.compile-time-value.mhdl",
+          "begin": "(\\$\\{)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.variable.begin.mhdl"
+            },
+            "2": {
+              "name": "variable.other.constant.mhdl"
+            }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.variable.end.mhdl"
+            }
+          },
+          "patterns": [
+            {
+              "name": "punctuation.separator.width.mhdl",
+              "match": ":"
+            },
+            {
+              "include": "#functions"
+            },
+            {
+              "include": "#literals"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "name": "variable.other.constant.mhdl",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b"
+            }
+          ]
+        },
+        {
+          "match": "(\\$)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.variable.mhdl"
+            },
+            "2": {
+              "name": "variable.other.constant.mhdl"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

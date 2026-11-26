@@ -1,0 +1,76 @@
+// Reference control unit for the single-cycle CPU, written in MHDL from core
+// chips only (Eq, OrReduce, Mux4). These are the candidates for std/mips.hdl.
+//
+//   mhdl test --spec examples/mips/control.json
+
+// The textbook two-level ALU decode.
+//   aluOp 00: ADD (lw, sw, addi)   01: SUB (beq)   10: from funct (R-type)
+chip ALUControl {
+    in  aluOp[2], funct[6];
+    out aluCtl[4];
+    impl {
+        Eq<6> fAdd(a <- funct, b <- 6'h20, y -> isAdd);
+        Eq<6> fAddu(a <- funct, b <- 6'h21, y -> isAddu);
+        Eq<6> fSub(a <- funct, b <- 6'h22, y -> isSub);
+        Eq<6> fSubu(a <- funct, b <- 6'h23, y -> isSubu);
+        Eq<6> fOr(a <- funct, b <- 6'h25, y -> isOr);
+        Eq<6> fXor(a <- funct, b <- 6'h26, y -> isXor);
+        Eq<6> fNor(a <- funct, b <- 6'h27, y -> isNor);
+        Eq<6> fSlt(a <- funct, b <- 6'h2A, y -> isSlt);
+        Eq<6> fSltu(a <- funct, b <- 6'h2B, y -> isSltu);
+        Eq<6> fSll(a <- funct, b <- 6'h00, y -> isSll);
+        Eq<6> fSrl(a <- funct, b <- 6'h02, y -> isSrl);
+        Eq<6> fSra(a <- funct, b <- 6'h03, y -> isSra);
+        // and (0x24), and any funct not listed, gives 0000: the ALU's AND.
+
+        // Each bit of the ALU code is the OR of the functions that set it:
+        //   and 0000  or 0001  add 0010  xor 0011  sll 0100  srl 0101
+        //   sub 0110  slt 0111  sltu 1000  sra 1001  nor 1100
+        wire b0[5], b1[6], b2[6], b3[3];
+        b0[0] <- isOr;   b0[1] <- isXor;  b0[2] <- isSrl;  b0[3] <- isSlt;  b0[4] <- isSra;
+        b1[0] <- isAdd;  b1[1] <- isAddu; b1[2] <- isXor;  b1[3] <- isSub;  b1[4] <- isSubu; b1[5] <- isSlt;
+        b2[0] <- isSll;  b2[1] <- isSrl;  b2[2] <- isSub;  b2[3] <- isSubu; b2[4] <- isSlt;  b2[5] <- isNor;
+        b3[0] <- isSltu; b3[1] <- isSra;  b3[2] <- isNor;
+
+        wire byFunct[4];
+        OrReduce<5> r0(x <- b0, y -> byFunct[0]);
+        OrReduce<6> r1(x <- b1, y -> byFunct[1]);
+        OrReduce<6> r2(x <- b2, y -> byFunct[2]);
+        OrReduce<3> r3(x <- b3, y -> byFunct[3]);
+
+        Mux4<4> pick(a <- 4'b0010, b <- 4'b0110, c <- byFunct, d <- 4'b0000,
+                     sel <- aluOp, y -> aluCtl);
+    }
+}
+
+// Decodes op and funct for add, addu, sub, subu, and, or, xor, nor, slt,
+// sltu, sll, srl, sra, addi, lw, sw and beq. Any other op, including lui
+// (an exercise), leaves every control signal at 0, so the instruction does
+// nothing but advance the PC.
+chip MipsControl {
+    in  op[6], funct[6];
+    out regDst, aluSrc, memToReg, regWrite, memWrite, branch, aluCtl[4];
+    impl {
+        Eq<6> dR(a <- op, b <- 6'h00, y -> isR);
+        Eq<6> dAddi(a <- op, b <- 6'h08, y -> isAddi);
+        Eq<6> dLw(a <- op, b <- 6'h23, y -> isLw);
+        Eq<6> dSw(a <- op, b <- 6'h2B, y -> isSw);
+        Eq<6> dBeq(a <- op, b <- 6'h04, y -> isBeq);
+
+        regDst   <- isR;
+        memToReg <- isLw;
+        memWrite <- isSw;
+        branch   <- isBeq;
+
+        wire immSrc[3], writes[3];
+        immSrc[0] <- isAddi;  immSrc[1] <- isLw;    immSrc[2] <- isSw;
+        writes[0] <- isR;     writes[1] <- isAddi;  writes[2] <- isLw;
+        OrReduce<3> src(x <- immSrc, y -> aluSrc);
+        OrReduce<3> wr(x <- writes, y -> regWrite);
+
+        wire aluOp[2];
+        aluOp[1] <- isR;
+        aluOp[0] <- isBeq;
+        ALUControl actl(aluOp <- aluOp, funct <- funct, aluCtl -> aluCtl);
+    }
+}

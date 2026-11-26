@@ -1,0 +1,11 @@
+// expect: E020  width mismatch on pin 'b' of Eq<8>: expected 8 bits, got 4 ('${LIMIT:4}')
+// With an explicit width, a compile-time value must match the pin exactly,
+// like a sized literal.
+//   mhdl check examples/checks/e020_value_width.hdl
+chip ValueWidth<LIMIT = 10> {
+    in  x[8];
+    out hit;
+    impl {
+        Eq<8> eq(a <- x, b <- ${LIMIT:4}, y -> hit);
+    }
+}

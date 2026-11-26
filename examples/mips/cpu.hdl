@@ -1,0 +1,52 @@
+// The single-cycle MIPS32 datapath from the worked example of the language
+// spec, unchanged. It uses every chip of the mips library (InstrMem, DataMem,
+// RegFile, ALU) and the MipsControl of control.hdl.
+//
+//   mhdl test --spec examples/mips/sum.json
+//
+// The write-back path wb -> rf.wd -> ... -> rf.rd1 -> alu -> dmem -> wbMux -> wb
+// is not a combinational loop, because wd is sampled at the edge. The
+// checker must accept this file.
+//
+// The datapath has no lui (an exercise), so a program cannot build the address
+// 0x10010000 by itself. Every test presets $gp with the base of DataMem:
+// "init" in a spec, --set 'top.rf.r[$gp]=0x10010000', or programs/regs.hex.
+
+chip Cpu {
+    out pc_out[32];
+    impl {
+        // ---- fetch ----
+        wire pc[32], pc4[32], pcNext[32], inst[32];
+        Reg<32, 0x00400000>        pcReg(d <- pcNext, we <- true, q -> pc);
+        InstrMem<1024, 0x00400000> imem(addr <- pc, instr -> inst);
+        Add<32>                    pcInc(a <- pc, b <- 32'd4, cin <- false, sum -> pc4, cout -> _);
+        pc_out <- pc;
+
+        // ---- decode ----
+        Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
+        MipsControl ctl(op <- op, funct <- funct,
+                        regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
+                        regWrite -> regWrite, memWrite -> memWrite, branch -> branch,
+                        aluCtl -> aluCtl);
+        Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
+        RegFile<32, 32> rf(ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
+                           rd1 -> rd1, rd2 -> rd2);
+        SignExt<16, 32> sx(x <- inst[15..0], y -> imm32);
+
+        // ---- execute ----
+        Mux<32> srcB(a <- rd2, b <- imm32, sel <- aluSrc, y -> aluB);
+        ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
+
+        // ---- memory and write-back ----
+        DataMem<1024, 0x10010000> dmem(addr <- aluY, wd <- rd2, we <- memWrite, rd -> memData);
+        Mux<32>                   wbMux(a <- aluY, b <- memData, sel <- memToReg, y -> wb);
+
+        // ---- next PC ----
+        And           takeBr(a <- branch, b <- zero, y -> take);
+        ShiftL<32, 2> brShift(x <- imm32, y -> brOff);
+        Add<32>       brAdd(a <- pc4, b <- brOff, cin <- false, sum -> brTarget, cout -> _);
+        Mux<32>       pcMux(a <- pc4, b <- brTarget, sel <- take, y -> pcNext);
+
+        probe pc, inst, aluY, regWrite;
+    }
+}

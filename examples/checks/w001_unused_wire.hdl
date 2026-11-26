@@ -1,0 +1,12 @@
+// expect: W001  wire 'spare' is never used
+// Also used with w003_shadow.hdl to show that -Wno-W003 hides only W003.
+//   mhdl check examples/checks/w001_unused_wire.hdl
+chip UnusedWire {
+    in  a, b;
+    out y;
+    impl {
+        wire spare;
+        And g(a <- a, b <- b, y -> y);
+        Or  h(a <- a, b <- b, y -> spare);
+    }
+}

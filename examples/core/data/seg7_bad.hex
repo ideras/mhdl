@@ -1,0 +1,5 @@
+// Like seg7.hex, but the third value is 8 bits wide and the ROM's cells are 7.
+// Loading it is an error (exit code 4) and leaves the ROM unchanged.
+0x3F
+0x06
+0xDB    # bit 7 set: does not fit in a 7-bit cell

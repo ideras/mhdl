@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Runs every example and compares the exit code, and for diagnostics the
+# error or warning code, with what the language spec requires. Run it from
+# the repository root once mhdl is built:
+#
+#   MHDL=./mhdl examples/run_examples.sh
+set -u
+MHDL=${MHDL:-mhdl}
+pass=0
+fail=0
+
+# expect EXIT [CODE | !CODE] -- MHDL_ARGS...
+# CODE must appear in the output as [CODE]; !CODE must not appear.
+expect() {
+    local want=$1 code=""
+    shift
+    if [[ $1 != -- ]]; then code=$1; shift; fi
+    shift
+    local out got seen=1
+    out=$("$MHDL" "$@" 2>&1)
+    got=$?
+    if [[ $code == !* ]]; then
+        [[ $out != *"[${code#!}]"* ]] || seen=0
+    elif [[ -n $code ]]; then
+        [[ $out == *"[$code]"* ]] || seen=0
+    fi
+    if [[ $got -eq $want && $seen -eq 1 ]]; then
+        pass=$((pass + 1)); echo "PASS  mhdl $*"
+    else
+        fail=$((fail + 1)); echo "FAIL  mhdl $*  (exit $got, want $want${code:+ with $code})"
+        echo "$out" | sed 's/^/      /' | head -20
+    fi
+}
+
+C=examples/core
+M=examples/mips
+CPU="$M/cpu.hdl $M/control.hdl"
+
+echo "== core"
+expect 0      -- check $C/gates.hdl --lib core --allow Nand
+expect 2 E060 -- check $C/gates.hdl $C/gates_bench.hdl --lib core --allow Nand
+for spec in gates adders parts counter shiftreg countto sevenseg memincrement; do
+    expect 0  -- test --spec $C/$spec.json
+done
+# --set on a top input, --cycles 0 to settle a combinational chip once
+expect 0      -- run $C/memories.hdl --lib core --top SevenSeg --load top.table=$C/data/seg7.hex --set digit=0xA --cycles 0
+# a value wider than the ROM's 7-bit cells
+expect 4      -- run $C/memories.hdl --lib core --top SevenSeg --load top.table=$C/data/seg7_bad.hex --cycles 0
+# --rom matches no memory: MemIncrement has only a RAM
+expect 4      -- run $C/memories.hdl --lib core --top MemIncrement --rom $C/data/seg7.hex
+
+echo "== mips"
+for spec in control alu regfile sum aluops arraysum; do
+    expect 0  -- test --spec $M/$spec.json
+done
+expect 0      -- run $CPU --top Cpu --rom $M/programs/sum.hex --load top.rf=$M/programs/regs.hex --dump-regs
+# the same preset on the command line; the quotes keep $gp and [ ] from the shell
+expect 0      -- run $CPU --top Cpu --rom $M/programs/arraysum.hex --ram $M/programs/arraysum-data.hex \
+                     --set 'top.rf.r[$gp]=0x10010000' --dump-mem 0x10010000:6
+expect 4      -- run $CPU --top Cpu --rom $M/programs/sum.hex --load top.nothing=$M/programs/regs.hex
+expect 2 E010 -- check $CPU --lib core
+
+echo "== checks"
+for f in examples/checks/*.hdl; do
+    want=$(sed -n 's|^// expect: \([A-Za-z0-9]*\).*|\1|p' "$f" | head -1)
+    case $want in
+        ok) expect 0 -- check "$f" ;;
+        W*) expect 0 "$want" -- check "$f" ;;
+        *)  expect 2 "$want" -- check "$f" ;;
+    esac
+done
+expect 0      -- run examples/checks/ok_regfile_feedback.hdl --top RegFeedback --until 'top.t0==4'
+
+echo "== hiding warnings"
+WARN="examples/checks/w003_shadow.hdl examples/checks/w001_unused_wire.hdl"
+expect 0 W003   -- check $WARN
+expect 0 W001   -- check $WARN
+expect 0 '!W003' -- check $WARN -Wno-W003
+expect 0 W001   -- check $WARN -Wno-W003
+expect 0 '!W001' -- check $WARN -Wnone
+expect 0 '!W003' -- check $WARN -Wnone
+
+echo "== $pass passed, $fail failed"
+[[ $fail -eq 0 ]]

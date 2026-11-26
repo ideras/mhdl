@@ -1,0 +1,13 @@
+{
+  "kind": "chip",
+  "top": "AdderCheck<8>",
+  "files": ["adders.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "1 + 2",            "set": { "a": "0x01", "b": "0x02", "cin": 0 }, "expect": { "sum": "0x03", "cout": 0, "any": 1, "ok": 1 } },
+    { "name": "carry out",        "set": { "a": "0xFF", "b": "0x01", "cin": 0 }, "expect": { "sum": "0x00", "cout": 1, "any": 0, "ok": 1 } },
+    { "name": "carry in",         "set": { "a": "0x7F", "b": "0x01", "cin": 1 }, "expect": { "sum": "0x81", "cout": 0, "any": 1, "ok": 1 } },
+    { "name": "carry through all", "set": { "a": "0xAA", "b": "0x55", "cin": 1 }, "expect": { "sum": "0x00", "cout": 1, "any": 0, "ok": 1 } },
+    { "name": "zero",             "set": { "a": "0x00", "b": "0x00", "cin": 0 }, "expect": { "sum": "0x00", "cout": 0, "any": 0, "ok": 1 } }
+  ]
+}

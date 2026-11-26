@@ -1,0 +1,11 @@
+// expect: ok
+// A loop through a Reg is legal: both of its inputs are sampled at the edge.
+// This is the shape of every counter and of the PC.
+//   mhdl check examples/checks/ok_reg_feedback.hdl --lib core
+chip Toggle {
+    out q;
+    impl {
+        Reg<1> r(d <- nq, we <- true, q -> q);
+        Not    inv(x <- q, y -> nq);
+    }
+}

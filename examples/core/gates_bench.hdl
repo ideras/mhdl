@@ -1,0 +1,31 @@
+// Runs the Nand-built gates of gates.hdl next to the built-in gates of core,
+// on 4-bit buses. With a = 0b0011 and b = 0b0101 one vector covers a whole
+// truth table, one row per bit.
+//
+//   mhdl test --spec examples/core/gates.json
+//
+// This file uses built-in gates, so adding it to the --allow Nand check of
+// gates.hdl must fail with E060.
+
+chip GateBench {
+    in  a[4], b[4], sel;
+    out notN[4], andN[4], orN[4], xorN[4], muxN[4];
+    out notB[4], andB[4], orB[4], xorB[4], norB[4], nandB[4], muxB[4];
+    impl {
+        // Built from Nand (gates.hdl)
+        NandNot<4> nNot(a <- a, y -> notN);
+        NandAnd<4> nAnd(a <- a, b <- b, y -> andN);
+        NandOr<4>  nOr(a <- a, b <- b, y -> orN);
+        NandXor<4> nXor(a <- a, b <- b, y -> xorN);
+        NandMux<4> nMux(a <- a, b <- b, sel <- sel, y -> muxN);
+
+        // Built-in gates of core
+        Not<4>  bNot(x <- a, y -> notB);
+        And<4>  bAnd(a <- a, b <- b, y -> andB);
+        Or<4>   bOr(a <- a, b <- b, y -> orB);
+        Xor<4>  bXor(a <- a, b <- b, y -> xorB);
+        Nor<4>  bNor(a <- a, b <- b, y -> norB);
+        Nand<4> bNand(a <- a, b <- b, y -> nandB);
+        Mux<4>  bMux(a <- a, b <- b, sel <- sel, y -> muxB);
+    }
+}

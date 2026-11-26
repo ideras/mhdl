@@ -1,0 +1,19 @@
+{
+  "kind": "chip",
+  "top": "ALU<32>",
+  "vectors": [
+    { "name": "AND",            "set": { "a": "0xF0F0F0F0", "b": "0x0FF00FF0", "shamt": 0,  "op": "0x0" }, "expect": { "y": "0x00F000F0", "zero": 0 } },
+    { "name": "OR",             "set": { "a": "0xF0F0F0F0", "b": "0x0FF00FF0", "shamt": 0,  "op": "0x1" }, "expect": { "y": "0xFFF0FFF0", "zero": 0 } },
+    { "name": "ADD wraps",      "set": { "a": "0xFFFFFFFF", "b": "0x00000001", "shamt": 0,  "op": "0x2" }, "expect": { "y": "0x00000000", "zero": 1 } },
+    { "name": "XOR",            "set": { "a": "0xF0F0F0F0", "b": "0x0FF00FF0", "shamt": 0,  "op": "0x3" }, "expect": { "y": "0xFF00FF00", "zero": 0 } },
+    { "name": "SLL shifts b",   "set": { "a": "0x12345678", "b": "0x00000001", "shamt": 31, "op": "0x4" }, "expect": { "y": "0x80000000", "zero": 0 } },
+    { "name": "SRL zero fill",  "set": { "a": "0x12345678", "b": "0x80000000", "shamt": 4,  "op": "0x5" }, "expect": { "y": "0x08000000", "zero": 0 } },
+    { "name": "SUB equal",      "set": { "a": "0x00000005", "b": "0x00000005", "shamt": 0,  "op": "0x6" }, "expect": { "y": "0x00000000", "zero": 1 } },
+    { "name": "SUB negative",   "set": { "a": "0x00000003", "b": "0x00000005", "shamt": 0,  "op": "0x6" }, "expect": { "y": "0xFFFFFFFE", "zero": 0 } },
+    { "name": "SLT signed",     "set": { "a": "0xFFFFFFFF", "b": "0x00000001", "shamt": 0,  "op": "0x7" }, "expect": { "y": "0x00000001", "zero": 0 } },
+    { "name": "SLTU unsigned",  "set": { "a": "0xFFFFFFFF", "b": "0x00000001", "shamt": 0,  "op": "0x8" }, "expect": { "y": "0x00000000", "zero": 1 } },
+    { "name": "SRA sign fill",  "set": { "a": "0x12345678", "b": "0x80000000", "shamt": 4,  "op": "0x9" }, "expect": { "y": "0xF8000000", "zero": 0 } },
+    { "name": "NOR",            "set": { "a": "0xF0F0F0F0", "b": "0x0FF00FF0", "shamt": 0,  "op": "0xC" }, "expect": { "y": "0x000F000F", "zero": 0 } },
+    { "name": "reserved op",    "set": { "a": "0x00000001", "b": "0x00000002", "shamt": 0,  "op": "0xA" }, "expect": { "y": "0x00000000", "zero": 1 } }
+  ]
+}

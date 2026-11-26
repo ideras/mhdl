@@ -1,0 +1,78 @@
+// Adders from gates, a recursive generic chip, and a check of both against the
+// built-in Add.
+//
+//   mhdl test --spec examples/core/adders.json
+
+chip HalfAdder {
+    in  a, b;
+    out sum, carry;
+    impl {
+        Xor x(a <- a, b <- b, y -> sum);
+        And c(a <- a, b <- b, y -> carry);
+    }
+}
+
+chip FullAdder {
+    in  a, b, cin;
+    out sum, cout;
+    impl {
+        HalfAdder h1(a <- a, b <- b, sum -> s1, carry -> c1);
+        HalfAdder h2(a <- s1, b <- cin, sum -> sum, carry -> c2);
+        Or        o(a <- c1, b <- c2, y -> cout);
+    }
+}
+
+// The example from the Generics section of the language spec: for, if, and
+// instance labels indexed by the loop variable.
+chip RippleAdder<N = 32> {
+    in  a[N], b[N], cin;
+    out sum[N], cout;
+    impl {
+        wire c[N];
+        for i = 0 .. N-1 {
+            if (i == 0) {
+                FullAdder fa[i](a <- a[i], b <- b[i], cin <- cin,
+                                sum -> sum[i], cout -> c[i]);
+            } else {
+                FullAdder fa[i](a <- a[i], b <- b[i], cin <- c[i-1],
+                                sum -> sum[i], cout -> c[i]);
+            }
+        }
+        cout <- c[N-1];
+    }
+}
+
+// OR of all bits, as a tree of halves. The chip instantiates itself, and the
+// if stops the recursion.
+chip OrTree<N> {
+    in  x[N];
+    out y;
+    impl {
+        if (N == 1) {
+            y <- x[0];
+        } else {
+            const H = N / 2;
+            OrTree<H>     lo(x <- x[H-1..0], y -> yLo);
+            OrTree<N - H> hi(x <- x[N-1..H], y -> yHi);
+            Or            o(a <- yLo, b <- yHi, y -> y);
+        }
+    }
+}
+
+// Runs the gate-level chips next to the built-ins. ok is 1 when they agree.
+chip AdderCheck<N = 32> {
+    in  a[N], b[N], cin;
+    out sum[N], cout, any, ok;
+    impl {
+        RippleAdder<N> ripple(a <- a, b <- b, cin <- cin, sum -> sum, cout -> cout);
+        Add<N>         add(a <- a, b <- b, cin <- cin, sum -> refSum, cout -> refCout);
+        OrTree<N>      tree(x <- sum, y -> any);
+        OrReduce<N>    reduce(x <- sum, y -> refAny);
+
+        wire same[3];
+        Eq<N> eqSum(a <- sum, b <- refSum, y -> same[0]);
+        Eq<1> eqCout(a <- cout, b <- refCout, y -> same[1]);
+        Eq<1> eqAny(a <- any, b <- refAny, y -> same[2]);
+        AndReduce<3> all(x <- same, y -> ok);
+    }
+}

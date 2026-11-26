@@ -1,0 +1,12 @@
+// expect: W003  chip 'Not' in w003_shadow.hdl replaces the built-in Not
+// The first example of the language spec. A user chip may replace a built-in
+// one; the warning does not change the exit code, so this check exits with 0.
+//   mhdl check examples/checks/w003_shadow.hdl
+//   mhdl check examples/checks/w003_shadow.hdl -Wno-W003    (no warning)
+chip Not {
+    in  a;
+    out y;
+    impl {
+        Nand(a <- a, b <- a, y -> y);
+    }
+}

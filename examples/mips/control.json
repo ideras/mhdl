@@ -1,0 +1,27 @@
+{
+  "kind": "chip",
+  "top": "MipsControl",
+  "files": ["control.hdl"],
+  "vectors": [
+    { "name": "add",  "set": { "op": "0x00", "funct": "0x20" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },
+    { "name": "addu", "set": { "op": "0x00", "funct": "0x21" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },
+    { "name": "sub",  "set": { "op": "0x00", "funct": "0x22" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0110" } },
+    { "name": "subu", "set": { "op": "0x00", "funct": "0x23" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0110" } },
+    { "name": "and",  "set": { "op": "0x00", "funct": "0x24" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0000" } },
+    { "name": "or",   "set": { "op": "0x00", "funct": "0x25" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0001" } },
+    { "name": "xor",  "set": { "op": "0x00", "funct": "0x26" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0011" } },
+    { "name": "nor",  "set": { "op": "0x00", "funct": "0x27" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b1100" } },
+    { "name": "slt",  "set": { "op": "0x00", "funct": "0x2A" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0111" } },
+    { "name": "sltu", "set": { "op": "0x00", "funct": "0x2B" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b1000" } },
+    { "name": "sll",  "set": { "op": "0x00", "funct": "0x00" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0100" } },
+    { "name": "srl",  "set": { "op": "0x00", "funct": "0x02" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0101" } },
+    { "name": "sra",  "set": { "op": "0x00", "funct": "0x03" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b1001" } },
+    { "name": "addi (funct bits look like sub, must still add)",
+      "set": { "op": "0x08", "funct": "0x22" }, "expect": { "regDst": 0, "aluSrc": 1, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },
+    { "name": "lw",   "set": { "op": "0x23", "funct": "0x04" }, "expect": { "regDst": 0, "aluSrc": 1, "memToReg": 1, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },
+    { "name": "sw",   "set": { "op": "0x2B", "funct": "0x00" }, "expect": { "regDst": 0, "aluSrc": 1, "memToReg": 0, "regWrite": 0, "memWrite": 1, "branch": 0, "aluCtl": "0b0010" } },
+    { "name": "beq",  "set": { "op": "0x04", "funct": "0x3F" }, "expect": { "regDst": 0, "aluSrc": 0, "memToReg": 0, "regWrite": 0, "memWrite": 0, "branch": 1, "aluCtl": "0b0110" } },
+    { "name": "j is not supported: no control signal is set",
+      "set": { "op": "0x02", "funct": "0x00" }, "expect": { "regDst": 0, "aluSrc": 0, "memToReg": 0, "regWrite": 0, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } }
+  ]
+}

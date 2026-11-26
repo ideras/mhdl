@@ -1,0 +1,6 @@
+// sum: $v0 = $a0 + $a1, stored at 0x10010000.
+// Needs $a0, $a1 and $gp = 0x10010000 preset (see sum.json or regs.hex).
+// No @ line, so the first word goes to the InstrMem BASE, 0x00400000.
+0x00851020    # 0x00400000  add  $v0, $a0, $a1
+0xaf820000    # 0x00400004  sw   $v0, 0($gp)
+0x1000ffff    # 0x00400008  halt: beq $zero, $zero, halt

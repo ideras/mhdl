@@ -1,0 +1,676 @@
+// Package parser builds the syntax tree of Mini-HDL source files.
+//
+// The parser is hand-written recursive descent. It stops at the first syntax
+// error (E001) in a file, as the language spec asks, since later messages
+// would only be noise. It also reports the problems it can see without
+// looking names up, which do not stop it: E022 for a literal that does not fit
+// (found by the lexer) and E023 for a bare integer used as a signal.
+package parser
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ideras/mhdl/ast"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/lexer"
+	"github.com/ideras/mhdl/source"
+)
+
+// ParseFile parses one source file. On a syntax error it returns the chips
+// parsed before the error, and the diagnostics include the error.
+func ParseFile(f *source.File) (*ast.File, diag.List) {
+	p := newParser(f)
+	file := &ast.File{Source: f}
+	p.run(func() {
+		for p.tok.Kind != lexer.EOF {
+			file.Chips = append(file.Chips, p.chip())
+		}
+	})
+	return file, p.finish()
+}
+
+// ParseExpr parses a compile-time expression on its own, such as the pin
+// width "clog2(NREGS)" of a built-in chip. The name is used in diagnostics.
+// The expression is nil when there is a syntax error.
+func ParseExpr(name, src string) (ast.Expr, diag.List) {
+	p := newParser(source.NewFile(name, []byte(src)))
+	var e ast.Expr
+	p.run(func() {
+		x := p.expr(false)
+		if p.tok.Kind != lexer.EOF {
+			p.fail(p.errHere("unexpected %s after the expression", p.tok.Describe()))
+		}
+		e = x
+	})
+	return e, p.finish()
+}
+
+type parser struct {
+	file     *source.File
+	toks     []lexer.Token
+	lexDiags diag.List
+	pos      int
+	tok      lexer.Token // the current token
+	prevEnd  int         // where the previous token ended
+	diags    diag.List
+	fatal    *diag.Diagnostic
+}
+
+// bailout unwinds the parser after the first syntax error.
+type bailout struct{}
+
+func newParser(f *source.File) *parser {
+	toks, lexDiags := lexer.Tokenize(f)
+	return &parser{file: f, toks: toks, lexDiags: lexDiags, tok: toks[0]}
+}
+
+func (p *parser) run(body func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(bailout); !ok {
+				panic(r)
+			}
+		}
+	}()
+	p.checkIllegal()
+	body()
+}
+
+// finish returns every diagnostic in order. Lexer diagnostics past the
+// syntax error are dropped, like everything else after it.
+func (p *parser) finish() diag.List {
+	var out diag.List
+	for _, d := range p.lexDiags {
+		if p.fatal == nil || d.Span.Start < p.fatal.Span.Start {
+			out = append(out, d)
+		}
+	}
+	out = append(out, p.diags...)
+	out.Sort()
+	return out
+}
+
+func (p *parser) next() {
+	p.prevEnd = p.tok.Span.End
+	if p.pos < len(p.toks)-1 {
+		p.pos++
+	}
+	p.tok = p.toks[p.pos]
+	p.checkIllegal()
+}
+
+func (p *parser) peek(n int) lexer.Token {
+	return p.toks[min(p.pos+n, len(p.toks)-1)]
+}
+
+func (p *parser) checkIllegal() {
+	if p.tok.Kind == lexer.Illegal {
+		d := p.errHere("%s", p.tok.Msg)
+		if p.tok.Help != "" {
+			d.WithHelp("%s", p.tok.Help)
+		}
+		p.fail(d)
+	}
+}
+
+func (p *parser) errAt(span source.Span, format string, args ...any) *diag.Diagnostic {
+	return diag.Errorf("E001", span, format, args...)
+}
+
+func (p *parser) errHere(format string, args ...any) *diag.Diagnostic {
+	return p.errAt(p.tok.Span, format, args...)
+}
+
+// afterPrev is the empty span just after the previous token: where missing
+// punctuation such as ';' belongs.
+func (p *parser) afterPrev() source.Span {
+	return source.Span{File: p.file, Start: p.prevEnd, End: p.prevEnd}
+}
+
+func (p *parser) fail(d *diag.Diagnostic) {
+	p.fatal = d
+	p.diags = append(p.diags, d)
+	panic(bailout{})
+}
+
+// textSince returns the source text from start to the end of the previous
+// token, for messages such as "expected '(' after 'Mux<32> pcMux'".
+func (p *parser) textSince(start source.Span) string {
+	return string(p.file.Src[start.Start:p.prevEnd])
+}
+
+// expect consumes a token of kind k. If the token is missing, the error
+// points just after the previous token: "expected ';' after connection list".
+func (p *parser) expect(k lexer.Kind, context string) lexer.Token {
+	if p.tok.Kind != k {
+		p.fail(p.errAt(p.afterPrev(), "expected %s %s", k, context))
+	}
+	t := p.tok
+	p.next()
+	return t
+}
+
+// ident consumes a name. what describes it for the error message.
+func (p *parser) ident(what string) *ast.Ident {
+	if p.tok.Kind != lexer.Ident {
+		d := p.errHere("expected %s, found %s", what, p.tok.Describe())
+		switch k := p.tok.Kind; {
+		case k == lexer.In || k == lexer.Out:
+			d.WithHelp("'in' and 'out' are keywords and cannot be names; built-in chips name their pins x, y, a, b and so on")
+		case k.IsKeyword():
+			d.WithHelp("'%s' is a keyword and cannot be a name", p.tok.Text)
+		case k == lexer.Discard:
+			d.WithHelp("'_' only discards an output pin, as in y -> _")
+		}
+		p.fail(d)
+	}
+	id := &ast.Ident{At: p.tok.Span, Name: p.tok.Text}
+	p.next()
+	return id
+}
+
+func isConstruct(name string) bool { return name == "Split" || name == "Merge" }
+
+func (p *parser) chip() *ast.Chip {
+	start := p.tok.Span
+	if p.tok.Kind != lexer.Chip {
+		d := p.errHere("expected 'chip', found %s", p.tok.Describe())
+		switch {
+		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip"):
+			d.WithHelp("keywords are lower case: write 'chip'")
+		case p.tok.Kind == lexer.RBrace:
+			d.WithHelp("this '}' has no matching '{'")
+		}
+		p.fail(d)
+	}
+	p.next()
+	c := &ast.Chip{Name: p.ident("a chip name after 'chip'")}
+	if isConstruct(c.Name.Name) {
+		p.fail(p.errAt(c.Name.At, "'%s' is a language construct and cannot be the name of a chip", c.Name.Name))
+	}
+	if p.tok.Kind == lexer.Lt {
+		p.next()
+		for {
+			prm := &ast.Param{Name: p.ident("a parameter name")}
+			if p.tok.Kind == lexer.Assign {
+				p.next()
+				prm.Default = p.expr(true)
+			}
+			c.Params = append(c.Params, prm)
+			if p.tok.Kind != lexer.Comma {
+				break
+			}
+			p.next()
+		}
+		p.closeGeneric(fmt.Sprintf("the parameters of chip '%s'", c.Name.Name))
+	}
+	p.expect(lexer.LBrace, fmt.Sprintf("after 'chip %s'", p.textSince(c.Name.At)))
+	for p.tok.Kind == lexer.In || p.tok.Kind == lexer.Out {
+		c.Ports = append(c.Ports, p.port())
+	}
+	if p.tok.Kind != lexer.Impl {
+		d := p.errHere("expected 'in', 'out' or 'impl' in chip '%s', found %s", c.Name.Name, p.tok.Describe())
+		switch t := p.tok; {
+		case t.Kind == lexer.Ident && t.Text == "PARTS" && p.peek(1).Kind == lexer.Colon:
+			d.WithHelp("Mini-HDL writes the parts inside 'impl { ... }' instead of after 'PARTS:'")
+		case t.Kind == lexer.Ident && (strings.EqualFold(t.Text, "in") || strings.EqualFold(t.Text, "out") || strings.EqualFold(t.Text, "impl")):
+			d.WithHelp("keywords are lower case: write '%s'", strings.ToLower(t.Text))
+		case t.Kind != lexer.RBrace && t.Kind != lexer.EOF:
+			d.WithHelp("statements go inside 'impl { ... }', after the ports")
+		}
+		p.fail(d)
+	}
+	p.next()
+	p.expect(lexer.LBrace, "after 'impl'")
+	c.Body = p.stmts()
+	p.expect(lexer.RBrace, "to close 'impl'")
+	if p.tok.Kind == lexer.In || p.tok.Kind == lexer.Out {
+		p.fail(p.errHere("ports must be declared before 'impl'"))
+	}
+	end := p.expect(lexer.RBrace, fmt.Sprintf("to close chip '%s'", c.Name.Name))
+	c.At = start.To(end.Span)
+	return c
+}
+
+// closeGeneric consumes the '>' that ends a generic list.
+func (p *parser) closeGeneric(context string) {
+	if p.tok.Kind == lexer.Gt {
+		p.next()
+		return
+	}
+	d := p.errAt(p.afterPrev(), "expected '>' to close %s", context)
+	if p.tok.Kind == lexer.Ge {
+		d.WithHelp("a '>' inside '<...>' ends the list; put a comparison in parentheses, as in Foo<(N >= 2)>")
+	}
+	p.fail(d)
+}
+
+func (p *parser) port() *ast.Port {
+	start := p.tok.Span
+	dir := ast.Input
+	if p.tok.Kind == lexer.Out {
+		dir = ast.Output
+	}
+	p.next()
+	decls := p.decls("a port name")
+	end := p.expect(lexer.Semi, "after the port list")
+	return &ast.Port{At: start.To(end.Span), Dir: dir, Decls: decls}
+}
+
+func (p *parser) decls(what string) []*ast.Decl {
+	var ds []*ast.Decl
+	for {
+		name := p.ident(what)
+		d := &ast.Decl{At: name.At, Name: name}
+		if p.tok.Kind == lexer.LBrack {
+			p.next()
+			d.Width = p.expr(false)
+			end := p.expect(lexer.RBrack, fmt.Sprintf("after the width of '%s'", name.Name))
+			d.At = name.At.To(end.Span)
+		}
+		ds = append(ds, d)
+		if p.tok.Kind != lexer.Comma {
+			return ds
+		}
+		p.next()
+	}
+}
+
+func (p *parser) stmts() []ast.Stmt {
+	var list []ast.Stmt
+	for p.tok.Kind != lexer.RBrace && p.tok.Kind != lexer.EOF {
+		list = append(list, p.stmt())
+	}
+	return list
+}
+
+func (p *parser) stmt() ast.Stmt {
+	switch t := p.tok; t.Kind {
+	case lexer.Wire:
+		start := t.Span
+		p.next()
+		decls := p.decls("a wire name")
+		end := p.expect(lexer.Semi, "after the wire list")
+		return &ast.WireStmt{At: start.To(end.Span), Decls: decls}
+	case lexer.Const:
+		return p.constStmt()
+	case lexer.For:
+		return p.forStmt()
+	case lexer.If:
+		return p.ifStmt()
+	case lexer.Probe:
+		return p.probe()
+	case lexer.Ident:
+		next := p.peek(1)
+		if isConstruct(t.Text) {
+			if next.Kind != lexer.Lt {
+				p.fail(p.errAt(next.Span, "expected '<' after '%s'", t.Text).
+					WithHelp("%s lists its total width and fields: %s<32 : hi[16], lo[16]>(...)", t.Text, t.Text))
+			}
+			return p.split()
+		}
+		switch next.Kind {
+		case lexer.LArrow, lexer.RArrow, lexer.LBrack:
+			return p.assignFromRef()
+		case lexer.Assign:
+			p.fail(p.errAt(next.Span, "unexpected '=' after '%s'", t.Text).
+				WithHelp("connect signals with arrows: '%s <- signal;' drives %s from a signal", t.Text, t.Text))
+		}
+		return p.instance()
+	case lexer.Sized, lexer.Fill, lexer.True, lexer.False, lexer.DollarName, lexer.DollarLBrace, lexer.Int:
+		return p.assignFromValue()
+	case lexer.In, lexer.Out:
+		p.fail(p.errHere("ports must be declared before 'impl'"))
+	case lexer.Impl:
+		p.fail(p.errHere("a chip has only one 'impl' block"))
+	case lexer.Chip:
+		p.fail(p.errHere("a chip cannot be defined inside another chip").
+			WithHelp("close this chip's 'impl { ... }' block and its '}' first"))
+	case lexer.Else:
+		p.fail(p.errHere("'else' without a matching 'if'"))
+	}
+	p.fail(p.errHere("expected a statement, found %s", p.tok.Describe()))
+	return nil
+}
+
+func (p *parser) constStmt() *ast.ConstStmt {
+	start := p.tok.Span
+	p.next()
+	name := p.ident("a name after 'const'")
+	p.expect(lexer.Assign, fmt.Sprintf("after 'const %s'", name.Name))
+	value := p.expr(false)
+	end := p.expect(lexer.Semi, "after the const value")
+	return &ast.ConstStmt{At: start.To(end.Span), Name: name, Value: value}
+}
+
+func (p *parser) forStmt() *ast.ForStmt {
+	start := p.tok.Span
+	p.next()
+	s := &ast.ForStmt{Var: p.ident("a loop variable after 'for'")}
+	p.expect(lexer.Assign, fmt.Sprintf("after 'for %s'", s.Var.Name))
+	s.From = p.expr(false)
+	if p.tok.Kind != lexer.DotDot {
+		p.fail(p.errAt(p.afterPrev(), "expected '..' between the bounds of the loop").
+			WithHelp("for %s = 0 .. N-1 { ... } runs the body once per value, both ends included", s.Var.Name))
+	}
+	p.next()
+	s.To = p.expr(false)
+	p.expect(lexer.LBrace, "to start the loop body")
+	s.Body = p.stmts()
+	end := p.expect(lexer.RBrace, "to close the loop body")
+	s.At = start.To(end.Span)
+	return s
+}
+
+func (p *parser) ifStmt() *ast.IfStmt {
+	start := p.tok.Span
+	p.next()
+	p.expect(lexer.LParen, "after 'if'")
+	s := &ast.IfStmt{Cond: p.expr(false)}
+	p.expect(lexer.RParen, "after the condition")
+	p.expect(lexer.LBrace, "to start the 'if' body")
+	s.Then = p.stmts()
+	end := p.expect(lexer.RBrace, "to close the 'if' body").Span
+	if p.tok.Kind == lexer.Else {
+		p.next()
+		if p.tok.Kind == lexer.If {
+			nested := p.ifStmt()
+			s.Else, s.ElseIf = []ast.Stmt{nested}, true
+			end = nested.At
+		} else {
+			p.expect(lexer.LBrace, "after 'else'")
+			s.Else = p.stmts()
+			if s.Else == nil {
+				s.Else = []ast.Stmt{}
+			}
+			end = p.expect(lexer.RBrace, "to close the 'else' body").Span
+		}
+	}
+	s.At = start.To(end)
+	return s
+}
+
+func (p *parser) probe() *ast.ProbeStmt {
+	start := p.tok.Span
+	p.next()
+	s := &ast.ProbeStmt{}
+	for {
+		s.Refs = append(s.Refs, p.ref("a signal name after 'probe'"))
+		if p.tok.Kind != lexer.Comma {
+			break
+		}
+		p.next()
+	}
+	end := p.expect(lexer.Semi, "after the probe list")
+	s.At = start.To(end.Span)
+	return s
+}
+
+// assignFromRef parses "x <- value;" or "x -> y;".
+func (p *parser) assignFromRef() *ast.AssignStmt {
+	start := p.tok.Span
+	r := p.ref("a signal name")
+	switch p.tok.Kind {
+	case lexer.LArrow:
+		p.next()
+		v := p.value()
+		end := p.expect(lexer.Semi, "after the assignment")
+		return &ast.AssignStmt{At: start.To(end.Span), Target: r, Source: v}
+	case lexer.RArrow:
+		p.next()
+		target := p.assignTarget()
+		end := p.expect(lexer.Semi, "after the assignment")
+		return &ast.AssignStmt{At: start.To(end.Span), Target: target, Source: r, Reversed: true}
+	}
+	p.fail(p.errHere("expected '<-' or '->' after '%s', found %s", r.At.Text(), p.tok.Describe()))
+	return nil
+}
+
+// assignFromValue parses "literal -> x;".
+func (p *parser) assignFromValue() *ast.AssignStmt {
+	start := p.tok.Span
+	v := p.value()
+	text := v.Span().Text()
+	switch p.tok.Kind {
+	case lexer.RArrow:
+		p.next()
+	case lexer.LArrow:
+		p.fail(p.errHere("'%s' cannot be driven", text).
+			WithHelp("write the signal first, 'x <- %s;', or turn the arrow around, '%s -> x;'", text, text))
+	default:
+		p.fail(p.errAt(p.afterPrev(), "expected '->' after '%s'", text).
+			WithHelp("a literal drives a signal like this: %s -> x;", text))
+	}
+	target := p.assignTarget()
+	end := p.expect(lexer.Semi, "after the assignment")
+	return &ast.AssignStmt{At: start.To(end.Span), Target: target, Source: v, Reversed: true}
+}
+
+func (p *parser) assignTarget() *ast.Ref {
+	if p.tok.Kind == lexer.Discard {
+		p.fail(p.errHere("'_' cannot be the target of an assignment").
+			WithHelp("'_' only discards an output pin of an instance, as in y -> _"))
+	}
+	return p.ref("a signal name after '->'")
+}
+
+func (p *parser) instance() *ast.InstanceStmt {
+	start := p.tok.Span
+	s := &ast.InstanceStmt{Chip: p.ident("a chip name")}
+	if p.tok.Kind == lexer.Lt {
+		p.next()
+		if p.tok.Kind == lexer.Gt {
+			p.fail(p.errHere("empty generic argument list").
+				WithHelp("leave out '<>' to use the defaults: %s(...)", s.Chip.Name))
+		}
+		for {
+			a := &ast.GenericArg{}
+			if p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Assign {
+				a.Name = p.ident("")
+				p.next()
+			}
+			a.Value = p.expr(true)
+			s.Args = append(s.Args, a)
+			if p.tok.Kind != lexer.Comma {
+				break
+			}
+			p.next()
+		}
+		p.closeGeneric(fmt.Sprintf("the generic arguments of '%s'", s.Chip.Name))
+	}
+	if p.tok.Kind == lexer.Ident {
+		l := &ast.Label{Name: p.ident("")}
+		l.At = l.Name.At
+		if p.tok.Kind == lexer.LBrack {
+			p.next()
+			l.Index = p.expr(false)
+			end := p.expect(lexer.RBrack, "to close the label index")
+			l.At = l.Name.At.To(end.Span)
+		}
+		s.Label = l
+	}
+	if p.tok.Kind != lexer.LParen {
+		d := p.errAt(p.afterPrev(), "expected '(' after '%s'", p.textSince(start))
+		if len(s.Args) > 0 && continuesExpr(p.tok.Kind) {
+			d.WithHelp("a '>' inside '<...>' ends the list; put a comparison in parentheses, as in Foo<(N > 2)>")
+		}
+		p.fail(d)
+	}
+	p.next()
+	s.Conns = p.conns()
+	end := p.expect(lexer.Semi, "after connection list")
+	s.At = start.To(end.Span)
+	return s
+}
+
+// continuesExpr reports whether a token of kind k could continue an
+// expression: after a generic list, it means a '>' ended the list too early.
+func continuesExpr(k lexer.Kind) bool {
+	if _, ok := binOps[k]; ok {
+		return true
+	}
+	return k == lexer.Int || k == lexer.Ident
+}
+
+func (p *parser) split() *ast.SplitStmt {
+	start := p.tok.Span
+	kw := p.tok.Text
+	s := &ast.SplitStmt{Merge: kw == "Merge"}
+	p.next() // Split or Merge
+	p.next() // '<'
+	s.Width = p.expr(true)
+	if p.tok.Kind != lexer.Colon {
+		p.fail(p.errAt(p.afterPrev(), "expected ':' after the total width of %s", kw).
+			WithHelp("%s<32 : op[6], rs[5], ...> gives the total width, then the fields from the high bits down", kw))
+	}
+	p.next()
+	for {
+		f := &ast.Field{At: p.tok.Span}
+		name := "_"
+		if p.tok.Kind == lexer.Discard {
+			p.next()
+		} else {
+			f.Name = p.ident("a field name")
+			name = f.Name.Name
+		}
+		if p.tok.Kind != lexer.LBrack {
+			p.fail(p.errAt(p.afterPrev(), "expected '[' and the width of field '%s'", name).
+				WithHelp("every field has a width, as in op[6]; bits you do not need are written _[5]"))
+		}
+		p.next()
+		f.Width = p.expr(false)
+		end := p.expect(lexer.RBrack, "after the field width")
+		f.At = f.At.To(end.Span)
+		s.Fields = append(s.Fields, f)
+		if p.tok.Kind != lexer.Comma {
+			break
+		}
+		p.next()
+	}
+	p.closeGeneric("the fields of " + kw)
+	if p.tok.Kind == lexer.Ident {
+		p.fail(p.errHere("%s takes no instance label", kw))
+	}
+	if p.tok.Kind != lexer.LParen {
+		p.fail(p.errAt(p.afterPrev(), "expected '(' after the fields of %s", kw))
+	}
+	p.next()
+	s.Conns = p.conns()
+	end := p.expect(lexer.Semi, "after connection list")
+	s.At = start.To(end.Span)
+	return s
+}
+
+// conns parses a connection list after its '(' and consumes the ')'.
+func (p *parser) conns() []*ast.Conn {
+	var cs []*ast.Conn
+	if p.tok.Kind == lexer.RParen {
+		p.next()
+		return cs
+	}
+	for {
+		cs = append(cs, p.conn())
+		switch p.tok.Kind {
+		case lexer.Comma:
+			p.next()
+		case lexer.RParen:
+			p.next()
+			return cs
+		default:
+			p.fail(p.errAt(p.afterPrev(), "expected ',' or ')' in the connection list"))
+		}
+	}
+}
+
+func (p *parser) conn() *ast.Conn {
+	c := &ast.Conn{Pin: p.ident("a pin name")}
+	pin := c.Pin.Name
+	switch p.tok.Kind {
+	case lexer.LArrow:
+		p.next()
+		c.Signal = p.value()
+	case lexer.RArrow:
+		p.next()
+		c.Out = true
+		switch p.tok.Kind {
+		case lexer.Discard:
+			c.Signal = &ast.Discard{At: p.tok.Span}
+			p.next()
+		case lexer.Ident:
+			c.Signal = p.ref("")
+		default:
+			p.fail(p.errHere("expected a signal name or '_' after '->', found %s", p.tok.Describe()).
+				WithHelp("an output pin drives a signal, '%s -> signal', or is discarded, '%s -> _'", pin, pin))
+		}
+	case lexer.Assign:
+		p.fail(p.errHere("expected '<-' or '->' after pin '%s', found '='", pin).
+			WithHelp("connections use arrows: '%s <- signal' feeds an input pin, '%s -> signal' takes an output pin", pin, pin))
+	default:
+		p.fail(p.errHere("expected '<-' or '->' after pin '%s', found %s", pin, p.tok.Describe()))
+	}
+	c.At = c.Pin.At.To(c.Signal.Span())
+	return c
+}
+
+// value parses what can drive a signal: a reference or a literal.
+func (p *parser) value() ast.Value {
+	t := p.tok
+	switch t.Kind {
+	case lexer.Ident:
+		return p.ref("a signal name")
+	case lexer.Sized:
+		p.next()
+		return &ast.SizedLit{At: t.Span, Text: t.Text, Width: t.Width, Value: t.Value}
+	case lexer.Fill:
+		p.next()
+		return &ast.FillLit{At: t.Span, Ones: t.Value == 1}
+	case lexer.True, lexer.False:
+		p.next()
+		return &ast.BoolLit{At: t.Span, Value: t.Kind == lexer.True}
+	case lexer.DollarName:
+		p.next()
+		name := &ast.Ident{At: source.Span{File: p.file, Start: t.Span.Start + 1, End: t.Span.End}, Name: t.Text[1:]}
+		return &ast.CompValue{At: t.Span, Name: name}
+	case lexer.DollarLBrace:
+		p.next()
+		v := &ast.CompValue{Name: p.ident("a name after '${'"), Braced: true}
+		if p.tok.Kind == lexer.Colon {
+			p.next()
+			v.Width = p.expr(false)
+		}
+		end := p.expect(lexer.RBrace, "to close '${'")
+		v.At = t.Span.To(end.Span)
+		return v
+	case lexer.Int:
+		p.next()
+		p.diags = append(p.diags, diag.Errorf("E023", t.Span, "'%s' is a bare integer, not a signal", t.Text).
+			WithHelp("write a sized literal such as 8'd%d, or a fill literal, '0 or '1", t.Value))
+		return &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
+	case lexer.Discard:
+		p.fail(p.errHere("'_' only discards an output pin, as in y -> _"))
+	}
+	p.fail(p.errHere("expected a signal or a literal, found %s", t.Describe()))
+	return nil
+}
+
+func (p *parser) ref(what string) *ast.Ref {
+	name := p.ident(what)
+	r := &ast.Ref{At: name.At, Name: name}
+	if p.tok.Kind != lexer.LBrack {
+		return r
+	}
+	p.next()
+	r.Hi = p.expr(false)
+	switch p.tok.Kind {
+	case lexer.DotDot:
+		p.next()
+		r.Lo = p.expr(false)
+	case lexer.Colon:
+		p.fail(p.errHere("unexpected ':' in the index of '%s'", name.Name).
+			WithHelp("a slice is written high..low, as in %s[7..4]", name.Name))
+	}
+	end := p.expect(lexer.RBrack, fmt.Sprintf("to close the index of '%s'", name.Name))
+	r.At = name.At.To(end.Span)
+	return r
+}

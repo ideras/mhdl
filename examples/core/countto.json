@@ -1,0 +1,11 @@
+{
+  "kind": "run",
+  "top": "CountTo<8, 10>",
+  "files": ["sequential.hdl"],
+  "lib": ["core"],
+  "maxCycles": 100,
+  "expect": {
+    "state":   { "top.c.r": 10 },
+    "signals": { "top.count": 10 }
+  }
+}

@@ -1,0 +1,9 @@
+// expect: E012  pin 'a' of Nand is an input; use '<-'
+//   mhdl check examples/checks/e012_arrow.hdl
+chip WrongArrow {
+    in  p, q;
+    out y;
+    impl {
+        Nand n(a -> p, b <- q, y -> y);
+    }
+}

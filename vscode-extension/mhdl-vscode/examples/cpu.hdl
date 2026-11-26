@@ -1,0 +1,74 @@
+// Single-cycle MIPS32: add, sub, and, or, slt, shifts, addi, lw, sw, beq
+chip Cpu {
+    out pc_out[32];
+    impl {
+        // ---- fetch ----
+        wire pc[32], pc4[32], pcNext[32], inst[32];
+        Reg<32, 0x00400000>        pcReg(d <- pcNext, we <- true, q -> pc);
+        InstrMem<1024, 0x00400000> imem(addr <- pc, instr -> inst);
+        Add<32>                    pcInc(a <- pc, b <- 32'd4, cin <- false, sum -> pc4, cout -> _);
+        pc_out <- pc;
+
+        // ---- decode ----
+        Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
+        MipsControl ctl(op <- op, funct <- funct,
+                        regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
+                        regWrite -> regWrite, memWrite -> memWrite, branch -> branch,
+                        aluCtl -> aluCtl);
+        Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
+        RegFile<32, 32> rf(ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
+                           rd1 -> rd1, rd2 -> rd2);
+        SignExt<16, 32> sx(x <- inst[15..0], y -> imm32);
+
+        // ---- execute ----
+        Mux<32> srcB(a <- rd2, b <- imm32, sel <- aluSrc, y -> aluB);
+        ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
+
+        // ---- memory and write-back ----
+        DataMem<1024, 0x10010000> dmem(addr <- aluY, wd <- rd2, we <- memWrite, rd -> memData);
+        Mux<32>                   wbMux(a <- aluY, b <- memData, sel <- memToReg, y -> wb);
+
+        // ---- next PC ----
+        And           takeBr(a <- branch, b <- zero, y -> take);
+        ShiftL<32, 2> brShift(x <- imm32, y -> brOff);
+        Add<32>       brAdd(a <- pc4, b <- brOff, cin <- false, sum -> brTarget, cout -> _);
+        Mux<32>       pcMux(a <- pc4, b <- brTarget, sel <- take, y -> pcNext);
+
+        probe pc, inst, aluY, regWrite;
+    }
+}
+
+// Generics, for/if blocks, sized and fill literals
+chip RippleAdder<N = 32> {
+    in  a[N], b[N], cin;
+    out sum[N], cout;
+    impl {
+        wire c[N];
+        for i = 0 .. N-1 {
+            if (i == 0) {
+                FullAdder fa[i](a <- a[i], b <- b[i], cin <- cin, sum -> sum[i], cout -> c[i]);
+            } else {
+                FullAdder fa[i](a <- a[i], b <- b[i], cin <- c[i-1], sum -> sum[i], cout -> c[i]);
+            }
+        }
+        cout <- c[N-1];
+        /* block comment */
+        wire zeros[clog2(N)];
+        '0 -> zeros;
+        8'hFF -> ignored;
+    }
+}
+
+// Compile-time values: $NAME and ${NAME} take the pin's width; ${NAME:WIDTH} has its own
+chip CountTo<N = 8, LIMIT = 10> {
+    out count[N];
+    impl {
+        const ONE = 1;
+        ${LIMIT:N} -> limit;
+        Eq<N>  atLimit(a <- count, b <- limit, y -> done);
+        Eq<N>  atLimit2(a <- count, b <- ${LIMIT}, y -> done2);
+        Not    stop(x <- done, y -> en);
+        Reg<N> r(d <- next, we <- en, q -> count);
+        Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
+    }
+}

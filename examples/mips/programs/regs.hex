@@ -1,0 +1,12 @@
+// Register file image for sum.hex, the file form of the "init" block in
+// sum.json:
+//
+//   mhdl run examples/mips/cpu.hdl examples/mips/control.hdl --top Cpu \
+//       --rom examples/mips/programs/sum.hex --load top.rf=examples/mips/programs/regs.hex --dump-regs
+//
+// In a RegFile, @ sets a register number, not a byte address.
+@4
+0x00000005    # $a0
+0x00000007    # $a1
+@28
+0x10010000    # $gp: base of DataMem

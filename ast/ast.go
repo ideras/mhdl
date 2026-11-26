@@ -1,0 +1,377 @@
+// Package ast declares the syntax tree of Mini-HDL source files.
+//
+// The tree keeps two kinds of operand apart. A Value is a signal or a literal
+// that drives one (a, x[7..4], 8'hFF, '0, $LIMIT). An Expr is a compile-time
+// integer expression (N-1, clog2(NREGS)), used for widths, bounds, generic
+// arguments and conditions.
+package ast
+
+import "github.com/ideras/mhdl/source"
+
+// Node is implemented by every node of the tree.
+type Node interface {
+	Span() source.Span
+}
+
+// File is one parsed source file.
+type File struct {
+	Source *source.File
+	Chips  []*Chip
+}
+
+// Ident is a name. In an expression it refers to a parameter, a const or a
+// loop variable.
+type Ident struct {
+	At   source.Span
+	Name string
+}
+
+// Chip is a chip definition.
+type Chip struct {
+	At     source.Span // from "chip" to the closing brace
+	Name   *Ident
+	Params []*Param
+	Ports  []*Port
+	Body   []Stmt // the statements of the impl block
+}
+
+// Param is a generic parameter of a chip.
+type Param struct {
+	Name    *Ident
+	Default Expr // nil when the parameter is required
+}
+
+// Dir is the direction of a port.
+type Dir uint8
+
+const (
+	Input Dir = iota
+	Output
+)
+
+func (d Dir) String() string {
+	if d == Output {
+		return "out"
+	}
+	return "in"
+}
+
+// Port is one port declaration line, such as "in a[N], b[N], cin;".
+type Port struct {
+	At    source.Span
+	Dir   Dir
+	Decls []*Decl
+}
+
+// Decl declares one port or wire.
+type Decl struct {
+	At    source.Span
+	Name  *Ident
+	Width Expr // nil for a 1-bit signal
+}
+
+// Stmt is a statement of an impl block.
+type Stmt interface {
+	Node
+	stmtNode()
+}
+
+// WireStmt is "wire a, b[8];".
+type WireStmt struct {
+	At    source.Span
+	Decls []*Decl
+}
+
+// ConstStmt is "const H = N / 2;".
+type ConstStmt struct {
+	At    source.Span
+	Name  *Ident
+	Value Expr
+}
+
+// AssignStmt connects a value to a signal: "cout <- c[N-1];", or, when
+// Reversed, "32'd0 -> zeroBus;".
+type AssignStmt struct {
+	At       source.Span
+	Target   *Ref
+	Source   Value
+	Reversed bool // written as "source -> target"
+}
+
+// InstanceStmt instantiates a chip: "Mux<32> pcMux(a <- pc4, ...);".
+type InstanceStmt struct {
+	At    source.Span
+	Chip  *Ident
+	Args  []*GenericArg
+	Label *Label // nil when the instance has no label
+	Conns []*Conn
+}
+
+// SplitStmt is a Split or a Merge: "Split<32 : op[6], rs[5], ...>(x <- inst);".
+type SplitStmt struct {
+	At     source.Span
+	Merge  bool
+	Width  Expr
+	Fields []*Field
+	Conns  []*Conn
+}
+
+// ForStmt is "for i = 0 .. N-1 { ... }".
+type ForStmt struct {
+	At       source.Span
+	Var      *Ident
+	From, To Expr
+	Body     []Stmt
+}
+
+// IfStmt is "if (cond) { ... } else { ... }". Else is nil when there is no
+// else branch. "else if" is stored as an Else holding one IfStmt, with
+// ElseIf set so the printer writes it back the same way.
+type IfStmt struct {
+	At     source.Span
+	Cond   Expr
+	Then   []Stmt
+	Else   []Stmt
+	ElseIf bool
+}
+
+// ProbeStmt is "probe pc, inst;".
+type ProbeStmt struct {
+	At   source.Span
+	Refs []*Ref
+}
+
+// Label names an instance, as in "fa[i]".
+type Label struct {
+	At    source.Span
+	Name  *Ident
+	Index Expr // nil when the label has no index
+}
+
+// GenericArg is one generic argument: positional ("32") or named ("N = 32").
+type GenericArg struct {
+	Name  *Ident // nil for a positional argument
+	Value Expr
+}
+
+// Conn connects a pin: "a <- signal" (an input), or, when Out is set,
+// "y -> signal" (an output). For an output, Signal is a *Ref or a *Discard.
+type Conn struct {
+	At     source.Span
+	Pin    *Ident
+	Out    bool
+	Signal Value
+}
+
+// Field is one field of a Split or Merge, such as "op[6]" or "_[5]".
+type Field struct {
+	At    source.Span
+	Name  *Ident // nil for "_"
+	Width Expr
+}
+
+// Value is a signal reference or a literal that drives a signal.
+type Value interface {
+	Node
+	valueNode()
+}
+
+// Ref refers to a signal, one bit of it or a slice of it: x, x[3], x[7..4].
+type Ref struct {
+	At   source.Span
+	Name *Ident
+	Hi   Expr // the index, or the high bound of a slice; nil for the whole signal
+	Lo   Expr // the low bound of a slice; nil unless it is a slice
+}
+
+// SizedLit is a sized literal such as 8'hFF.
+type SizedLit struct {
+	At    source.Span
+	Text  string
+	Width int // 0 when the width is invalid (already reported as E022)
+	Value uint64
+}
+
+// FillLit is '0 or '1.
+type FillLit struct {
+	At   source.Span
+	Ones bool
+}
+
+// BoolLit is true or false.
+type BoolLit struct {
+	At    source.Span
+	Value bool
+}
+
+// CompValue is a compile-time value used as a signal: $LIMIT, ${LIMIT} or
+// ${LIMIT:N}.
+type CompValue struct {
+	At     source.Span
+	Name   *Ident
+	Braced bool
+	Width  Expr // nil unless written ${NAME:WIDTH}
+}
+
+// IntValue is a bare integer where a signal is expected. It is always an
+// error (E023); the parser keeps it so that the error can point at it.
+type IntValue struct {
+	At    source.Span
+	Text  string
+	Value uint64
+}
+
+// Discard is "_" as the target of an output pin.
+type Discard struct {
+	At source.Span
+}
+
+// Expr is a compile-time integer expression.
+type Expr interface {
+	Node
+	exprNode()
+}
+
+// IntLit is an integer literal in an expression.
+type IntLit struct {
+	At    source.Span
+	Text  string
+	Value uint64
+}
+
+// Paren is a parenthesized expression.
+type Paren struct {
+	At source.Span
+	X  Expr
+}
+
+// Binary is a binary operation.
+type Binary struct {
+	Op   BinOp
+	OpAt source.Span
+	X, Y Expr
+}
+
+// Call is a call of a compile-time function, such as clog2(N).
+type Call struct {
+	At   source.Span
+	Func *Ident
+	Args []Expr
+}
+
+// BinOp is a binary operator of compile-time expressions.
+type BinOp uint8
+
+const (
+	Add BinOp = iota + 1
+	Sub
+	Mul
+	Div
+	Mod
+	Shl
+	Shr
+	Lt
+	Le
+	Gt
+	Ge
+	Eq
+	Ne
+	LogAnd
+	LogOr
+)
+
+var opText = [...]string{
+	Add: "+", Sub: "-", Mul: "*", Div: "/", Mod: "%", Shl: "<<", Shr: ">>",
+	Lt: "<", Le: "<=", Gt: ">", Ge: ">=", Eq: "==", Ne: "!=", LogAnd: "&&", LogOr: "||",
+}
+
+func (op BinOp) String() string { return opText[op] }
+
+// Precedence returns how tightly op binds; higher binds tighter. The order
+// is C's: * / %, then + -, then << >>, then < <= > >=, then == !=, then &&,
+// then ||.
+func (op BinOp) Precedence() int {
+	switch op {
+	case Mul, Div, Mod:
+		return 7
+	case Add, Sub:
+		return 6
+	case Shl, Shr:
+		return 5
+	case Lt, Le, Gt, Ge:
+		return 4
+	case Eq, Ne:
+		return 3
+	case LogAnd:
+		return 2
+	case LogOr:
+		return 1
+	}
+	return 0
+}
+
+func (x *Ident) Span() source.Span        { return x.At }
+func (x *Chip) Span() source.Span         { return x.At }
+func (x *Port) Span() source.Span         { return x.At }
+func (x *Decl) Span() source.Span         { return x.At }
+func (x *WireStmt) Span() source.Span     { return x.At }
+func (x *ConstStmt) Span() source.Span    { return x.At }
+func (x *AssignStmt) Span() source.Span   { return x.At }
+func (x *InstanceStmt) Span() source.Span { return x.At }
+func (x *SplitStmt) Span() source.Span    { return x.At }
+func (x *ForStmt) Span() source.Span      { return x.At }
+func (x *IfStmt) Span() source.Span       { return x.At }
+func (x *ProbeStmt) Span() source.Span    { return x.At }
+func (x *Label) Span() source.Span        { return x.At }
+func (x *Conn) Span() source.Span         { return x.At }
+func (x *Field) Span() source.Span        { return x.At }
+func (x *Ref) Span() source.Span          { return x.At }
+func (x *SizedLit) Span() source.Span     { return x.At }
+func (x *FillLit) Span() source.Span      { return x.At }
+func (x *BoolLit) Span() source.Span      { return x.At }
+func (x *CompValue) Span() source.Span    { return x.At }
+func (x *IntValue) Span() source.Span     { return x.At }
+func (x *Discard) Span() source.Span      { return x.At }
+func (x *IntLit) Span() source.Span       { return x.At }
+func (x *Paren) Span() source.Span        { return x.At }
+func (x *Binary) Span() source.Span       { return x.X.Span().To(x.Y.Span()) }
+func (x *Call) Span() source.Span         { return x.At }
+
+// Span returns the span from the parameter's name to the end of its default.
+func (x *Param) Span() source.Span {
+	if x.Default == nil {
+		return x.Name.At
+	}
+	return x.Name.At.To(x.Default.Span())
+}
+
+// Span returns the span of the argument, including its name.
+func (x *GenericArg) Span() source.Span {
+	if x.Name == nil {
+		return x.Value.Span()
+	}
+	return x.Name.At.To(x.Value.Span())
+}
+
+func (*WireStmt) stmtNode()     {}
+func (*ConstStmt) stmtNode()    {}
+func (*AssignStmt) stmtNode()   {}
+func (*InstanceStmt) stmtNode() {}
+func (*SplitStmt) stmtNode()    {}
+func (*ForStmt) stmtNode()      {}
+func (*IfStmt) stmtNode()       {}
+func (*ProbeStmt) stmtNode()    {}
+
+func (*Ref) valueNode()       {}
+func (*SizedLit) valueNode()  {}
+func (*FillLit) valueNode()   {}
+func (*BoolLit) valueNode()   {}
+func (*CompValue) valueNode() {}
+func (*IntValue) valueNode()  {}
+func (*Discard) valueNode()   {}
+
+func (*Ident) exprNode()  {}
+func (*IntLit) exprNode() {}
+func (*Paren) exprNode()  {}
+func (*Binary) exprNode() {}
+func (*Call) exprNode()   {}

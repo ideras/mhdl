@@ -1,0 +1,17 @@
+// aluops: every ALU operation the worked-example CPU can reach, with
+// $t0 = 12 and $t1 = -5. Each result lands in a register that starts at 0
+// and must end non-zero, so a missing write is caught.
+0x2008000c    # 0x00400000  addi $t0, $zero, 12      $t0 = 0x0000000c
+0x2009fffb    # 0x00400004  addi $t1, $zero, -5      $t1 = 0xfffffffb
+0x01098020    # 0x00400008  add  $s0, $t0, $t1       $s0 = 0x00000007
+0x01098822    # 0x0040000c  sub  $s1, $t0, $t1       $s1 = 0x00000011
+0x01099024    # 0x00400010  and  $s2, $t0, $t1       $s2 = 0x00000008
+0x01099825    # 0x00400014  or   $s3, $t0, $t1       $s3 = 0xffffffff
+0x0109a026    # 0x00400018  xor  $s4, $t0, $t1       $s4 = 0xfffffff7
+0x0100a827    # 0x0040001c  nor  $s5, $t0, $zero     $s5 = 0xfffffff3
+0x0128b02a    # 0x00400020  slt  $s6, $t1, $t0       $s6 = 1  (-5 < 12 signed)
+0x0109b82b    # 0x00400024  sltu $s7, $t0, $t1       $s7 = 1  (12 < 0xfffffffb unsigned)
+0x00085100    # 0x00400028  sll  $t2, $t0, 4         $t2 = 0x000000c0
+0x00095f02    # 0x0040002c  srl  $t3, $t1, 28        $t3 = 0x0000000f
+0x00096043    # 0x00400030  sra  $t4, $t1, 1         $t4 = 0xfffffffd
+0x1000ffff    # 0x00400034  halt: beq $zero, $zero, halt

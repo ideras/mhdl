@@ -1,0 +1,15 @@
+{
+  "kind": "run",
+  "top": "Cpu",
+  "files": ["cpu.hdl", "control.hdl"],
+  "load": { "top.imem": "programs/sum.hex" },
+  "init": { "top.rf": { "$a0": 5, "$a1": 7, "$gp": "0x10010000" } },
+  "maxCycles": 100,
+  "expect": {
+    "state": {
+      "top.rf":   { "$v0": 12, "$a0": 5, "$a1": 7 },
+      "top.dmem": { "0x10010000": 12 }
+    },
+    "signals": { "top.pc": "0x00400008" }
+  }
+}

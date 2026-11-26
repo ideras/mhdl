@@ -1,0 +1,14 @@
+{
+  "kind": "chip",
+  "top": "Counter<4>",
+  "files": ["sequential.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "disabled: edges change nothing", "set": { "en": 0 }, "expect": { "count": 0 },  "tick": 3 },
+    { "name": "still 0 after 3 edges", "set": { "en": 0 }, "expect": { "count": 0 } },
+    { "name": "enable",                         "set": { "en": 1 }, "expect": { "count": 0 },  "tick": 1 },
+    { "name": "one edge later",                 "set": { "en": 1 }, "expect": { "count": 1 },  "tick": 14 },
+    { "name": "top of the range",               "set": { "en": 1 }, "expect": { "count": 15 }, "tick": 1 },
+    { "name": "wraps around to 0",              "set": { "en": 1 }, "expect": { "count": 0 } }
+  ]
+}

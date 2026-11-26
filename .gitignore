@@ -1,0 +1,9 @@
+# Build output
+/mhdl
+/bin/
+*.test
+*.out
+
+# VS Code extension build output
+vscode-extension/**/node_modules/
+vscode-extension/**/*.vsix

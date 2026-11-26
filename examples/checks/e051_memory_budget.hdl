@@ -1,0 +1,10 @@
+// expect: E051  memories need more than 4,194,304 cells
+// The parameters are valid, but building this RAM would exhaust the machine.
+//   mhdl check examples/checks/e051_memory_budget.hdl --lib core
+chip HugeMemory {
+    in  addr[40];
+    out y[32];
+    impl {
+        RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, wd <- '0, we <- false, rd -> y);
+    }
+}

@@ -1,0 +1,16 @@
+// arraysum: adds the 5 words at $gp and stores the sum right after them.
+// Needs $gp = 0x10010000 preset (see arraysum.json). Uses lw, sw, add, addi
+// and beq, including a backward branch. With only beq, the loop exit is
+// "beq $t0, $zero, done" and the loop jump is "beq $zero, $zero, loop".
+@0x00400000
+0x20080005    # 0x00400000        addi $t0, $zero, 5      count
+0x03804820    # 0x00400004        add  $t1, $gp, $zero    pointer
+0x00001020    # 0x00400008        add  $v0, $zero, $zero  sum = 0
+0x11000005    # 0x0040000c  loop: beq  $t0, $zero, done   offset +5
+0x8d2a0000    # 0x00400010        lw   $t2, 0($t1)
+0x004a1020    # 0x00400014        add  $v0, $v0, $t2
+0x21290004    # 0x00400018        addi $t1, $t1, 4
+0x2108ffff    # 0x0040001c        addi $t0, $t0, -1
+0x1000fffa    # 0x00400020        beq  $zero, $zero, loop offset -6
+0xad220000    # 0x00400024  done: sw   $v0, 0($t1)
+0x1000ffff    # 0x00400028  halt: beq  $zero, $zero, halt

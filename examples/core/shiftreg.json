@@ -1,0 +1,13 @@
+{
+  "kind": "chip",
+  "top": "ShiftReg<4>",
+  "files": ["sequential.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "starts at 0, shift in 1", "set": { "x": 1 }, "expect": { "q": "0x0" }, "tick": 1 },
+    { "name": "shift in 0",              "set": { "x": 0 }, "expect": { "q": "0x1" }, "tick": 1 },
+    { "name": "shift in 1",              "set": { "x": 1 }, "expect": { "q": "0x2" }, "tick": 1 },
+    { "name": "shift in 1 again",        "set": { "x": 1 }, "expect": { "q": "0x5" }, "tick": 1 },
+    { "name": "final pattern 1011",      "set": { "x": 0 }, "expect": { "q": "0xB" } }
+  ]
+}

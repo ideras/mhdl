@@ -1,0 +1,50 @@
+// Sequential chips of core: Reg and DFF in feedback loops, chip tests with
+// tick, and a run that halts at the fixed point.
+//
+//   mhdl test --spec examples/core/counter.json
+//   mhdl test --spec examples/core/shiftreg.json
+//   mhdl test --spec examples/core/countto.json
+//   mhdl run  examples/core/sequential.hdl --lib core --top "CountTo<8, 10>" --table --changes
+
+// Counts up by one at every clock edge while en is 1. The loop count -> inc ->
+// r.d is legal because d is sampled at the edge. $ONE is a compile-time
+// value: the number 1, zero-extended to the width of pin b, here N bits.
+chip Counter<N = 8> {
+    in  en;
+    out count[N];
+    impl {
+        const ONE = 1;
+        Reg<N> r(d <- next, we <- en, q -> count);
+        Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
+    }
+}
+
+// A chain of N DFFs: at each edge, bit 0 takes x and bit i takes bit i-1.
+chip ShiftReg<N = 4> {
+    in  x;
+    out q[N];
+    impl {
+        for i = 0 .. N-1 {
+            if (i == 0) {
+                DFF ff[i](d <- x, q -> q[i]);
+            } else {
+                DFF ff[i](d <- q[i-1], q -> q[i]);
+            }
+        }
+    }
+}
+
+// Counts to LIMIT and holds. From then on no cell changes, so a run stops at
+// the fixed point (cycle LIMIT) instead of the cycle ceiling. The counter's
+// register is the one-cell memory top.c.r. ${LIMIT:N} gives LIMIT its own
+// width, so the assign declares limit as an N-bit wire; it is E022 if LIMIT
+// does not fit in N bits.
+chip CountTo<N = 8, LIMIT = 10> {
+    out count[N];
+    impl {
+        ${LIMIT:N} -> limit;
+        Eq<N>      atLimit(a <- count, b <- limit, y -> done);
+        Not        stop(x <- done, y -> en);
+        Counter<N> c(en <- en, count -> count);
+    }
+}

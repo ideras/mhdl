@@ -1,0 +1,10 @@
+// expect: E022  '$LIMIT' is 300, which does not fit in 8 bits
+// A compile-time value takes the pin's width, and its value must fit in it.
+//   mhdl check examples/checks/e022_value_too_big.hdl
+chip TooBig<LIMIT = 300> {
+    in  x[8];
+    out hit;
+    impl {
+        Eq<8> eq(a <- x, b <- $LIMIT, y -> hit);
+    }
+}

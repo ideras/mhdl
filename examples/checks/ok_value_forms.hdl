@@ -1,0 +1,15 @@
+// expect: ok
+// The three forms of a compile-time value. $LIMIT and ${LIMIT} are the same:
+// the value of LIMIT, as wide as the pin it connects to. ${LIMIT:N} has its
+// own width, N, so it can declare the wire limit.
+//   mhdl check examples/checks/ok_value_forms.hdl
+chip ValueForms<N = 8, LIMIT = 10> {
+    in  x[N];
+    out hit1, hit2, hit3;
+    impl {
+        ${LIMIT:N} -> limit;
+        Eq<N> e1(a <- x, b <- $LIMIT,   y -> hit1);
+        Eq<N> e2(a <- x, b <- ${LIMIT}, y -> hit2);
+        Eq<N> e3(a <- x, b <- limit,    y -> hit3);
+    }
+}

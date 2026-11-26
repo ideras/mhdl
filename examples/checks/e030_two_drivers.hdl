@@ -1,0 +1,11 @@
+// expect: E030  bits 20..16 of 'r' have two drivers
+// The example from the "Signals, widths and sub-buses" table.
+//   mhdl check examples/checks/e030_two_drivers.hdl
+chip TwoDrivers {
+    in  a[16], b[21];
+    out r[32];
+    impl {
+        r[31..16] <- a;
+        r[20..0]  <- b;
+    }
+}

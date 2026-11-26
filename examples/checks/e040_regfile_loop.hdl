@@ -1,0 +1,12 @@
+// expect: E040  loop: rf -> rf
+// RegFile holds state, but ra1 is read in the same cycle, so feeding it from
+// rd1 is a real combinational loop. The draft rule ("a loop through a
+// sequential chip is fine") would have missed it.
+//   mhdl check examples/checks/e040_regfile_loop.hdl
+chip RegFileLoop {
+    out y[32];
+    impl {
+        RegFile<32, 32> rf(ra1 <- y[4..0], ra2 <- 5'd0, wa <- 5'd0, wd <- '0, we <- false,
+                           rd1 -> y, rd2 -> _);
+    }
+}

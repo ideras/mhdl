@@ -1,0 +1,29 @@
+{
+  "kind": "chip",
+  "top": "GateBench",
+  "files": ["gates.hdl", "gates_bench.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    {
+      "name": "truth tables, sel = 0",
+      "set": { "a": "0x3", "b": "0x5", "sel": 0 },
+      "expect": {
+        "notN": "0xC", "andN": "0x1", "orN": "0x7", "xorN": "0x6", "muxN": "0x3",
+        "notB": "0xC", "andB": "0x1", "orB": "0x7", "xorB": "0x6", "norB": "0x8", "nandB": "0xE", "muxB": "0x3"
+      }
+    },
+    {
+      "name": "truth tables, sel = 1",
+      "set": { "a": "0x3", "b": "0x5", "sel": 1 },
+      "expect": { "muxN": "0x5", "muxB": "0x5" }
+    },
+    {
+      "name": "all ones against all zeros",
+      "set": { "a": "0xF", "b": "0x0", "sel": 1 },
+      "expect": {
+        "notN": "0x0", "andN": "0x0", "orN": "0xF", "xorN": "0xF", "muxN": "0x0",
+        "notB": "0x0", "andB": "0x0", "orB": "0xF", "xorB": "0xF", "norB": "0x0", "nandB": "0xF", "muxB": "0x0"
+      }
+    }
+  ]
+}

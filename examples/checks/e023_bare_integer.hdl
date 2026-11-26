@@ -1,0 +1,9 @@
+// expect: E023  bare integer used as a signal; use '8'd0' or ''0'
+//   mhdl check examples/checks/e023_bare_integer.hdl
+chip BareInteger {
+    in  x[8], sel;
+    out y[8];
+    impl {
+        Mux<8> m(a <- 0, b <- x, sel <- sel, y -> y);
+    }
+}

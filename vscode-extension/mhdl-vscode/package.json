@@ -1,0 +1,41 @@
+{
+  "name": "mhdl",
+  "displayName": "Mini-HDL",
+  "description": "Syntax highlighting for Mini-HDL (MHDL), a small structural HDL for computer organization courses",
+  "version": "0.2.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "mhdl",
+        "aliases": [
+          "Mini-HDL",
+          "MHDL",
+          "mhdl"
+        ],
+        "extensions": [
+          ".mhdl",
+          ".hdl"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mhdl",
+        "scopeName": "source.mhdl",
+        "path": "./syntaxes/mhdl.tmLanguage.json"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ideras/mhdl"
+  }
+}

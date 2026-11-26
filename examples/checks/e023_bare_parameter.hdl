@@ -1,0 +1,9 @@
+// expect: E023  'LIMIT' is a parameter, not a signal; use '$LIMIT'
+//   mhdl check examples/checks/e023_bare_parameter.hdl
+chip BareParameter<LIMIT = 10> {
+    in  x[8];
+    out hit;
+    impl {
+        Eq<8> eq(a <- x, b <- LIMIT, y -> hit);
+    }
+}

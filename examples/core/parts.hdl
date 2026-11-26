@@ -1,0 +1,27 @@
+// One bench for the combinational datapath parts of core: SignExt, ZeroExt,
+// ShiftL, Decoder, Mux4, OrReduce, AndReduce and Eq, plus the Split and Merge
+// constructs, fill literals and reading an out port inside the chip.
+//
+//   mhdl test --spec examples/core/parts.json
+
+chip PartsBench {
+    in  x[16], s[2], k[3];
+    out sx[32], zx[32], sh[32], dec[8], m4[16], anyBit, allBits, isZero, swapped[16];
+    impl {
+        SignExt<16, 32> sext(x <- x, y -> sx);
+        ZeroExt<16, 32> zext(x <- x, y -> zx);
+        ShiftL<32, 2>   shift(x <- sx, y -> sh);
+        Decoder<3>      oneHot(x <- k, y -> dec);
+
+        // s = 0: x   1: all ones   2: all zeros   3: x with its bytes swapped
+        Mux4<16> pick(a <- x, b <- 16'hFFFF, c <- '0, d <- swapped, sel <- s, y -> m4);
+
+        OrReduce<16>  anyOne(x <- x, y -> anyBit);
+        AndReduce<16> allOnes(x <- x, y -> allBits);
+        Eq<16>        zero(a <- x, b <- '0, y -> isZero);
+
+        // Byte swap: Split names the halves, Merge joins them in the other order.
+        Split<16 : hi[8], lo[8]>(x <- x);
+        Merge<16 : first[8], second[8]>(first <- lo, second <- hi, y -> swapped);
+    }
+}
