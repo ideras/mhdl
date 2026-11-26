@@ -94,11 +94,12 @@ func TestCheckExamples(t *testing.T) {
 // The core examples and the reference control unit check cleanly.
 func TestCoreExamples(t *testing.T) {
 	sets := [][]string{
-		{"../examples/core/gates.hdl", "../examples/core/gates_bench.hdl"},
-		{"../examples/core/adders.hdl"},
-		{"../examples/core/parts.hdl"},
-		{"../examples/core/sequential.hdl"},
-		{"../examples/mips/control.hdl"},
+		{"../examples/core/gates/gates.hdl", "../examples/core/gates/gates_bench.hdl"},
+		{"../examples/core/adders/adders.hdl"},
+		{"../examples/core/parts/parts.hdl"},
+		{"../examples/core/counter/counter.hdl"},
+		{"../examples/core/shiftreg/shiftreg.hdl"},
+		{"../examples/mips/common/control.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

@@ -1,7 +1,7 @@
 {
   "kind": "chip",
   "top": "MipsControl",
-  "files": ["control.hdl"],
+  "files": ["../common/control.hdl"],
   "vectors": [
     { "name": "add",  "set": { "op": "0x00", "funct": "0x20" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },
     { "name": "addu", "set": { "op": "0x00", "funct": "0x21" }, "expect": { "regDst": 1, "aluSrc": 0, "memToReg": 0, "regWrite": 1, "memWrite": 0, "branch": 0, "aluCtl": "0b0010" } },

@@ -1,9 +1,9 @@
 {
   "kind": "chip",
   "top": "SevenSeg",
-  "files": ["memories.hdl"],
+  "files": ["sevenseg.hdl"],
   "lib": ["core"],
-  "load": { "top.table": "data/seg7.hex" },
+  "load": { "top.table": "seg7.hex" },
   "vectors": [
     { "name": "0", "set": { "digit": "0x0" }, "expect": { "seg": "0x3F" } },
     { "name": "1", "set": { "digit": "0x1" }, "expect": { "seg": "0x06" } },

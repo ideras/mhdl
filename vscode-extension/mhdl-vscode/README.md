@@ -10,7 +10,7 @@ from Nand gates up to a single-cycle MIPS32 processor.
   sized and fill literals, compile-time values (`$LIMIT`, `${LIMIT}`,
   `${LIMIT:N}`), and the `<-` / `->` connection arrows
 - Built-in chips of the `core` and `mips` libraries (`Mux`, `ROM`, `RAM`, `RegFile`,
-  `ALU`, ...) and `Split` / `Merge` highlighted as classes; `clog2` as a function
+  `ALU`, ...) highlighted as classes; `clog2` as a function
 - Line and block comments, bracket matching, auto-closing pairs, auto-indent
 
 ## File extensions
@@ -20,4 +20,4 @@ installed, VS Code may pick it for `.hdl` files; use `.mhdl` to avoid the clash.
 
 ## Install
 
-Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.2.0.vsix`.
+Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.3.0.vsix`.

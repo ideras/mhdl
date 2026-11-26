@@ -1,0 +1,11 @@
+// expect: E020  ''1' has no width of its own, so it cannot be part of '{'1, a}'
+// Every part of a concatenation needs a width of its own. A fill literal and
+// a plain compile-time value take the width of what they connect to.
+//   mhdl check examples/checks/e020_concat_part.hdl
+chip ConcatPart {
+    in  a[3];
+    out y[4];
+    impl {
+        y <- {'1, a};
+    }
+}

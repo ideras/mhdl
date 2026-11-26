@@ -29,7 +29,7 @@ It keeps the Nand2Tetris idea (define a chip by wiring other chips together) and
 | Reading an `out` port | not allowed | allowed |
 | Slice order | `x[0..7]` (low..high) | `x[7..0]` (high..low), as in the MIPS manuals |
 | Constants | `true` / `false` fill any width | sized literals (`32'd4`), fill literals (`'0`, `'1`) and compile-time values (`$LIMIT`, `${LIMIT:N}`) |
-| Instruction fields | sliced by hand | named-field `Split` |
+| Joining buses | sub-bus outputs (`out[0..7]=a`) | concatenation `{a, b}` and repetition `{$N{a}}` |
 | Keywords | upper case | lower case |
 
 **Out of scope for v0.1:** tri-state or X/Z values, gate delays, multiple clocks, behavioral code in user chips, pipelining.
@@ -42,7 +42,7 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | --- | --- |
 | Comments | `// to end of line` and `/* block, not nested */` |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
-| Keywords | `chip in out impl wire const for if else probe true false` (reserved, never usable as names). `Split` and `Merge` start the constructs of the same name, so they cannot name a chip |
+| Keywords | `chip in out impl wire const for if else probe true false` (reserved, never usable as names). |
 | Discard name | `_` means "unused output" in a connection |
 | Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). Unsized: used only in compile-time expressions and generic arguments |
 | Sized literal | `<width>'<base><digits>`: `32'd4`, `5'd31`, `8'hFF`, `1'b0`. The value must fit the width |
@@ -83,8 +83,9 @@ param     = ID [ "=" expr ] ;
 port      = ( "in" | "out" ) decl { "," decl } ";" ;
 decl      = ID [ "[" expr "]" ] ;
 
-stmt      = wire | const | assign | instance | split | for | if | probe ;
-wire      = "wire" decl { "," decl } ";" ;
+stmt      = wire | const | assign | instance | for | if | probe ;
+wire      = "wire" wdecl { "," wdecl } ";" ;
+wdecl     = decl [ "<-" value ] ;
 const     = "const" ID "=" expr ";" ;
 assign    = ref "<-" value ";"  |  value "->" ref ";" ;
 instance  = ID [ "<" garg { "," garg } ">" ] [ label ]
@@ -92,15 +93,15 @@ instance  = ID [ "<" garg { "," garg } ">" ] [ label ]
 label     = ID [ "[" expr "]" ] ;
 garg      = [ ID "=" ] expr ;
 conn      = ID "<-" value  |  ID "->" ( ref | "_" ) ;
-split     = ("Split" | "Merge") "<" expr ":" field { "," field } ">"
-            "(" conn { "," conn } ")" ";" ;     (* see Split and Merge *)
-field     = ( ID | "_" ) "[" expr "]" ;
 for       = "for" ID "=" expr ".." expr "{" { stmt } "}" ;
 if        = "if" "(" expr ")" "{" { stmt } "}" [ "else" ( if | "{" { stmt } "}" ) ] ;
 probe     = "probe" ref { "," ref } ";" ;
 ref       = ID [ "[" expr [ ".." expr ] "]" ] ;
-value     = ref | literal | "$" ID | "${" ID [ ":" expr ] "}" ;
+value     = ref | literal | "$" ID | "${" ID [ ":" expr ] "}" | concat | repeat ;
 literal   = SIZED | FILL | "true" | "false" ;
+concat    = "{" value { "," value } "}" ;
+repeat    = "{" count "{" value { "," value } "}" "}" ;
+count     = INT | "$" ID | "${" ID "}" ;
 
 expr      = operand { binop operand } ;    (* precedence: see below *)
 operand   = INT | ID | ID "(" [ expr { "," expr } ] ")" | "(" expr ")" ;
@@ -130,6 +131,7 @@ binop     = "*" | "/" | "%" | "+" | "-" | "<<" | ">>" | "<" | "<=" | ">" | ">="
 - A name that appears on the right of `->` (or the left of `<-`) and was never declared is declared implicitly, with the width of the pin that drives it. Slices of an undeclared name are an error, so buses driven bit by bit need an explicit `wire`.
 - An optional label names an instance (`Mux<32> pcMux(...)`). Labels appear in traces as `top.pcMux.y`. Without one, the tool names the instance `Mux_0`, `Mux_1`, and so on.
 - `assign` statements connect signals directly: `cout <- c[N-1];` or `32'd0 -> zeroBus;`.
+- A wire can be driven in its declaration: `wire s[N] <- {$N{sel}};` is `wire s[N]; s <- {$N{sel}};`. A width in brackets is checked against the value (E020); without brackets the wire takes the value's width, so `wire jump <- {...};` declares a wire as wide as the concatenation. Signals always move along arrows, so `wire s = x;` is a syntax error with a hint.
 
 ## Generics
 
@@ -185,7 +187,7 @@ Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every
 
 - **Declaring.** Ports and wires take a width in brackets: `in a[8]`, `wire c[N]`. No brackets means 1 bit.
 - **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. Indices are compile-time expressions, high must be at least low, and both must be inside the bus. There is no run-time indexing: use `Mux` or `Decoder`.
-- **No implicit resizing.** A 16-bit signal never connects to a 32-bit pin by itself. Use a slice, `ZeroExt`, `SignExt` or `Merge`, so the student sees every width change.
+- **No implicit resizing.** A 16-bit signal never connects to a 32-bit pin by itself. Use a slice, a concatenation, `ZeroExt` or `SignExt`, so the student sees every width change.
 - **Literals.** A sized literal, and a compile-time value with its own width (`${LIMIT:N}`), must have exactly the pin's width. A fill literal (`'0`, `'1`) and a plain compile-time value (`$LIMIT`) take the pin's width. A bare integer such as `0`, or a bare parameter such as `LIMIT`, is never a signal (error E023).
 - **Drivers.** Every bit of a wire or `out` port has exactly one driver: an instance output, or an `assign`. Inputs of the chip are driven from outside. Different instances may drive different slices of one bus if the slices cover it with no overlap. A bit with no driver is error E031; a bit with two drivers is E030. A wire that is neither driven nor read is only warning W001.
 - **Fan-out.** A signal can feed any number of input pins.
@@ -204,35 +206,48 @@ Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every
 | Two 16-bit outputs driving `r[31..16]` and `r[15..0]` | OK: together they cover `r` |
 | Outputs driving `r[31..16]` and `r[20..0]` | E030: bits 20..16 have two drivers |
 
-## Split and Merge with named fields
+## Slices, concatenation and repetition
 
-`Split` cuts a bus into named fields and `Merge` joins named fields back into one bus. Both are language constructs, not library chips: the elaborator turns them into bit ranges of signals, so they cost nothing in simulation.
+A slice takes bits out of a bus, and concatenation and repetition join values into one. All three are pure wiring: the elaborator turns them into bit ranges and copies of signals.
 
-**Split.** The generic part gives the total width, then the fields from the most significant bit down, so the list reads like the MIPS instruction diagram. Each field becomes a wire you can use anywhere in the chip.
-
-```
-Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
-
-Mux<5> dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);   // rt, rd are fields of inst
-```
-
-- The widths must add up to the total (E024 otherwise). Use `_[n]` for bits you do not need.
-- Field names are ordinary wires: they must be unique in the chip and cannot clash with other signals.
-- A bus can be split more than once, but the field names must differ. For the other MIPS formats, slicing is usually simpler than a second `Split`.
-
-**Merge.** The same notation in reverse: each field is an input pin, and the joined bus comes out of `y`.
+**Naming fields.** A wire list with slices names the fields of a bus, with the bit ranges of the MIPS reference card. Each field is an ordinary wire, usable anywhere in the chip:
 
 ```
-Merge<32 : hi[4], target[26], lo[2]>(hi <- pc4[31..28], target <- inst[25..0], lo <- 2'b00, y -> jumpAddr);
+wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
+     rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
+
+Mux<5> dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
 ```
+
+Fields may overlap, as the MIPS formats do: `wire imm <- inst[15..0];` covers `rd`, `shamt` and `funct`.
+
+**Concatenation.** `{a, b, c}` joins values into one bus, the first in the high bits, like a slice `x[7..4]`:
+
+```
+wire jumpAddr <- {pc4[31..28], inst[25..0], 2'b00};
+```
+
+**Repetition.** `{$N{v}}` repeats `v` `N` times, and `{$N{a, b}}` repeats a list. The count is `$NAME` or `${NAME}` (a parameter, `const` or loop variable) or an integer, and must be at least 1 (E052). An expression goes through a `const` first. Together with concatenation, repetition writes any width change by hand:
+
+```
+wire s[N] <- {$N{sel}};                         // fan one bit out to N
+wire imm32 <- {{16{inst[15]}}, inst[15..0]};    // sign extension
+wire branchOff <- {imm32[29..0], 2'b00};        // shift left by 2
+```
+
+- Every part needs a width of its own: a signal, bit or slice, a sized literal, `true` / `false`, `${NAME:WIDTH}`, or another concatenation or repetition. `'0`, `'1` and `$NAME` take the width of what they connect to, so they are E020 inside braces.
+- The result is at most 64 bits wide (E052), and must match the pin or signal it connects to, as any value must (E020).
+- Concatenation and repetition are values: they feed input pins and assignments, and cannot be driven. To cut a bus into parts, name its slices.
+- A part's first token decides the form: a count followed by `{` starts a repetition, anything else a concatenation.
+- They replace only the chips that are pure wiring (`SignExt`, `ZeroExt`, `ShiftL`), never logic, so a `--allow` exercise keeps its meaning.
 
 **MIPS32 instruction formats**
 
-| Format | Fields (high to low) | Notation |
+| Format | Fields (high to low) | Slices |
 | --- | --- | --- |
-| R-type | op 6, rs 5, rt 5, rd 5, shamt 5, funct 6 | `Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>` |
-| I-type | op 6, rs 5, rt 5, imm 16 | the R-type `Split` for `op`, `rs`, `rt`, plus `inst[15..0]` for `imm` |
-| J-type | op 6, target 26 | the R-type `Split` for `op`, plus `inst[25..0]` for `target` |
+| R-type | op 6, rs 5, rt 5, rd 5, shamt 5, funct 6 | `inst[31..26]`, `inst[25..21]`, `inst[20..16]`, `inst[15..11]`, `inst[10..6]`, `inst[5..0]` |
+| I-type | op 6, rs 5, rt 5, imm 16 | the R-type `op`, `rs` and `rt`, plus `inst[15..0]` |
+| J-type | op 6, target 26 | the R-type `op`, plus `inst[25..0]` |
 
 ## Built-in chips
 
@@ -389,7 +404,7 @@ The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0.
 
@@ -429,7 +444,7 @@ All files named on the command line form one design, and chip names are global. 
 
 **Keys for both kinds.**
 
-- `files` lists `.hdl` files, relative to the spec's directory, that are added to the files on the command line, so a spec can carry its own design: `"files": ["cpu.hdl", "control.hdl"]`.
+- `files` lists `.hdl` files that are added to the files on the command line, so a spec can carry its own design: `"files": ["cpu.hdl", "../common/control.hdl"]`. Every path in a spec (`files`, `load`, `rom`, `ram`) is looked up first next to the spec, then in each `-I DIR` given to `mhdl test`, in order, as `#include "x.h"` is in gcc. `..` is allowed, but the file must be inside the spec's directory, the current directory or an `-I` directory, and absolute paths are rejected.
 - `top`, `lib` and `allow` work like the flags of the same name (`"lib": ["core"]`, `"allow": ["Nand", "DFF"]`). A flag given on the command line overrides them.
 - `load` and `init` apply before the first cycle of a run test and before the first vector of a chip test.
 
@@ -465,7 +480,7 @@ Compile errors appear in `errors` as `{ "code", "file", "line", "col", "message"
 
 **Use from Go.** The command is a thin wrapper over a Go package, so the exam platform can import the same test runner and get the same result structure without starting a process. It can also register its own chip library, for example for a lab-specific device. The module path is `github.com/ideras/mhdl`.
 
-**Running untrusted submissions.** The tool reads only the files named by flags and the spec. Paths in a spec resolve inside the spec's directory (`..` and absolute paths are rejected). It never opens the network or starts a process. The cycle ceiling, wall-clock timeout and elaboration limits (E051, including the total memory size) bound every run.
+**Running untrusted submissions.** The tool reads only the files named by flags and the spec. The files a spec names must be inside the spec's directory, the current directory or an `-I` directory, after symbolic links are resolved. A spec names memory files whose contents results can show, so the exam platform runs `mhdl` in the exam folder and passes only the `-I` folders it trusts. It never opens the network or starts a process. The cycle ceiling, wall-clock timeout and elaboration limits (E051, including the total memory size) bound every run.
 
 ## Errors and diagnostics
 
@@ -490,18 +505,17 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` |
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` |
 | E023 | Bare integer or parameter used as a signal | `use '8'd0' or ''0'`; `'LIMIT' is a parameter; use '$LIMIT'` |
-| E024 | Split or Merge widths do not add up | `fields add up to 28 bits, expected 32` |
 | E030 | Bit has two drivers | `bit 3 of 'z' driven by 'u1.y' and 'u2.y'` |
 | E031 | Bit has no driver | `bits 15..8 of 'sum' are never driven` |
 | E032 | Unknown name, or write to an `in` port | `'in' port 'a' cannot be driven inside the chip` |
-| E033 | Duplicate signal or field name | `'rt' is already declared at line 6` |
+| E033 | Duplicate signal or instance name | `'rt' is already declared at line 6` |
 | E034 | Duplicate chip name | `chip 'Add' is defined in a.hdl and b.hdl` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `loop: alu -> mux1 -> alu` |
 | E050 | Generic argument missing or invalid | `chip Adder needs a value for 'N'` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` |
 | E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` |
 | E060 | Chip not allowed by `--allow` | `ALU is not allowed in this exercise` |
-| W001 | Wire, Split field or implicit signal never read | `wire 'tmp' is never used` |
+| W001 | Wire or implicit signal never read | `wire 'tmp' is never used` |
 | W002 | Probe or watch path matches nothing | `'top.alu.carry' not found` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` |
 
@@ -523,7 +537,8 @@ chip Cpu {
         pc_out <- pc;
 
         // ---- decode ----
-        Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
+        wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
+             rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
         MipsControl ctl(op <- op, funct <- funct,
                         regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
                         regWrite -> regWrite, memWrite -> memWrite, branch -> branch,
@@ -561,15 +576,15 @@ mhdl run cpu.hdl std/mips.hdl --top Cpu --rom prog.hex --set 'top.rf.r[$gp]=0x10
 mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 ```
 
-**Left out on purpose, as exercises:** `j`, `jal` and `jr` (a `Merge` for the jump address plus a three-way PC `Mux4`), `lui` (a `Merge` of the immediate with 16 zero bits, and one more write-back `Mux`), and `andi` / `ori` (a `ZeroExt` and one more control signal). Once students add `lui` and `ori`, the code an assembler such as MARS generates for data labels and `la` runs as is, and the `$gp` preset is no longer needed.
+**Left out on purpose, as exercises:** `j`, `jal` and `jr` (a concatenation for the jump address plus a three-way PC `Mux4`), `lui` (the immediate concatenated with 16 zero bits, and one more write-back `Mux`), and `andi` / `ori` (a `ZeroExt` and one more control signal). Once students add `lui` and `ori`, the code an assembler such as MARS generates for data labels and `la` runs as is, and the `$gp` preset is no longer needed.
 
 ## Decisions, open questions and build plan
 
-This draft makes seventeen choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes twenty choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
-- `in` and `out` are reserved words, so built-in pins are named `x`, `y`, `a`, `b`. The input pin of `Split` is `x`; the earlier chat sketch called it `in`.
+- `in` and `out` are reserved words, so built-in pins are named `x`, `y`, `a`, `b`.
 - Slices are written high..low (`x[31..26]`), the opposite of Nand2Tetris.
 - A chip may read its own `out` ports.
 - Signals are at most 64 bits wide.
@@ -586,6 +601,9 @@ This draft makes seventeen choices on your behalf, and each is easy to reverse b
 - The worked example has no `lui`, which is left as an exercise, so every test presets `$gp` with the base of `DataMem`.
 - In a chip test, an input left out of a vector keeps its previous value.
 - A test spec's `top`, `lib` and `allow` are defaults that command-line flags override, and its `files` are added to the command line's.
+- There is no `Split` or `Merge`: a wire list of slices names the fields of a bus, and concatenation joins values. Concatenation and repetition are values only and cannot be driven.
+- A wire is driven in its declaration with an arrow, `wire s <- v;`, never with `=`, which always binds compile-time values.
+- Paths in a spec may use `..` and `-I` directories, but must stay inside the spec's directory, the current directory or an `-I` directory.
 
 **Open questions**
 

@@ -469,7 +469,6 @@ The conformance suite then covers it automatically. The exam platform can regist
   }
   ```
 
-- `Split` and `Merge` are language constructs with their own syntax, not library chips. The elaborator turns them into bit ranges of signals, so they cost nothing at run time.
 - Two libraries that define the same chip name are error E034, the same as two `.hdl` files.
 
 ## Import and export: `memfile`
@@ -623,7 +622,7 @@ func TestLibraries(t *testing.T) { testkit.Check(t, core.Library, mips.Library) 
 These changes are now part of the language spec.
 
 1. **Lexical structure.** Add `clog2(x)` to the compile-time expressions. The draft already uses it for `ALU` and `RegFile` pin widths but never defines it.
-2. **Built-in chips.** Split the section into the `core` and `mips` libraries, add `ROM` and `RAM`, and describe `Split` and `Merge` as language constructs. Each pin table gets a "sampled at the edge" mark.
+2. **Built-in chips.** Split the section into the `core` and `mips` libraries, add `ROM` and `RAM`. Each pin table gets a "sampled at the edge" mark.
 3. **Simulation semantics, step 3.** Order chips over combinational pins only, and define E040 as a loop through combinational pins.
 4. **Probes, tracing and memory loading.** Use `--load`, `--dump`, `--set` and `--watch` on any memory path, with views (`:asm`) and the new `--changes`. `--rom`, `--ram`, `--dump-regs` and `--dump-mem` become role shortcuts. Add `--lib`.
 5. **Test specs.** Add `load`, `init` and `expect.state` keyed by path. `rom`, `ram`, `regs` and `mem` become shortcuts.

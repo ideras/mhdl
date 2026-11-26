@@ -200,6 +200,25 @@ func TestTest(t *testing.T) {
 	if code, out, _ := mhdl("test", "--spec", ceiling); code != 1 || !strings.Contains(out, "did not stop within 5 cycles") {
 		t.Errorf("ceiling: exit %d\n%s", code, out)
 	}
+	// -I: a spec that names a shared file without a path.
+	shared := filepath.Join(dir, "shared")
+	os.Mkdir(shared, 0o755)
+	write(t, shared, "lib.hdl", counter)
+	sub := filepath.Join(dir, "sub")
+	os.Mkdir(sub, 0o755)
+	incSpec := write(t, sub, "inc.json", `{ "kind": "run", "top": "CountTo<8, 2>", "files": ["lib.hdl"] }`)
+	if code, _, errOut := mhdl("test", "--spec", incSpec); code != 4 || !strings.Contains(errOut, `cannot find "lib.hdl"`) {
+		t.Errorf("without -I: exit %d %s", code, errOut)
+	}
+	if code, out, errOut := mhdl("test", "--spec", incSpec, "-I", shared); code != 0 {
+		t.Errorf("-I DIR: exit %d %s%s", code, out, errOut)
+	}
+	if code, _, _ := mhdl("test", "--spec", incSpec, "-I"+shared); code != 0 {
+		t.Errorf("-IDIR: exit %d", code)
+	}
+	if code, _, errOut := mhdl("check", "x.hdl", "-I", shared); code != 4 || !strings.Contains(errOut, "'-I' does not apply to mhdl check") {
+		t.Errorf("-I on check: exit %d %s", code, errOut)
+	}
 	compileErr := write(t, dir, "err.json", `{ "kind": "chip", "top": "Missing<", "files": ["c.hdl"], "vectors": [] }`)
 	write(t, dir, "bad.hdl", "chip Bad { out y; impl { } }")
 	brokenSpec := write(t, dir, "broken.json", `{ "kind": "chip", "top": "Bad", "files": ["bad.hdl"], "vectors": [] }`)

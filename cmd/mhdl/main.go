@@ -55,6 +55,10 @@ Flags for every command:
 Flags for check and test:
   --json            print one JSON document instead of text
 
+Flags for test:
+  -I DIR            also look for the files a spec names in DIR, and let the
+                    spec use files there (can repeat)
+
 Flags for run:
   --cycles N        the cycle ceiling (default 10000); 0 only settles the logic
   --set NAME=VALUE  set a top input, or a memory cell, before the first cycle
@@ -121,6 +125,7 @@ type options struct {
 	cycles                      int
 	timeout                     time.Duration
 	sets                        []string
+	includes                    []string        // -I directories
 	set                         map[string]bool // the value flags that were given
 	files                       []string
 }
@@ -147,6 +152,19 @@ func parseFlags(cmd string, args []string) (*options, error) {
 			o.files = append(o.files, a)
 		case a == "--":
 			flags = false
+		case a == "-I" || strings.HasPrefix(a, "-I"):
+			if cmd != "test" {
+				return nil, fmt.Errorf("'-I' does not apply to mhdl %s", cmd)
+			}
+			dir := strings.TrimPrefix(a, "-I")
+			if dir == "" {
+				if i+1 >= len(args) {
+					return nil, fmt.Errorf("'-I' needs a directory")
+				}
+				i++
+				dir = args[i]
+			}
+			o.includes = append(o.includes, dir)
 		case a == "-Wnone":
 			o.noWarnings = true
 		case strings.HasPrefix(a, "-Wno-"):
@@ -655,7 +673,7 @@ func (s *session) test() int {
 	if s.opts.spec == "" {
 		return s.usageError("--spec is required")
 	}
-	f, err := spec.Load(s.opts.spec)
+	f, err := spec.Load(s.opts.spec, s.opts.includes)
 	if err != nil {
 		return s.usageError("%v", err)
 	}

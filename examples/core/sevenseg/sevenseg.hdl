@@ -1,0 +1,15 @@
+// The generic ROM of core, with 7-bit cells and index addressing (STRIDE = 1).
+//
+//   mhdl test --spec examples/core/sevenseg/sevenseg.json
+//   mhdl run  examples/core/sevenseg/sevenseg.hdl --top SevenSeg \
+//       --load top.table=examples/core/sevenseg/seg7.hex --set digit=0xA --cycles 0 --dump top.table
+
+// Hex digit to seven-segment pattern (bits g f e d c b a, active high). The
+// table is a 16 x 7-bit ROM loaded from seg7.hex, one 7-bit cell per line.
+chip SevenSeg {
+    in  digit[4];
+    out seg[7];
+    impl {
+        ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
+    }
+}

@@ -10,7 +10,8 @@ chip Cpu {
         pc_out <- pc;
 
         // ---- decode ----
-        Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
+        wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
+             rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
         MipsControl ctl(op <- op, funct <- funct,
                         regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
                         regWrite -> regWrite, memWrite -> memWrite, branch -> branch,

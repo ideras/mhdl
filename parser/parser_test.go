@@ -30,12 +30,15 @@ chip Demo<N = 8, K, W = (N > 2)> {
     z <- $W;
     Mux<N, K = H + 1> m[0](a <- t, b <- ${K}, sel <- sel, y -> y);
     Nand(a <- true, b <- 1'b0, y -> _);
-    Split<N : hi[H], _[N-H]>(x <- a);
-    Merge<16 : first[8], second[8]>(first <- lo, second <- hi, y -> swapped);
+    wire hi <- a[N-1..H], lo <- a[H-1..0];
+    swapped <- {lo, hi};
     for i = 0 .. N-1 {
       if (i == 0) { DFF ff[i](d <- b, q -> _); } else if (i < H) { } else { probe t[i]; }
     }
     probe y, z;
+    wire s[N] <- {$N{b}}, w <- {a[1..0], 2'b10}, r <- {${K}{a[0], sel}};
+    {4{true}} -> four;
+    Not(x <- {{2{a[0]}}, a[N-3..0]}, y -> _);
   }
 }
 
@@ -53,8 +56,8 @@ chip Empty { impl { } }
         z <- $W;
         Mux<N, K = H + 1> m[0](a <- t, b <- ${K}, sel <- sel, y -> y);
         Nand(a <- true, b <- 1'b0, y -> _);
-        Split<N : hi[H], _[N-H]>(x <- a);
-        Merge<16 : first[8], second[8]>(first <- lo, second <- hi, y -> swapped);
+        wire hi <- a[N-1..H], lo <- a[H-1..0];
+        swapped <- {lo, hi};
         for i = 0 .. N - 1 {
             if (i == 0) {
                 DFF ff[i](d <- b, q -> _);
@@ -64,6 +67,9 @@ chip Empty { impl { } }
             }
         }
         probe y, z;
+        wire s[N] <- {$N{b}}, w <- {a[1..0], 2'b10}, r <- {${K}{a[0], sel}};
+        {4{true}} -> four;
+        Not(x <- {{2{a[0]}}, a[N-3..0]}, y -> _);
     }
 }
 
@@ -216,8 +222,6 @@ func TestSyntaxErrors(t *testing.T) {
 		{"chip A { impl { x -> ¦_; } }", "'_' cannot be the target of an assignment", ""},
 		{"chip A { impl { x ¦= y; } }", "unexpected '=' after 'x'", "'x <- signal;'"},
 		{"chip A { impl { for i = 0¦ to 7 { } } }", "expected '..' between the bounds of the loop", "for i = 0 .. N-1"},
-		{"chip ¦Split { impl { } }", "'Split' is a language construct and cannot be the name of a chip", ""},
-		{"chip A { impl { Split¦(x <- a); } }", "expected '<' after 'Split'", "Split<32 : hi[16], lo[16]>"},
 		{"chip A { impl { Nand(a <- a, y -> y);¦", "expected '}' to close 'impl'", ""},
 		{"chip A { impl { ¦chip B { } } }", "a chip cannot be defined inside another chip", ""},
 		{"chip A { impl { Mux<¦>(); } }", "empty generic argument list", "Mux(...)"},
@@ -225,8 +229,6 @@ func TestSyntaxErrors(t *testing.T) {
 		{"chip A { impl { const X = ¦-1; } }", "compile-time values are unsigned, so there is no unary '-'", ""},
 		{"chip A { impl { Nand(a <- x¦ b <- y); } }", "expected ',' or ')' in the connection list", ""},
 		{"chip A { impl { } } ¦}", "expected 'chip', found '}'", "no matching '{'"},
-		{"chip A { impl { Split<32 : op[6]> s(x <- i); } }", "Split takes no instance label", ""},
-		{"chip A { impl { Split<32¦, op[6]>(x <- i); } }", "expected ':' after the total width of Split", ""},
 		{"chip A { impl { y -> ¦8'd0; } }", "expected a signal name after '->', found '8'd0'", ""},
 		{"chip A { impl { Nand(y -> ¦8'd0); } }", "expected a signal name or '_' after '->', found '8'd0'", "'y -> _'"},
 		{"chip A { impl { 8'd0¦ x; } }", "expected '->' after '8'd0'", "8'd0 -> x;"},

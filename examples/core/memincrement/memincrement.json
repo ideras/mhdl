@@ -1,7 +1,7 @@
 {
   "kind": "chip",
   "top": "MemIncrement",
-  "files": ["memories.hdl"],
+  "files": ["memincrement.hdl"],
   "lib": ["core"],
   "vectors": [
     { "name": "cell 3 starts at 0",               "set": { "addr": 3 }, "expect": { "value": 0 }, "tick": 1 },

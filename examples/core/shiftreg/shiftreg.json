@@ -1,7 +1,7 @@
 {
   "kind": "chip",
   "top": "ShiftReg<4>",
-  "files": ["sequential.hdl"],
+  "files": ["shiftreg.hdl"],
   "lib": ["core"],
   "vectors": [
     { "name": "starts at 0, shift in 1", "set": { "x": 1 }, "expect": { "q": "0x0" }, "tick": 1 },

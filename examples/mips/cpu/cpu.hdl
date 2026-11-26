@@ -1,8 +1,8 @@
 // The single-cycle MIPS32 datapath from the worked example of the language
 // spec, unchanged. It uses every chip of the mips library (InstrMem, DataMem,
-// RegFile, ALU) and the MipsControl of control.hdl.
+// RegFile, ALU) and the MipsControl of ../common/control.hdl.
 //
-//   mhdl test --spec examples/mips/sum.json
+//   mhdl test --spec examples/mips/cpu/sum.json
 //
 // The write-back path wb -> rf.wd -> ... -> rf.rd1 -> alu -> dmem -> wbMux -> wb
 // is not a combinational loop, because wd is sampled at the edge. The
@@ -23,7 +23,8 @@ chip Cpu {
         pc_out <- pc;
 
         // ---- decode ----
-        Split<32 : op[6], rs[5], rt[5], rd[5], shamt[5], funct[6]>(x <- inst);
+        wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
+             rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
         MipsControl ctl(op <- op, funct <- funct,
                         regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
                         regWrite -> regWrite, memWrite -> memWrite, branch -> branch,

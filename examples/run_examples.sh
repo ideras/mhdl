@@ -34,30 +34,33 @@ expect() {
 
 C=examples/core
 M=examples/mips
-CPU="$M/cpu.hdl $M/control.hdl"
+CPU="$M/cpu/cpu.hdl $M/common/control.hdl"
+SEG=$C/sevenseg
 
 echo "== core"
-expect 0      -- check $C/gates.hdl --lib core --allow Nand
-expect 2 E060 -- check $C/gates.hdl $C/gates_bench.hdl --lib core --allow Nand
-for spec in gates adders parts counter shiftreg countto sevenseg memincrement; do
+expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
+expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --allow Nand
+for spec in gates/gates adders/adders parts/parts counter/counter counter/countto shiftreg/shiftreg \
+            sevenseg/sevenseg memincrement/memincrement; do
     expect 0  -- test --spec $C/$spec.json
 done
 # --set on a top input, --cycles 0 to settle a combinational chip once
-expect 0      -- run $C/memories.hdl --lib core --top SevenSeg --load top.table=$C/data/seg7.hex --set digit=0xA --cycles 0
+expect 0      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7.hex --set digit=0xA --cycles 0
 # a value wider than the ROM's 7-bit cells
-expect 4      -- run $C/memories.hdl --lib core --top SevenSeg --load top.table=$C/data/seg7_bad.hex --cycles 0
+expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
 # --rom matches no memory: MemIncrement has only a RAM
-expect 4      -- run $C/memories.hdl --lib core --top MemIncrement --rom $C/data/seg7.hex
+expect 4      -- run $C/memincrement/memincrement.hdl --lib core --top MemIncrement --rom $SEG/seg7.hex
 
 echo "== mips"
-for spec in control alu regfile sum aluops arraysum; do
+for spec in control/control alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
-expect 0      -- run $CPU --top Cpu --rom $M/programs/sum.hex --load top.rf=$M/programs/regs.hex --dump-regs
+P=$M/cpu/programs
+expect 0      -- run $CPU --top Cpu --rom $P/sum.hex --load top.rf=$P/regs.hex --dump-regs
 # the same preset on the command line; the quotes keep $gp and [ ] from the shell
-expect 0      -- run $CPU --top Cpu --rom $M/programs/arraysum.hex --ram $M/programs/arraysum-data.hex \
+expect 0      -- run $CPU --top Cpu --rom $P/arraysum.hex --ram $P/arraysum-data.hex \
                      --set 'top.rf.r[$gp]=0x10010000' --dump-mem 0x10010000:6
-expect 4      -- run $CPU --top Cpu --rom $M/programs/sum.hex --load top.nothing=$M/programs/regs.hex
+expect 4      -- run $CPU --top Cpu --rom $P/sum.hex --load top.nothing=$P/regs.hex
 expect 2 E010 -- check $CPU --lib core
 
 echo "== checks"

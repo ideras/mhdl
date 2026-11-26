@@ -41,7 +41,8 @@ type File struct {
 	RAM             string                     `json:"ram"`
 	Expect          *Expect                    `json:"expect"`
 
-	Dir string `json:"-"` // the spec's directory: its paths resolve inside it
+	Dir      string   `json:"-"` // the spec's directory
+	Includes []string `json:"-"` // the -I directories
 }
 
 // Vector is one step of a chip test.
@@ -79,15 +80,16 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Load reads a spec. Paths in it must stay inside its directory.
-func Load(path string) (*File, error) {
+// Load reads a spec. includes are the -I directories: where the files it
+// names are also looked for, and where they may be.
+func Load(path string, includes []string) (*File, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	f := &File{Dir: filepath.Dir(path)}
+	f := &File{Dir: filepath.Dir(path), Includes: includes}
 	if err := dec.Decode(f); err != nil {
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
@@ -106,15 +108,58 @@ func Load(path string) (*File, error) {
 	return f, nil
 }
 
-// Path resolves a path of the spec inside its directory. Absolute paths and
-// paths that leave the directory are rejected, so that a spec from a
-// submission cannot read other files.
+// Path finds a file the spec names: next to the spec first, then in each -I
+// directory in order, like #include "x.h" in gcc. ".." is allowed, but the
+// file must be inside the spec's directory, the current directory or an -I
+// directory, and absolute paths are rejected. A spec names memory files whose
+// contents the results can show, so this keeps a spec from an untrusted
+// source from reading other files of the grading machine.
 func (f *File) Path(p string) (string, error) {
-	clean := filepath.Clean(p)
-	if filepath.IsAbs(p) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q must stay inside the spec's directory", p)
+	if filepath.IsAbs(p) {
+		return "", fmt.Errorf("%q is an absolute path; paths in a spec are relative", p)
 	}
-	return filepath.Join(f.Dir, clean), nil
+	for _, dir := range append([]string{f.Dir}, f.Includes...) {
+		candidate := filepath.Join(dir, p)
+		if _, err := os.Stat(candidate); err != nil {
+			continue
+		}
+		if !f.allowed(candidate) {
+			return "", fmt.Errorf("%q is outside the spec's directory, the current directory and the -I directories", p)
+		}
+		return candidate, nil
+	}
+	if len(f.Includes) == 0 {
+		return "", fmt.Errorf("cannot find %q next to the spec", p)
+	}
+	return "", fmt.Errorf("cannot find %q next to the spec or in the -I directories", p)
+}
+
+func (f *File) allowed(path string) bool {
+	target, err := realPath(path)
+	if err != nil {
+		return false
+	}
+	for _, root := range append([]string{f.Dir, "."}, f.Includes...) {
+		r, err := realPath(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(r, target)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// realPath returns the absolute path of p with symbolic links resolved, so
+// that a link cannot lead outside the allowed directories.
+func realPath(p string) (string, error) {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(r)
 }
 
 // Result is the outcome of a spec, in the shape of the --json output.

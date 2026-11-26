@@ -115,20 +115,6 @@ func (p *printer) stmt(s Stmt) {
 			}
 		}
 		p.line(head, "(", conns(s.Conns), ");")
-	case *SplitStmt:
-		kw := "Split"
-		if s.Merge {
-			kw = "Merge"
-		}
-		var fs []string
-		for _, f := range s.Fields {
-			name := "_"
-			if f.Name != nil {
-				name = f.Name.Name
-			}
-			fs = append(fs, name+"["+expr(f.Width, ctx{compact: true})+"]")
-		}
-		p.line(kw, "<", expr(s.Width, ctx{generic: true}), " : ", strings.Join(fs, ", "), ">(", conns(s.Conns), ");")
 	case *ForStmt:
 		p.line("for ", s.Var.Name, " = ", expr(s.From, ctx{}), " .. ", expr(s.To, ctx{}), " {")
 		p.block(s.Body)
@@ -164,6 +150,9 @@ func decls(ds []*Decl) string {
 		s := d.Name.Name
 		if d.Width != nil {
 			s += "[" + expr(d.Width, ctx{compact: true}) + "]"
+		}
+		if d.Init != nil {
+			s += " <- " + value(d.Init)
 		}
 		parts = append(parts, s)
 	}
@@ -222,8 +211,20 @@ func value(v Value) string {
 		return v.Text
 	case *Discard:
 		return "_"
+	case *Concat:
+		return "{" + values(v.Parts) + "}"
+	case *Repeat:
+		return "{" + value(v.Count) + "{" + values(v.Parts) + "}}"
 	}
 	return "?"
+}
+
+func values(vs []Value) string {
+	var parts []string
+	for _, v := range vs {
+		parts = append(parts, value(v))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ctx says where an expression is printed. Inside brackets it is compact

@@ -8,7 +8,7 @@
       "name": "negative halfword, s = 0, k = 0",
       "set": { "x": "0x8001", "s": 0, "k": 0 },
       "expect": {
-        "sx": "0xFFFF8001", "zx": "0x00008001", "sh": "0xFFFE0004", "dec": "0x01",
+        "sx": "0xFFFF8001", "sxCat": "0xFFFF8001", "shCat": "0xFFFE0004", "zx": "0x00008001", "sh": "0xFFFE0004", "dec": "0x01",
         "m4": "0x8001", "anyBit": 1, "allBits": 0, "isZero": 0, "swapped": "0x0180"
       }
     },
@@ -16,7 +16,7 @@
       "name": "positive halfword, s = 3, k = 7",
       "set": { "x": "0x1234", "s": 3, "k": 7 },
       "expect": {
-        "sx": "0x00001234", "zx": "0x00001234", "sh": "0x000048D0", "dec": "0x80",
+        "sx": "0x00001234", "sxCat": "0x00001234", "shCat": "0x000048D0", "zx": "0x00001234", "sh": "0x000048D0", "dec": "0x80",
         "m4": "0x3412", "anyBit": 1, "allBits": 0, "isZero": 0, "swapped": "0x3412"
       }
     },
@@ -24,7 +24,7 @@
       "name": "all ones, s = 1, k = 3",
       "set": { "x": "0xFFFF", "s": 1, "k": 3 },
       "expect": {
-        "sx": "0xFFFFFFFF", "zx": "0x0000FFFF", "sh": "0xFFFFFFFC", "dec": "0x08",
+        "sx": "0xFFFFFFFF", "sxCat": "0xFFFFFFFF", "shCat": "0xFFFFFFFC", "zx": "0x0000FFFF", "sh": "0xFFFFFFFC", "dec": "0x08",
         "m4": "0xFFFF", "anyBit": 1, "allBits": 1, "isZero": 0, "swapped": "0xFFFF"
       }
     },
@@ -32,7 +32,7 @@
       "name": "zero, s = 2, k = 5",
       "set": { "x": "0x0000", "s": 2, "k": 5 },
       "expect": {
-        "sx": "0x00000000", "zx": "0x00000000", "sh": "0x00000000", "dec": "0x20",
+        "sx": "0x00000000", "sxCat": "0x00000000", "shCat": "0x00000000", "zx": "0x00000000", "sh": "0x00000000", "dec": "0x20",
         "m4": "0x0000", "anyBit": 0, "allBits": 0, "isZero": 1, "swapped": "0x0000"
       }
     }

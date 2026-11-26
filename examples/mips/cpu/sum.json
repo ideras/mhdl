@@ -1,7 +1,7 @@
 {
   "kind": "run",
   "top": "Cpu",
-  "files": ["cpu.hdl", "control.hdl"],
+  "files": ["cpu.hdl", "../common/control.hdl"],
   "load": { "top.imem": "programs/sum.hex" },
   "init": { "top.rf": { "$a0": 5, "$a1": 7, "$gp": "0x10010000" } },
   "maxCycles": 100,

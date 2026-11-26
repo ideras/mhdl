@@ -63,11 +63,13 @@ type Port struct {
 	Decls []*Decl
 }
 
-// Decl declares one port or wire.
+// Decl declares one port or wire. A wire may drive itself from a value
+// at once: "wire s[N] <- {$N{sel}};".
 type Decl struct {
 	At    source.Span
 	Name  *Ident
-	Width Expr // nil for a 1-bit signal
+	Width Expr  // nil for a 1-bit signal, or, with Init, for the width of Init
+	Init  Value // nil unless written "name <- value"
 }
 
 // Stmt is a statement of an impl block.
@@ -105,15 +107,6 @@ type InstanceStmt struct {
 	Args  []*GenericArg
 	Label *Label // nil when the instance has no label
 	Conns []*Conn
-}
-
-// SplitStmt is a Split or a Merge: "Split<32 : op[6], rs[5], ...>(x <- inst);".
-type SplitStmt struct {
-	At     source.Span
-	Merge  bool
-	Width  Expr
-	Fields []*Field
-	Conns  []*Conn
 }
 
 // ForStmt is "for i = 0 .. N-1 { ... }".
@@ -161,13 +154,6 @@ type Conn struct {
 	Pin    *Ident
 	Out    bool
 	Signal Value
-}
-
-// Field is one field of a Split or Merge, such as "op[6]" or "_[5]".
-type Field struct {
-	At    source.Span
-	Name  *Ident // nil for "_"
-	Width Expr
 }
 
 // Value is a signal reference or a literal that drives a signal.
@@ -219,6 +205,21 @@ type IntValue struct {
 	At    source.Span
 	Text  string
 	Value uint64
+}
+
+// Concat joins values into one bus, the first in the high bits:
+// {pc4[31..28], inst[25..0], 2'b00}.
+type Concat struct {
+	At    source.Span
+	Parts []Value
+}
+
+// Repeat repeats values Count times: {$N{sel}}, {4{a, b}}. Count is a
+// *CompValue without a width ($N, ${N}) or an *IntValue (4).
+type Repeat struct {
+	At    source.Span
+	Count Value
+	Parts []Value
 }
 
 // Discard is "_" as the target of an output pin.
@@ -318,13 +319,11 @@ func (x *WireStmt) Span() source.Span     { return x.At }
 func (x *ConstStmt) Span() source.Span    { return x.At }
 func (x *AssignStmt) Span() source.Span   { return x.At }
 func (x *InstanceStmt) Span() source.Span { return x.At }
-func (x *SplitStmt) Span() source.Span    { return x.At }
 func (x *ForStmt) Span() source.Span      { return x.At }
 func (x *IfStmt) Span() source.Span       { return x.At }
 func (x *ProbeStmt) Span() source.Span    { return x.At }
 func (x *Label) Span() source.Span        { return x.At }
 func (x *Conn) Span() source.Span         { return x.At }
-func (x *Field) Span() source.Span        { return x.At }
 func (x *Ref) Span() source.Span          { return x.At }
 func (x *SizedLit) Span() source.Span     { return x.At }
 func (x *FillLit) Span() source.Span      { return x.At }
@@ -332,6 +331,8 @@ func (x *BoolLit) Span() source.Span      { return x.At }
 func (x *CompValue) Span() source.Span    { return x.At }
 func (x *IntValue) Span() source.Span     { return x.At }
 func (x *Discard) Span() source.Span      { return x.At }
+func (x *Concat) Span() source.Span       { return x.At }
+func (x *Repeat) Span() source.Span       { return x.At }
 func (x *IntLit) Span() source.Span       { return x.At }
 func (x *Paren) Span() source.Span        { return x.At }
 func (x *Binary) Span() source.Span       { return x.X.Span().To(x.Y.Span()) }
@@ -357,7 +358,6 @@ func (*WireStmt) stmtNode()     {}
 func (*ConstStmt) stmtNode()    {}
 func (*AssignStmt) stmtNode()   {}
 func (*InstanceStmt) stmtNode() {}
-func (*SplitStmt) stmtNode()    {}
 func (*ForStmt) stmtNode()      {}
 func (*IfStmt) stmtNode()       {}
 func (*ProbeStmt) stmtNode()    {}
@@ -369,6 +369,8 @@ func (*BoolLit) valueNode()   {}
 func (*CompValue) valueNode() {}
 func (*IntValue) valueNode()  {}
 func (*Discard) valueNode()   {}
+func (*Concat) valueNode()    {}
+func (*Repeat) valueNode()    {}
 
 func (*Ident) exprNode()  {}
 func (*IntLit) exprNode() {}

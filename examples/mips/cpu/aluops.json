@@ -1,7 +1,7 @@
 {
   "kind": "run",
   "top": "Cpu",
-  "files": ["cpu.hdl", "control.hdl"],
+  "files": ["cpu.hdl", "../common/control.hdl"],
   "rom": "programs/aluops.hex",
   "maxCycles": 100,
   "expect": {

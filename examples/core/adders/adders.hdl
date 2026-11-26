@@ -1,7 +1,7 @@
 // Adders from gates, a recursive generic chip, and a check of both against the
 // built-in Add.
 //
-//   mhdl test --spec examples/core/adders.json
+//   mhdl test --spec examples/core/adders/adders.json
 
 chip HalfAdder {
     in  a, b;

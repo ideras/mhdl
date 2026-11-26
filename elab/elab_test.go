@@ -79,8 +79,6 @@ func TestErrors(t *testing.T) {
 			"E023", "'V' is a const, not a signal", "'$V'"},
 		{"bare loop variable", "chip A { out y[2]; impl { for i = 0 .. 1 { y[i] <- i; } } }",
 			"E023", "'i' is a loop variable, not a signal", ""},
-		{"split widths", "chip A { in a[8]; out y; impl { Split<8 : h[4], l[3]>(x <- a); y <- h[0]; } }",
-			"E024", "fields add up to 7 bits, expected 8", ""},
 		{"two drivers", "chip A { in a; out y; impl { Not n1(x <- a, y -> y); Not n2(x <- a, y -> y); } }",
 			"E030", "bit 0 of 'y' has two drivers: 'n1.y' and 'n2.y'", ""},
 		{"never driven", "chip A { in a; out y; impl { } }",
@@ -133,6 +131,26 @@ func TestErrors(t *testing.T) {
 			"E052", "the width of 'w' is 65, but a signal has 1 to 64 bits", ""},
 		{"division by zero", "chip A<N = 4> { out y[N / (N - 4)]; impl { y <- '0; } }",
 			"E052", "division by zero in 'N / (N - 4)'", ""},
+		{"part without a width", "chip A { in a[3]; out y[4]; impl { y <- {'1, a}; } }",
+			"E020", "''1' has no width of its own, so it cannot be part of '{'1, a}'", "4'hF"},
+		{"value part without a width", "chip A<K = 1> { in a[3]; out y[4]; impl { y <- {$K, a}; } }",
+			"E020", "'$K' has no width of its own", "${K:8}"},
+		{"concatenation width", "chip A { in a[3]; out y[8]; impl { y <- {a, a}; } }",
+			"E020", "width mismatch on the assignment to 'y': expected 8 bits, got 6 ('{a, a}')", ""},
+		{"repetition count 0", "chip A<N = 0> { in a; out y; impl { y <- {$N{a}}; } }",
+			"E052", "the repetition count '$N' is 0", ""},
+		{"too wide", "chip A<N = 33> { in a[2]; out y; impl { Not<66>(x <- {$N{a}}, y -> _); y <- a[0]; } }",
+			"E050", "Not: 'N' must be from 1 to 64, got 66", ""},
+		{"repetition too wide", "chip A<N = 33> { in a[2]; out y; impl { wire w <- {$N{a}}; y <- w[0]; } }",
+			"E052", "'{$N{a}}' is 66 bits wide, but a signal has 1 to 64 bits", ""},
+		{"unknown count", "chip A { in a; out y; impl { y <- {$M{a}}; } }",
+			"E032", "unknown name 'M'", ""},
+		{"wire initializer width", "chip A { in a[3]; out y; impl { wire w[4] <- a; y <- w[0]; } }",
+			"E020", "width mismatch on the assignment to 'w': expected 4 bits, got 3 (signal 'a')", ""},
+		{"wire initializer declared twice", "chip A { in a; out y; impl { wire y <- a; } }",
+			"E033", "'y' is already declared at line 1", ""},
+		{"no width to infer from a wire initializer", "chip A { out y; impl { wire w <- '1; y <- w; } }",
+			"E020", "cannot tell the width of 'w'", ""},
 		{"loop", "chip A { out y; impl { Not a(x <- y, y -> p); Not b(x <- p, y -> y); } }",
 			"E040", "combinational loop: a -> b -> a", "register"},
 		{"self loop", "chip A { out y; impl { Not inv(x <- y, y -> y); } }",
@@ -171,13 +189,13 @@ func TestAllowAndWarnings(t *testing.T) {
 		t.Errorf("allow:\n%s", render(diags))
 	}
 	src := `chip A { in a[2]; out y; impl {
-		Split<2 : hi[1], lo[1]>(x <- a);
+		wire hi <- a[1], lo <- a[0];
 		Not n(x <- hi, y -> spare);
 		y <- hi;
 	} }`
 	_, diags = elabSrc(t, src, "")
 	got := render(diags)
-	if codes(diags) != "W001 W001" || !strings.Contains(got, "field 'lo' is never used") ||
+	if codes(diags) != "W001 W001" || !strings.Contains(got, "wire 'lo' is never used") ||
 		!strings.Contains(got, "'spare' is never used") {
 		t.Errorf("warnings:\n%s", got)
 	}

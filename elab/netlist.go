@@ -25,8 +25,8 @@ type Operand struct {
 }
 
 // Node is a built-in chip, or a copy of bits from one signal to another: a
-// connection across a chip boundary, an assignment, or a field of a Split or
-// Merge. A copy has a nil Spec, one input and one output.
+// connection across a chip boundary, an assignment, or a part of a
+// concatenation. A copy has a nil Spec, one input and one output.
 type Node struct {
 	Path    string // a built-in: its instance path, "top.alu"; a copy: the chip that holds it
 	Spec    *builtin.Spec

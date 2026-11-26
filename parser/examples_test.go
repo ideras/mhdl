@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ideras/mhdl/source"
@@ -14,12 +16,13 @@ import (
 // it later. Printing a file and parsing the result gives the same text again.
 func TestExamplesParse(t *testing.T) {
 	var files []string
-	for _, pattern := range []string{"../examples/*/*.hdl", "../vscode-extension/*/examples/*.hdl"} {
-		m, err := filepath.Glob(pattern)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, m...)
+	for _, root := range []string{"../examples", "../vscode-extension"} {
+		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".hdl") {
+				files = append(files, path)
+			}
+			return err
+		})
 	}
 	if len(files) < 20 {
 		t.Fatalf("found only %d example files", len(files))

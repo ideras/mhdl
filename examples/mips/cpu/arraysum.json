@@ -1,7 +1,7 @@
 {
   "kind": "run",
   "top": "Cpu",
-  "files": ["cpu.hdl", "control.hdl"],
+  "files": ["cpu.hdl", "../common/control.hdl"],
   "rom": "programs/arraysum.hex",
   "ram": "programs/arraysum-data.hex",
   "init": { "top.rf": { "$gp": "0x10010000" } },

@@ -125,11 +125,11 @@ func TestCounterAndFixedPoint(t *testing.T) {
 	}
 }
 
-func TestSplitMergeAndLiterals(t *testing.T) {
+func TestSlicesAndLiterals(t *testing.T) {
 	src := `chip A<K = 9> { in x[16]; out swapped[16], top4[4], z[8], k[4], ones[3]; impl {
-		Split<16 : hi[8], lo[8]>(x <- x);
-		Merge<16 : first[8], second[8]>(first <- lo, second <- hi, y -> swapped);
-		Merge<8 : a[2], _[2], b[4]>(a <- 2'b11, b <- '1, y -> z);
+		wire hi <- x[15..8], lo <- x[7..0];
+		swapped <- {lo, hi};
+		z <- {2'b11, 2'b00, 4'hF};
 		top4 <- x[15..12];
 		${K:4} -> k;
 		ones <- '1;
@@ -141,6 +141,45 @@ func TestSplitMergeAndLiterals(t *testing.T) {
 		if got := get(t, s, path); got != want {
 			t.Errorf("%s = %#x, want %#x", path, got, want)
 		}
+	}
+}
+
+func TestConcatAndRepeat(t *testing.T) {
+	src := `chip A<N = 4> { in x[16], sel, a[2]; out
+			fan[N], sext[32], zext[32], shl[16], jump[8], pairs[8], nested[8], k[12], w[6], twice[N];
+		impl {
+		wire s[N] <- {$N{sel}};
+		fan <- s;
+		sext <- {{16{x[15]}}, x};
+		zext <- {16'd0, x};
+		shl <- {x[13..0], 2'b00};
+		wire hi4 <- x[15..12];
+		jump <- {hi4, a, 2'b01};
+		pairs <- {$N{a}};
+		const H = 2;
+		nested <- {{2{a[1]}}, {${H}{true, false}}, a};
+		{3{4'hA}} -> k;
+		wire inferred <- {a, a, a};
+		w <- inferred;
+		And<N>(a <- {$N{sel}}, b <- {$N{sel}}, y -> twice);
+	} }`
+	s := build(t, src, "A")
+	set(t, s, "x", 0x8421)
+	set(t, s, "sel", 1)
+	set(t, s, "a", 0b10)
+	s.Settle()
+	for path, want := range map[string]uint64{
+		"fan": 0xF, "sext": 0xFFFF8421, "zext": 0x8421, "shl": 0x1084, "jump": 0b1000_10_01,
+		"pairs": 0b10101010, "nested": 0b11_1010_10, "k": 0xAAA, "w": 0b101010, "twice": 0xF,
+	} {
+		if got := get(t, s, path); got != want {
+			t.Errorf("%s = %#b, want %#b", path, got, want)
+		}
+	}
+	set(t, s, "sel", 0)
+	s.Settle()
+	if got := get(t, s, "fan"); got != 0 {
+		t.Errorf("fan with sel = 0: %#x", got)
 	}
 }
 

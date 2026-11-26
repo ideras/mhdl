@@ -1,7 +1,9 @@
 // Reference control unit for the single-cycle CPU, written in MHDL from core
 // chips only (Eq, OrReduce, Mux4). These are the candidates for std/mips.hdl.
 //
-//   mhdl test --spec examples/mips/control.json
+// Shared by the control and cpu examples, which name it "../common/control.hdl".
+//
+//   mhdl test --spec examples/mips/control/control.json
 
 // The textbook two-level ALU decode.
 //   aluOp 00: ADD (lw, sw, addi)   01: SUB (beq)   10: from funct (R-type)

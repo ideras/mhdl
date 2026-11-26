@@ -1,6 +1,6 @@
 // Gates built only from Nand, the first lab of the course.
 //
-//   mhdl check examples/core/gates.hdl --lib core --allow Nand
+//   mhdl check examples/core/gates/gates.hdl --lib core --allow Nand
 //
 // In a lab these chips would be called Not, And, Or, Xor and Mux, and would
 // replace the built-ins (warning W003). Here their names start with "Nand"
@@ -44,15 +44,13 @@ chip NandXor<N = 1> {
     }
 }
 
-// y = sel ? b : a. The 1-bit sel is fanned out to N bits with a for loop.
+// y = sel ? b : a. {$N{sel}} repeats the 1-bit sel N times, and the wire
+// declaration drives s from it at once.
 chip NandMux<N = 1> {
     in  a[N], b[N], sel;
     out y[N];
     impl {
-        wire s[N];
-        for i = 0 .. N-1 {
-            s[i] <- sel;
-        }
+        wire s[N] <- {$N{sel}};
         NandNot<N> invS(a <- s, y -> notS);
         NandAnd<N> keepA(a <- a, b <- notS, y -> fromA);
         NandAnd<N> keepB(a <- b, b <- s, y -> fromB);

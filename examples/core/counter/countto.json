@@ -1,7 +1,7 @@
 {
   "kind": "run",
   "top": "CountTo<8, 10>",
-  "files": ["sequential.hdl"],
+  "files": ["counter.hdl"],
   "lib": ["core"],
   "maxCycles": 100,
   "expect": {

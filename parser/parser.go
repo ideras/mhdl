@@ -170,8 +170,6 @@ func (p *parser) ident(what string) *ast.Ident {
 	return id
 }
 
-func isConstruct(name string) bool { return name == "Split" || name == "Merge" }
-
 func (p *parser) chip() *ast.Chip {
 	start := p.tok.Span
 	if p.tok.Kind != lexer.Chip {
@@ -186,9 +184,6 @@ func (p *parser) chip() *ast.Chip {
 	}
 	p.next()
 	c := &ast.Chip{Name: p.ident("a chip name after 'chip'")}
-	if isConstruct(c.Name.Name) {
-		p.fail(p.errAt(c.Name.At, "'%s' is a language construct and cannot be the name of a chip", c.Name.Name))
-	}
 	if p.tok.Kind == lexer.Lt {
 		p.next()
 		for {
@@ -253,12 +248,12 @@ func (p *parser) port() *ast.Port {
 		dir = ast.Output
 	}
 	p.next()
-	decls := p.decls("a port name")
+	decls := p.decls("a port name", false)
 	end := p.expect(lexer.Semi, "after the port list")
 	return &ast.Port{At: start.To(end.Span), Dir: dir, Decls: decls}
 }
 
-func (p *parser) decls(what string) []*ast.Decl {
+func (p *parser) decls(what string, wire bool) []*ast.Decl {
 	var ds []*ast.Decl
 	for {
 		name := p.ident(what)
@@ -268,6 +263,18 @@ func (p *parser) decls(what string) []*ast.Decl {
 			d.Width = p.expr(false)
 			end := p.expect(lexer.RBrack, fmt.Sprintf("after the width of '%s'", name.Name))
 			d.At = name.At.To(end.Span)
+		}
+		switch {
+		case p.tok.Kind == lexer.LArrow && wire:
+			p.next()
+			d.Init = p.value()
+			d.At = name.At.To(d.Init.Span())
+		case p.tok.Kind == lexer.LArrow:
+			p.fail(p.errHere("a port cannot be driven in its declaration").
+				WithHelp("drive it inside impl: '%s <- ...;'", name.Name))
+		case p.tok.Kind == lexer.Assign && wire:
+			p.fail(p.errHere("unexpected '=' after '%s'", p.textSince(name.At)).
+				WithHelp("signals move along arrows: 'wire %s <- ...;'", p.textSince(name.At)))
 		}
 		ds = append(ds, d)
 		if p.tok.Kind != lexer.Comma {
@@ -290,7 +297,7 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Wire:
 		start := t.Span
 		p.next()
-		decls := p.decls("a wire name")
+		decls := p.decls("a wire name", true)
 		end := p.expect(lexer.Semi, "after the wire list")
 		return &ast.WireStmt{At: start.To(end.Span), Decls: decls}
 	case lexer.Const:
@@ -303,13 +310,6 @@ func (p *parser) stmt() ast.Stmt {
 		return p.probe()
 	case lexer.Ident:
 		next := p.peek(1)
-		if isConstruct(t.Text) {
-			if next.Kind != lexer.Lt {
-				p.fail(p.errAt(next.Span, "expected '<' after '%s'", t.Text).
-					WithHelp("%s lists its total width and fields: %s<32 : hi[16], lo[16]>(...)", t.Text, t.Text))
-			}
-			return p.split()
-		}
 		switch next.Kind {
 		case lexer.LArrow, lexer.RArrow, lexer.LBrack:
 			return p.assignFromRef()
@@ -318,7 +318,7 @@ func (p *parser) stmt() ast.Stmt {
 				WithHelp("connect signals with arrows: '%s <- signal;' drives %s from a signal", t.Text, t.Text))
 		}
 		return p.instance()
-	case lexer.Sized, lexer.Fill, lexer.True, lexer.False, lexer.DollarName, lexer.DollarLBrace, lexer.Int:
+	case lexer.Sized, lexer.Fill, lexer.True, lexer.False, lexer.DollarName, lexer.DollarLBrace, lexer.Int, lexer.LBrace:
 		return p.assignFromValue()
 	case lexer.In, lexer.Out:
 		p.fail(p.errHere("ports must be declared before 'impl'"))
@@ -539,55 +539,6 @@ func continuesExpr(k lexer.Kind) bool {
 	return k == lexer.Int || k == lexer.Ident
 }
 
-func (p *parser) split() *ast.SplitStmt {
-	start := p.tok.Span
-	kw := p.tok.Text
-	s := &ast.SplitStmt{Merge: kw == "Merge"}
-	p.next() // Split or Merge
-	p.next() // '<'
-	s.Width = p.expr(true)
-	if p.tok.Kind != lexer.Colon {
-		p.fail(p.errAt(p.afterPrev(), "expected ':' after the total width of %s", kw).
-			WithHelp("%s<32 : op[6], rs[5], ...> gives the total width, then the fields from the high bits down", kw))
-	}
-	p.next()
-	for {
-		f := &ast.Field{At: p.tok.Span}
-		name := "_"
-		if p.tok.Kind == lexer.Discard {
-			p.next()
-		} else {
-			f.Name = p.ident("a field name")
-			name = f.Name.Name
-		}
-		if p.tok.Kind != lexer.LBrack {
-			p.fail(p.errAt(p.afterPrev(), "expected '[' and the width of field '%s'", name).
-				WithHelp("every field has a width, as in op[6]; bits you do not need are written _[5]"))
-		}
-		p.next()
-		f.Width = p.expr(false)
-		end := p.expect(lexer.RBrack, "after the field width")
-		f.At = f.At.To(end.Span)
-		s.Fields = append(s.Fields, f)
-		if p.tok.Kind != lexer.Comma {
-			break
-		}
-		p.next()
-	}
-	p.closeGeneric("the fields of " + kw)
-	if p.tok.Kind == lexer.Ident {
-		p.fail(p.errHere("%s takes no instance label", kw))
-	}
-	if p.tok.Kind != lexer.LParen {
-		p.fail(p.errAt(p.afterPrev(), "expected '(' after the fields of %s", kw))
-	}
-	p.next()
-	s.Conns = p.conns()
-	end := p.expect(lexer.Semi, "after connection list")
-	s.At = start.To(end.Span)
-	return s
-}
-
 // conns parses a connection list after its '(' and consumes the ')'.
 func (p *parser) conns() []*ast.Conn {
 	var cs []*ast.Conn
@@ -673,11 +624,76 @@ func (p *parser) value() ast.Value {
 		p.diags = append(p.diags, diag.Errorf("E023", t.Span, "'%s' is a bare integer, not a signal", t.Text).
 			WithHelp("write a sized literal such as 8'd%d, or a fill literal, '0 or '1", t.Value))
 		return &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
+	case lexer.LBrace:
+		return p.braced()
 	case lexer.Discard:
 		p.fail(p.errHere("'_' only discards an output pin, as in y -> _"))
 	}
 	p.fail(p.errHere("expected a signal or a literal, found %s", t.Describe()))
 	return nil
+}
+
+// braced parses a concatenation, {a, b}, or a repetition, {$N{a}}: a count
+// followed by '{' makes a repetition.
+func (p *parser) braced() ast.Value {
+	open := p.tok.Span
+	p.next()
+	var count ast.Value
+	switch t := p.tok; {
+	case t.Kind == lexer.Int && p.peek(1).Kind == lexer.LBrace:
+		p.next()
+		count = &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
+	case t.Kind == lexer.DollarName && p.peek(1).Kind == lexer.LBrace:
+		count = p.value()
+	case t.Kind == lexer.DollarLBrace:
+		v := p.value().(*ast.CompValue)
+		if p.tok.Kind != lexer.LBrace {
+			return p.concat(open, v)
+		}
+		if v.Width != nil {
+			p.fail(p.errAt(v.Width.Span(), "a repetition count has no width").
+				WithHelp("write {${%s}{...}} or {$%s{...}}", v.Name.Name, v.Name.Name))
+		}
+		count = v
+	case t.Kind == lexer.RBrace:
+		p.fail(p.errHere("empty concatenation"))
+	}
+	if count == nil {
+		return p.concat(open, nil)
+	}
+	p.next() // the '{' after the count
+	parts := p.parts()
+	p.expect(lexer.RBrace, "to close the repeated value")
+	end := p.expect(lexer.RBrace, "to close the repetition")
+	return &ast.Repeat{At: open.To(end.Span), Count: count, Parts: parts}
+}
+
+// concat parses the rest of a concatenation; first, if not nil, is its
+// first part, already parsed.
+func (p *parser) concat(open source.Span, first ast.Value) ast.Value {
+	var parts []ast.Value
+	if first != nil {
+		parts = append(parts, first)
+		if p.tok.Kind == lexer.Comma {
+			p.next()
+			parts = append(parts, p.parts()...)
+		}
+	} else {
+		parts = p.parts()
+	}
+	end := p.expect(lexer.RBrace, "to close the concatenation")
+	return &ast.Concat{At: open.To(end.Span), Parts: parts}
+}
+
+func (p *parser) parts() []ast.Value {
+	var vs []ast.Value
+	for {
+		vs = append(vs, p.value())
+		if p.tok.Kind != lexer.Comma {
+			return vs
+		}
+		p.next()
+	}
 }
 
 func (p *parser) ref(what string) *ast.Ref {

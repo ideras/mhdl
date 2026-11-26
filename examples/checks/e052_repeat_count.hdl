@@ -1,0 +1,10 @@
+// expect: E052  the repetition count '$N' is 0
+// A repetition count must be at least 1, and the result at most 64 bits.
+//   mhdl check examples/checks/e052_repeat_count.hdl
+chip RepeatCount<N = 0> {
+    in  a;
+    out y;
+    impl {
+        y <- {$N{a}};
+    }
+}

@@ -1,8 +1,8 @@
 // Register file image for sum.hex, the file form of the "init" block in
 // sum.json:
 //
-//   mhdl run examples/mips/cpu.hdl examples/mips/control.hdl --top Cpu \
-//       --rom examples/mips/programs/sum.hex --load top.rf=examples/mips/programs/regs.hex --dump-regs
+//   mhdl run examples/mips/cpu/cpu.hdl examples/mips/common/control.hdl --top Cpu \
+//       --rom examples/mips/cpu/programs/sum.hex --load top.rf=examples/mips/cpu/programs/regs.hex --dump-regs
 //
 // In a RegFile, @ sets a register number, not a byte address.
 @4

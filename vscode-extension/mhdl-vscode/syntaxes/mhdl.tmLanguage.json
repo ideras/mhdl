@@ -137,7 +137,7 @@
     },
     "builtin-chips": {
       "name": "support.class.builtin.mhdl",
-      "match": "\\b(Nand|Not|And|Or|Xor|Nor|OrReduce|AndReduce|Eq|Mux|Mux4|Decoder|Add|SignExt|ZeroExt|ShiftL|DFF|Reg|ROM|RAM|InstrMem|DataMem|RegFile|ALU|Split|Merge|HalfAdder|FullAdder|ALUControl|MipsControl)\\b"
+      "match": "\\b(Nand|Not|And|Or|Xor|Nor|OrReduce|AndReduce|Eq|Mux|Mux4|Decoder|Add|SignExt|ZeroExt|ShiftL|DFF|Reg|ROM|RAM|InstrMem|DataMem|RegFile|ALU|HalfAdder|FullAdder|ALUControl|MipsControl)\\b"
     },
     "functions": {
       "name": "support.function.mhdl",

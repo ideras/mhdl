@@ -2,7 +2,7 @@
 // on 4-bit buses. With a = 0b0011 and b = 0b0101 one vector covers a whole
 // truth table, one row per bit.
 //
-//   mhdl test --spec examples/core/gates.json
+//   mhdl test --spec examples/core/gates/gates.json
 //
 // This file uses built-in gates, so adding it to the --allow Nand check of
 // gates.hdl must fail with E060.

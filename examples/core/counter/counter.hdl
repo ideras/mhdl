@@ -1,10 +1,9 @@
-// Sequential chips of core: Reg and DFF in feedback loops, chip tests with
-// tick, and a run that halts at the fixed point.
+// Counter: a Reg in a feedback loop, tested with tick, and CountTo, a run
+// that halts at the fixed point.
 //
-//   mhdl test --spec examples/core/counter.json
-//   mhdl test --spec examples/core/shiftreg.json
-//   mhdl test --spec examples/core/countto.json
-//   mhdl run  examples/core/sequential.hdl --lib core --top "CountTo<8, 10>" --table --changes
+//   mhdl test --spec examples/core/counter/counter.json
+//   mhdl test --spec examples/core/counter/countto.json
+//   mhdl run  examples/core/counter/counter.hdl --top "CountTo<8, 10>" --table
 
 // Counts up by one at every clock edge while en is 1. The loop count -> inc ->
 // r.d is legal because d is sampled at the edge. $ONE is a compile-time
@@ -16,21 +15,6 @@ chip Counter<N = 8> {
         const ONE = 1;
         Reg<N> r(d <- next, we <- en, q -> count);
         Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
-    }
-}
-
-// A chain of N DFFs: at each edge, bit 0 takes x and bit i takes bit i-1.
-chip ShiftReg<N = 4> {
-    in  x;
-    out q[N];
-    impl {
-        for i = 0 .. N-1 {
-            if (i == 0) {
-                DFF ff[i](d <- x, q -> q[i]);
-            } else {
-                DFF ff[i](d <- q[i-1], q -> q[i]);
-            }
-        }
     }
 }
 
