@@ -1,0 +1,276 @@
+// Package sim simulates a netlist, one clock cycle at a time.
+//
+// A cycle has three steps, as in the language spec: settle (evaluate every
+// chip once, in netlist order, from the current state), sample (the caller
+// records values), and edge (every clocked chip takes the values seen while
+// settling). No Tick writes a signal, so the order of ticks never matters.
+package sim
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/elab"
+)
+
+// DefaultMaxCells is the storage budget of a design (E051 past it).
+const DefaultMaxCells = 1 << 22
+
+// Options configure a simulation.
+type Options struct {
+	Strict   bool // an out-of-range memory access is a fault
+	MaxCells int  // the storage budget; 0 means DefaultMaxCells
+	// OnWrite, when set, is called for every cell a circuit write changes.
+	OnWrite func(path string, cell int, prev, next uint64)
+}
+
+// Sim is a running simulation of one netlist.
+type Sim struct {
+	nl       *elab.Netlist
+	opts     Options
+	vals     []uint64
+	nodes    []*node
+	clocked  []*node
+	memories map[string]builtin.Memory
+	memPaths []string
+	cells    int
+	faults   []string
+	cycle    int
+}
+
+type node struct {
+	comp    builtin.Component // nil for a copy
+	clk     builtin.Clocked
+	in, out []elab.Operand
+	inBuf   []uint64
+	outBuf  []uint64
+}
+
+// Build creates every chip of the netlist in its power-on state. Running
+// out of storage budget is E051, reported at the chip that asked.
+func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
+	if opts.MaxCells == 0 {
+		opts.MaxCells = DefaultMaxCells
+	}
+	s := &Sim{nl: nl, opts: opts, vals: make([]uint64, len(nl.Signals)), memories: map[string]builtin.Memory{}}
+	for _, n := range nl.Nodes {
+		nd := &node{in: n.Inputs, out: n.Outputs, inBuf: make([]uint64, len(n.Inputs)), outBuf: make([]uint64, len(n.Outputs))}
+		if n.Spec != nil {
+			c, err := n.Spec.New(n.Params, &env{s: s, path: n.Path})
+			if err != nil {
+				code := "E050"
+				if _, ok := err.(budgetError); ok {
+					code = "E051"
+				}
+				return nil, diag.List{diag.Errorf(code, n.Span, "%v", err)}
+			}
+			nd.comp = c
+			if clk, ok := c.(builtin.Clocked); ok {
+				nd.clk = clk
+				s.clocked = append(s.clocked, nd)
+			}
+			if m, ok := c.(builtin.Memory); ok {
+				s.memories[n.Path] = m
+				s.memPaths = append(s.memPaths, n.Path)
+			}
+		}
+		s.nodes = append(s.nodes, nd)
+	}
+	return s, nil
+}
+
+// Netlist returns the netlist being simulated.
+func (s *Sim) Netlist() *elab.Netlist { return s.nl }
+
+// Cycle returns the number of clock edges so far.
+func (s *Sim) Cycle() int { return s.cycle }
+
+// Get returns the current value of an operand.
+func (s *Sim) Get(o elab.Operand) uint64 {
+	if o.Sig < 0 {
+		return o.Const
+	}
+	return s.vals[o.Sig] >> o.Lo & builtin.Mask(o.Width)
+}
+
+// Set changes the bits of an operand, masked to its width. Setting a top
+// input holds the value until it is set again.
+func (s *Sim) Set(o elab.Operand, v uint64) {
+	if o.Sig < 0 {
+		return
+	}
+	m := builtin.Mask(o.Width) << o.Lo
+	s.vals[o.Sig] = s.vals[o.Sig]&^m | v<<o.Lo&m
+}
+
+// Settle evaluates every chip once, in order, from the current state.
+func (s *Sim) Settle() {
+	for _, n := range s.nodes {
+		for i, o := range n.in {
+			n.inBuf[i] = s.Get(o)
+		}
+		if n.comp == nil {
+			s.Set(n.out[0], n.inBuf[0])
+			continue
+		}
+		n.comp.Eval(n.inBuf, n.outBuf)
+		for i, o := range n.out {
+			s.Set(o, n.outBuf[i])
+		}
+	}
+}
+
+// Edge applies one clock edge and reports whether any state changed.
+func (s *Sim) Edge() (changed bool) {
+	for _, n := range s.clocked {
+		for i, o := range n.in {
+			n.inBuf[i] = s.Get(o)
+		}
+		if n.clk.Tick(n.inBuf) {
+			changed = true
+		}
+	}
+	s.cycle++
+	return changed
+}
+
+// Fault returns the first runtime fault, such as an out-of-range access
+// under --strict, or nil.
+func (s *Sim) Fault() error {
+	if len(s.faults) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s", s.faults[0])
+}
+
+// Memory returns the memory of the instance at path ("top.pcReg", or
+// "pcReg" below the top chip).
+func (s *Sim) Memory(path string) (builtin.Memory, bool) {
+	if !strings.HasPrefix(path, "top.") && path != "top" {
+		path = "top." + path
+	}
+	m, ok := s.memories[path]
+	return m, ok
+}
+
+// Memories returns the paths of every memory, in netlist order.
+func (s *Sim) Memories() []string { return s.memPaths }
+
+// Stop says why a run ended.
+type Stop int
+
+const (
+	Settled    Stop = iota // MaxCycles was 0: the logic settled once
+	FixedPoint             // a cycle changed no state
+	Until                  // the Until condition held
+	CycleLimit             // MaxCycles cycles ran without stopping
+	Faulted                // a runtime fault
+	TimedOut               // the wall-clock limit
+)
+
+// RunOptions configure Run.
+type RunOptions struct {
+	MaxCycles  int  // 0 only settles the logic once
+	HaltOnLoop bool // stop at the first cycle that changes no state
+	Until      func() bool
+	Sample     func(cycle int) // called after each settle
+	Timeout    time.Duration   // 0 means none
+}
+
+// Result is how a run ended.
+type Result struct {
+	Cycles int // clock cycles run
+	Stop   Stop
+}
+
+// Run runs cycles until a stop condition. Afterwards the signals agree with
+// the final state.
+func (s *Sim) Run(o RunOptions) Result {
+	sample := func(c int) {
+		if o.Sample != nil {
+			o.Sample(c)
+		}
+	}
+	if o.MaxCycles == 0 {
+		s.Settle()
+		sample(0)
+		return Result{Stop: Settled}
+	}
+	start := time.Now()
+	for c := range o.MaxCycles {
+		s.Settle()
+		if s.Fault() != nil {
+			return Result{Cycles: c, Stop: Faulted}
+		}
+		sample(c)
+		if o.Until != nil && o.Until() {
+			return Result{Cycles: c + 1, Stop: Until}
+		}
+		changed := s.Edge()
+		if s.Fault() != nil {
+			return Result{Cycles: c + 1, Stop: Faulted}
+		}
+		if !changed && o.HaltOnLoop {
+			return Result{Cycles: c + 1, Stop: FixedPoint}
+		}
+		if o.Timeout > 0 && c%1024 == 1023 && time.Since(start) > o.Timeout {
+			s.Settle()
+			return Result{Cycles: c + 1, Stop: TimedOut}
+		}
+	}
+	s.Settle()
+	return Result{Cycles: o.MaxCycles, Stop: CycleLimit}
+}
+
+// Format returns a value as the tool prints it: 0 or 1 for one bit, hex
+// with a digit for every 4 bits otherwise.
+func Format(v uint64, width int) string {
+	if width == 1 {
+		return fmt.Sprint(v)
+	}
+	return fmt.Sprintf("0x%0*x", (width+3)/4, v)
+}
+
+type budgetError struct{ max int }
+
+func (e budgetError) Error() string {
+	return fmt.Sprintf("memories need more than %s cells", thousands(e.max))
+}
+
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// env is the builtin.Env of one chip.
+type env struct {
+	s    *Sim
+	path string
+}
+
+func (e *env) Path() string { return e.path }
+func (e *env) Strict() bool { return e.s.opts.Strict }
+
+func (e *env) Reserve(cells int) error {
+	if e.s.cells+cells > e.s.opts.MaxCells {
+		return budgetError{e.s.opts.MaxCells}
+	}
+	e.s.cells += cells
+	return nil
+}
+
+func (e *env) Fault(format string, args ...any) {
+	e.s.faults = append(e.s.faults, fmt.Sprintf("cycle %d: ", e.s.cycle)+fmt.Sprintf(format, args...))
+}
+
+func (e *env) Wrote(i int, prev, next uint64) {
+	if e.s.opts.OnWrite != nil {
+		e.s.opts.OnWrite(e.path, i, prev, next)
+	}
+}

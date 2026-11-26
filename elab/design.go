@@ -1,0 +1,464 @@
+// Package elab turns parsed chips into a flat netlist of built-in chips, and
+// checks the design on the way.
+//
+// Each chip is elaborated once for each distinct set of parameter values (a
+// chip type, such as RippleAdder<8>): generics, const, for and if are
+// resolved, and the chip's names, connections, widths and drivers are
+// checked. Errors are therefore reported once per chip type, however many
+// instances it has. Netlist then flattens a top chip into built-in instances
+// and copies between signals, and finds combinational loops, which can cross
+// chip boundaries.
+package elab
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/ideras/mhdl/ast"
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/parser"
+	"github.com/ideras/mhdl/source"
+)
+
+// Limits from the language spec.
+const (
+	MaxDepth     = 64
+	MaxInstances = 100_000
+)
+
+// Options choose the built-in chips a design can use.
+type Options struct {
+	Libraries []*builtin.Library // in order; the first library with a name wins
+	Allow     []string           // when not nil, the only built-in chips allowed (--allow)
+}
+
+// Design holds the chips of every source file of one design.
+type Design struct {
+	opts     Options
+	chips    map[string]*ast.Chip
+	order    []*ast.Chip
+	builtins map[string]*builtin.Spec
+	allow    map[string]bool
+	types    map[string]*chipType
+	stack    []string // chip types being elaborated, outermost first
+	diags    diagSet
+}
+
+// New collects the chips of files. Two chips with one name are E034; a chip
+// with the name of a built-in replaces it, with warning W003.
+func New(files []*ast.File, opts Options) *Design {
+	d := &Design{
+		opts:     opts,
+		chips:    map[string]*ast.Chip{},
+		builtins: map[string]*builtin.Spec{},
+		types:    map[string]*chipType{},
+	}
+	for _, lib := range opts.Libraries {
+		for _, s := range lib.Specs {
+			if _, ok := d.builtins[s.Name]; !ok {
+				d.builtins[s.Name] = s
+			}
+		}
+	}
+	if opts.Allow != nil {
+		d.allow = map[string]bool{}
+		for _, n := range opts.Allow {
+			d.allow[n] = true
+		}
+	}
+	for _, f := range files {
+		for _, c := range f.Chips {
+			name := c.Name.Name
+			if prev, ok := d.chips[name]; ok {
+				where := fmt.Sprintf("line %d", prev.Name.At.Position().Line)
+				if prev.Name.At.File != c.Name.At.File {
+					where = prev.Name.At.Position().String()
+				}
+				d.errorf("E034", c.Name.At, "chip '%s' is already defined at %s", name, where)
+				continue
+			}
+			d.chips[name] = c
+			d.order = append(d.order, c)
+			if _, ok := d.builtins[name]; ok {
+				d.warnf("W003", c.Name.At, "chip '%s' in %s replaces the built-in %s",
+					name, filepath.Base(c.Name.At.File.Name), name)
+			}
+		}
+	}
+	return d
+}
+
+// Diagnostics returns every problem found so far, without duplicates.
+func (d *Design) Diagnostics() diag.List { return d.diags.list }
+
+// HasErrors reports whether any error has been found.
+func (d *Design) HasErrors() bool { return d.diags.list.HasErrors() }
+
+// DefaultTops returns the chips that `mhdl check` checks when it is given no
+// --top: those whose generics all have defaults, in file order.
+func (d *Design) DefaultTops() []string {
+	var names []string
+outer:
+	for _, c := range d.order {
+		for _, p := range c.Params {
+			if p.Default == nil {
+				continue outer
+			}
+		}
+		names = append(names, c.Name.Name)
+	}
+	return names
+}
+
+// Chips returns the names of the user chips, in file order.
+func (d *Design) Chips() []string {
+	var names []string
+	for _, c := range d.order {
+		names = append(names, c.Name.Name)
+	}
+	return names
+}
+
+// UsageError is a problem with how the design was asked for, such as a --top
+// that names no chip. The command line reports it with exit code 4.
+type UsageError struct{ Msg string }
+
+func (e *UsageError) Error() string { return e.Msg }
+
+// Netlist elaborates the chip that top names, such as "Cpu" or
+// "RippleAdder<8>", and flattens it. It returns nil when the design has
+// errors; they are in Diagnostics.
+func (d *Design) Netlist(top string) (*Netlist, error) {
+	name, args, diags := parser.ParseChipRef("--top", top)
+	if len(diags) > 0 {
+		return nil, &UsageError{fmt.Sprintf("bad top chip '%s': %s", top, diags[0].Message)}
+	}
+	if chip, ok := d.chips[name.Name]; ok {
+		params, ok := d.bindUser(chip, args, nil, name.At, d.errorf)
+		if !ok {
+			return nil, nil
+		}
+		t := d.typeFor(chip, params, name.At)
+		if t == nil || !t.ok {
+			return nil, nil
+		}
+		return d.flatten(t), nil
+	}
+	if spec, ok := d.builtins[name.Name]; ok {
+		if d.allow != nil && !d.allow[spec.Name] {
+			d.errorf("E060", name.At, "'%s' is not allowed in this exercise", spec.Name)
+			return nil, nil
+		}
+		params, ok := d.bindBuiltin(spec, args, nil, name.At, d.errorf)
+		if !ok {
+			return nil, nil
+		}
+		widths, err := spec.PinWidths(params)
+		if err != nil {
+			d.errorf("E052", name.At, "%s: %v", top, err)
+			return nil, nil
+		}
+		return builtinNetlist(top, spec, params, widths, name.At), nil
+	}
+	msg := fmt.Sprintf("no chip named '%s'", name.Name)
+	if s := suggest(name.Name, d.allNames()); s != "" {
+		msg += fmt.Sprintf("; did you mean '%s'?", s)
+	}
+	return nil, &UsageError{msg}
+}
+
+func (d *Design) allNames() []string {
+	names := d.Chips()
+	for n := range d.builtins {
+		if _, user := d.chips[n]; !user {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+type reportFunc func(code string, span source.Span, format string, args ...any) *diag.Diagnostic
+
+func (d *Design) errorf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
+	return d.diags.add(diag.Errorf(code, span, format, args...))
+}
+
+func (d *Design) warnf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
+	return d.diags.add(diag.Warningf(code, span, format, args...))
+}
+
+// diagSet is a diagnostic list without duplicates: the same problem in the
+// same place is reported once, even when several tops reach it.
+type diagSet struct {
+	list diag.List
+	seen map[string]*diag.Diagnostic
+}
+
+func (s *diagSet) add(d *diag.Diagnostic) *diag.Diagnostic {
+	key := fmt.Sprintf("%s|%p|%d|%d|%s", d.Code, d.Span.File, d.Span.Start, d.Span.End, d.Message)
+	if s.seen == nil {
+		s.seen = map[string]*diag.Diagnostic{}
+	}
+	if prev, ok := s.seen[key]; ok {
+		// Help set on the returned value must not reach the list twice.
+		return &diag.Diagnostic{Code: prev.Code, Severity: prev.Severity, Span: prev.Span, Message: prev.Message}
+	}
+	s.seen[key] = d
+	s.list = append(s.list, d)
+	return d
+}
+
+// typeName returns the name of a chip type: "RippleAdder<8>", or the plain
+// chip name when it has no parameters.
+func typeName(chip *ast.Chip, params map[string]uint64) string {
+	if len(chip.Params) == 0 {
+		return chip.Name.Name
+	}
+	var vs []string
+	for _, p := range chip.Params {
+		vs = append(vs, fmt.Sprint(params[p.Name.Name]))
+	}
+	return chip.Name.Name + "<" + strings.Join(vs, ", ") + ">"
+}
+
+// typeFor returns the elaborated chip type for chip with params, elaborating
+// it the first time. at is the instance that asks, for limit errors.
+func (d *Design) typeFor(chip *ast.Chip, params map[string]uint64, at source.Span) *chipType {
+	key := typeName(chip, params)
+	for _, k := range d.stack {
+		if k == key {
+			d.errorf("E051", at, "chip %s instantiates itself with the same parameters", key).
+				WithHelp("a chip may instantiate itself only with different parameters, and an 'if' must stop the recursion")
+			return nil
+		}
+	}
+	if t, ok := d.types[key]; ok {
+		return t
+	}
+	if len(d.stack) >= MaxDepth {
+		d.errorf("E051", at, "chips are nested more than %d deep (%s instantiates %s)", MaxDepth, d.stack[len(d.stack)-1], key).
+			WithHelp("check that an 'if' stops the recursion")
+		return nil
+	}
+	d.stack = append(d.stack, key)
+	defer func() { d.stack = d.stack[:len(d.stack)-1] }()
+	t := &chipType{name: key, chip: chip, params: params, byName: map[string]*signal{}}
+	d.types[key] = t
+	elaborate(d, t)
+	return t
+}
+
+// param is a generic parameter of a user chip or a built-in chip.
+type param struct {
+	name     string
+	required bool
+	def      uint64   // built-in default
+	defExpr  ast.Expr // user default
+	check    func(uint64) error
+}
+
+func userParams(chip *ast.Chip) []param {
+	var ps []param
+	for _, p := range chip.Params {
+		ps = append(ps, param{name: p.Name.Name, required: p.Default == nil, defExpr: p.Default})
+	}
+	return ps
+}
+
+func builtinParams(spec *builtin.Spec) []param {
+	var ps []param
+	for _, p := range spec.Params {
+		ps = append(ps, param{name: p.Name, required: p.Required, def: p.Default, check: p.CheckRange})
+	}
+	return ps
+}
+
+func (d *Design) bindUser(chip *ast.Chip, args []*ast.GenericArg, sc *scope, at source.Span, report reportFunc) (map[string]uint64, bool) {
+	return d.bind(chip.Name.Name, userParams(chip), args, sc, at, report)
+}
+
+func (d *Design) bindBuiltin(spec *builtin.Spec, args []*ast.GenericArg, sc *scope, at source.Span, report reportFunc) (builtin.Params, bool) {
+	vals, ok := d.bind(spec.Name, builtinParams(spec), args, sc, at, report)
+	if !ok {
+		return nil, false
+	}
+	p := builtin.Params(vals)
+	if spec.Validate != nil {
+		if err := spec.Validate(p); err != nil {
+			report("E050", at, "%s: %v", spec.Name, err)
+			return nil, false
+		}
+	}
+	return p, true
+}
+
+// bind matches generic arguments to parameters: positional ones in order,
+// named ones by name, then defaults. A user chip's default may use the
+// parameters before it.
+func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *scope, at source.Span, report reportFunc) (map[string]uint64, bool) {
+	ok := true
+	given := map[string]uint64{}
+	argAt := map[string]source.Span{}
+	pos := 0
+	for _, a := range args {
+		v, err := ast.Eval(a.Value, sc.fn())
+		if err != nil {
+			report(err.Code, err.Span, "%s", err.Msg)
+			ok = false
+			continue
+		}
+		var name string
+		if a.Name != nil {
+			name = a.Name.Name
+			if !hasParam(params, name) {
+				report("E050", a.Name.At, "chip %s has no parameter '%s'", chip, name)
+				ok = false
+				continue
+			}
+		} else {
+			if pos >= len(params) {
+				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, plural(len(params), "generic argument"), len(args))
+				return nil, false
+			}
+			name = params[pos].name
+			pos++
+		}
+		if _, dup := given[name]; dup {
+			report("E050", a.Span(), "parameter '%s' of chip %s is given twice", name, chip)
+			ok = false
+			continue
+		}
+		given[name], argAt[name] = v, a.Span()
+	}
+	if !ok {
+		return nil, false
+	}
+	vals := map[string]uint64{}
+	for _, p := range params {
+		v, set := given[p.name]
+		switch {
+		case set:
+		case p.defExpr != nil:
+			def, err := ast.Eval(p.defExpr, func(n string) (uint64, bool) { x, ok := vals[n]; return x, ok })
+			if err != nil {
+				report(err.Code, err.Span, "default of '%s': %s", p.name, err.Msg)
+				return nil, false
+			}
+			v = def
+		case !p.required:
+			v = p.def
+		default:
+			report("E050", at, "chip %s needs a value for '%s'", chip, p.name)
+			return nil, false
+		}
+		if p.check != nil {
+			if err := p.check(v); err != nil {
+				span, isArg := argAt[p.name]
+				if !isArg {
+					span = at
+				}
+				report("E050", span, "%s: %v", chip, err)
+				return nil, false
+			}
+		}
+		vals[p.name] = v
+	}
+	return vals, true
+}
+
+func hasParam(ps []param, name string) bool {
+	for _, p := range ps {
+		if p.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// thousands writes n with commas: 100,000.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// suggest returns the candidate closest to name, if it is close enough to
+// be a typo, or "".
+func suggest(name string, candidates []string) string {
+	best, bestD := "", 3
+	for _, c := range candidates {
+		if c == name {
+			continue
+		}
+		if strings.EqualFold(c, name) {
+			return c
+		}
+		if d := distance(strings.ToLower(name), strings.ToLower(c)); d < bestD && d < len(name) {
+			best, bestD = c, d
+		}
+	}
+	return best
+}
+
+// distance is the Levenshtein edit distance.
+func distance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+// scope holds compile-time names: parameters, consts and loop variables.
+type scope struct {
+	parent *scope
+	vals   map[string]uint64
+	kinds  map[string]string
+}
+
+func (s *scope) child() *scope {
+	return &scope{parent: s, vals: map[string]uint64{}, kinds: map[string]string{}}
+}
+
+func (s *scope) lookup(name string) (uint64, bool) {
+	for ; s != nil; s = s.parent {
+		if v, ok := s.vals[name]; ok {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+func (s *scope) kind(name string) (string, bool) {
+	for ; s != nil; s = s.parent {
+		if k, ok := s.kinds[name]; ok {
+			return k, true
+		}
+	}
+	return "", false
+}
+
+func (s *scope) fn() ast.Scope { return s.lookup }

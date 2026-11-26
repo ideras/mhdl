@@ -24,16 +24,29 @@ func mhdl(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errOut.String()
 }
 
+const counter = `
+chip Counter<N = 4> { in en; out count[N]; impl {
+	const ONE = 1;
+	Reg<N> r(d <- next, we <- en, q -> count);
+	Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
+} }
+chip CountTo<N = 8, LIMIT = 3> { out count[N]; impl {
+	${LIMIT:N} -> limit;
+	Eq<N> atLimit(a <- count, b <- limit, y -> done);
+	Not stop(x <- done, y -> en);
+	Counter<N> c(en <- en, count -> count);
+	probe en;
+} }`
+
 func TestCheckOK(t *testing.T) {
-	dir := t.TempDir()
-	a := write(t, dir, "not.hdl", "chip Not2 { in a; out y; impl { Nand(a <- a, b <- a, y -> y); } }\n")
+	a := write(t, t.TempDir(), "c.hdl", counter)
 	code, out, errOut := mhdl("check", a)
 	if code != 0 || out != "" || errOut != "" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
 
-func TestCheckSyntaxError(t *testing.T) {
+func TestCheckErrors(t *testing.T) {
 	dir := t.TempDir()
 	a := write(t, dir, "a.hdl", "chip A {\n    impl {\n        Nand(a <- x, y -> y)\n    }\n}\n")
 	code, out, errOut := mhdl("check", a)
@@ -43,27 +56,45 @@ func TestCheckSyntaxError(t *testing.T) {
 	if code != 2 || out != "" || errOut != want {
 		t.Errorf("exit %d, stdout %q\nstderr:\n%s\nwant:\n%s", code, out, errOut, want)
 	}
-}
 
-func TestCheckJSON(t *testing.T) {
-	dir := t.TempDir()
-	a := write(t, dir, "a.hdl", "chip A { impl { Mux<8> m(a <- 0, b <- x, sel <- s, y -> y); } }")
-	code, out, _ := mhdl("check", "--json", a)
-	if code != 2 {
-		t.Errorf("exit %d", code)
+	b := write(t, dir, "b.hdl", "chip B { in a[16]; out y[32]; impl { Add<32>(a <- a, b <- a, cin <- false, sum -> y, cout -> _); } }")
+	code, out, _ = mhdl("check", "--json", b)
+	var r struct {
+		OK     bool
+		Errors []struct {
+			Code    string
+			Line    int
+			Col     int
+			Message string
+		}
 	}
-	var r jsonResult
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("bad JSON %q: %v", out, err)
 	}
-	if r.OK || len(r.Errors) != 1 || r.Errors[0].Code != "E023" || r.Errors[0].Line != 1 || r.Errors[0].Col != 31 {
-		t.Errorf("result = %+v", r)
+	if code != 2 || r.OK || len(r.Errors) != 2 || r.Errors[0].Code != "E020" || r.Errors[0].Col != 51 {
+		t.Errorf("exit %d: %+v", code, r)
 	}
+}
 
-	b := write(t, dir, "b.hdl", "chip B { impl { } }")
-	code, out, _ = mhdl("check", b, "--json")
-	if code != 0 || !strings.Contains(out, `"ok": true`) || !strings.Contains(out, `"errors": []`) {
-		t.Errorf("exit %d, %s", code, out)
+func TestCheckWarningsAndAllow(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "a.hdl", "chip Not { in a; out y; impl { Nand(a <- a, b <- a, y -> y); } }\nchip W { out y; impl { wire spare; y <- '0; } }\n")
+	_, _, errOut := mhdl("check", a)
+	if !strings.Contains(errOut, "warning[W003]") || !strings.Contains(errOut, "warning[W001]") {
+		t.Errorf("warnings missing:\n%s", errOut)
+	}
+	if _, _, errOut = mhdl("check", a, "-Wno-W003"); strings.Contains(errOut, "W003") || !strings.Contains(errOut, "W001") {
+		t.Errorf("-Wno-W003:\n%s", errOut)
+	}
+	if code, _, errOut := mhdl("check", a, "-Wnone"); code != 0 || errOut != "" {
+		t.Errorf("-Wnone: exit %d\n%s", code, errOut)
+	}
+	b := write(t, dir, "b.hdl", "chip B { in a; out y; impl { Not(x <- a, y -> y); } }")
+	if code, _, errOut := mhdl("check", b, "--allow", "Nand"); code != 2 || !strings.Contains(errOut, "E060") {
+		t.Errorf("--allow: exit %d\n%s", code, errOut)
+	}
+	if code, _, errOut := mhdl("check", b, "--top", "Missing"); code != 4 || !strings.Contains(errOut, "no chip named 'Missing'") {
+		t.Errorf("--top Missing: exit %d\n%s", code, errOut)
 	}
 }
 
@@ -77,15 +108,121 @@ func TestCheckLimitsErrors(t *testing.T) {
 	if code != 2 || strings.Count(errOut, "error[E001]") != 20 || !strings.Contains(errOut, "5 more errors not shown") {
 		t.Errorf("exit %d:\n%s", code, errOut)
 	}
-	// Errors are printed in the order of the files on the command line.
 	if first := strings.Index(errOut, "f00.hdl"); first < 0 || first > strings.Index(errOut, "f01.hdl") {
 		t.Errorf("wrong order:\n%s", errOut)
 	}
 }
 
+func TestRun(t *testing.T) {
+	a := write(t, t.TempDir(), "c.hdl", counter)
+	code, out, errOut := mhdl("run", a, "--top", "CountTo", "--table")
+	want := "cycle   count  en\n" +
+		"0       0x00   1\n" +
+		"1       0x01   1\n" +
+		"2       0x02   1\n" +
+		"3       0x03   0\n"
+	if code != 0 || out != want || !strings.Contains(errOut, "fixed point after 4 cycles") {
+		t.Errorf("exit %d\nstdout:\n%s\nwant:\n%s\nstderr: %s", code, out, want, errOut)
+	}
+	// Without --table, only the last row.
+	if _, out, _ := mhdl("run", a, "--top", "CountTo"); out != "cycle   count  en\n3       0x03   0\n" {
+		t.Errorf("last row:\n%s", out)
+	}
+	// --set on an input, --until, and the cycle ceiling.
+	code, out, errOut = mhdl("run", a, "--top", "Counter<4>", "--set", "en=1", "--until", "count==5")
+	if code != 0 || !strings.HasSuffix(out, "5       1   0x5\n") || !strings.Contains(errOut, "count==5 after 6 cycles") {
+		t.Errorf("until: exit %d\n%s%s", code, out, errOut)
+	}
+	if code, _, errOut = mhdl("run", a, "--top", "Counter<4>", "--set", "en=1", "--cycles", "7"); code != 3 || !strings.Contains(errOut, "cycle ceiling of 7") {
+		t.Errorf("ceiling: exit %d %s", code, errOut)
+	}
+	// --set on a register cell.
+	if _, out, _ = mhdl("run", a, "--top", "CountTo", "--set", "top.c.r=3"); !strings.Contains(out, "0       0x03   0") {
+		t.Errorf("set cell:\n%s", out)
+	}
+	// --cycles 0 settles a combinational chip once.
+	b := write(t, t.TempDir(), "x.hdl", "chip X { in a[4], b[4]; out y[4]; impl { Xor<4>(a <- a, b <- b, y -> y); } }")
+	if code, out, _ = mhdl("run", b, "--cycles", "0", "--set", "a=0x3", "--set", "b=0x5"); code != 0 || !strings.Contains(out, "0       0x3  0x5  0x6") {
+		t.Errorf("cycles 0: exit %d\n%s", code, out)
+	}
+	for _, args := range [][]string{
+		{"run", a}, // two chips and no --top
+		{"run", a, "--top", "CountTo", "--set", "nothing=1"}, // no such input
+		{"run", a, "--top", "CountTo", "--until", "count=3"}, // bad --until
+		{"run", b, "--set", "a=0x1F"},                        // does not fit
+	} {
+		if code, _, _ := mhdl(args...); code != 4 {
+			t.Errorf("%v: exit %d, want 4", args, code)
+		}
+	}
+}
+
+func TestTest(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "c.hdl", counter)
+	pass := write(t, dir, "pass.json", `{
+		"kind": "chip", "top": "Counter<4>", "files": ["c.hdl"], "lib": ["core"],
+		"vectors": [
+			{ "name": "starts at 0", "set": { "en": 1 }, "expect": { "count": 0 }, "tick": 15 },
+			{ "name": "wraps", "expect": { "count": "0xF" }, "tick": 1 },
+			{ "name": "zero again", "expect": { "count": "0b0000", "top.r.q": 0 } }
+		] }`)
+	if code, out, errOut := mhdl("test", "--spec", pass); code != 0 || out != "PASS  starts at 0\nPASS  wraps\nPASS  zero again\n3 passed, 0 failed\n" {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+	fail := write(t, dir, "fail.json", `{ "kind": "chip", "top": "Counter<4>", "files": ["c.hdl"],
+		"vectors": [ { "name": "wrong", "set": { "en": 0 }, "expect": { "count": 1 } } ] }`)
+	code, out, _ := mhdl("test", "--spec", fail, "--json")
+	var r struct {
+		OK      bool
+		Passed  int
+		Failed  int
+		Results []struct {
+			Name     string
+			OK       bool
+			Expected map[string]string
+			Actual   map[string]string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err, out)
+	}
+	if code != 1 || r.OK || r.Failed != 1 || r.Results[0].Expected["count"] != "0x1" || r.Results[0].Actual["count"] != "0x0" {
+		t.Errorf("exit %d: %+v", code, r)
+	}
+	runSpec := write(t, dir, "run.json", `{ "kind": "run", "top": "CountTo<8, 10>", "files": ["c.hdl"], "maxCycles": 100,
+		"expect": { "state": { "top.c.r": 10 }, "signals": { "top.count": 10 } } }`)
+	if code, out, _ := mhdl("test", "--spec", runSpec); code != 0 || !strings.Contains(out, "PASS  final state") {
+		t.Errorf("run spec: exit %d\n%s", code, out)
+	}
+	ceiling := write(t, dir, "ceiling.json", `{ "kind": "run", "top": "CountTo<8, 200>", "files": ["c.hdl"], "maxCycles": 5,
+		"init": { "top.c.r": 1 }, "expect": { "signals": { "count": 6 } } }`)
+	if code, out, _ := mhdl("test", "--spec", ceiling); code != 1 || !strings.Contains(out, "did not stop within 5 cycles") {
+		t.Errorf("ceiling: exit %d\n%s", code, out)
+	}
+	compileErr := write(t, dir, "err.json", `{ "kind": "chip", "top": "Missing<", "files": ["c.hdl"], "vectors": [] }`)
+	write(t, dir, "bad.hdl", "chip Bad { out y; impl { } }")
+	brokenSpec := write(t, dir, "broken.json", `{ "kind": "chip", "top": "Bad", "files": ["bad.hdl"], "vectors": [] }`)
+	if code, out, _ := mhdl("test", "--spec", brokenSpec, "--json"); code != 2 || !strings.Contains(out, `"code": "E031"`) {
+		t.Errorf("compile error: exit %d\n%s", code, out)
+	}
+	for _, s := range []string{
+		compileErr,
+		write(t, dir, "kind.json", `{ "kind": "program", "top": "Counter" }`),
+		write(t, dir, "escape.json", `{ "kind": "chip", "top": "Counter", "files": ["../c.hdl"] }`),
+		write(t, dir, "unknown.json", `{ "kind": "chip", "top": "Counter", "files": ["c.hdl"], "vector": [] }`),
+		write(t, dir, "noinput.json", `{ "kind": "chip", "top": "Counter", "files": ["c.hdl"], "vectors": [ { "set": { "x": 1 } } ] }`),
+		write(t, dir, "wide.json", `{ "kind": "chip", "top": "Counter<4>", "files": ["c.hdl"], "vectors": [ { "expect": { "count": 16 } } ] }`),
+	} {
+		if code, _, errOut := mhdl("test", "--spec", s); code != 4 {
+			t.Errorf("%s: exit %d, want 4: %s", filepath.Base(s), code, errOut)
+		}
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	dir := t.TempDir()
-	a := write(t, dir, "a.hdl", "chip A { impl { } }")
+	a := write(t, dir, "a.hdl", "chip A { out y; impl { y <- '0; } }")
 	tests := []struct {
 		args []string
 		msg  string
@@ -95,9 +232,13 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"check", filepath.Join(dir, "missing.hdl")}, "cannot read"},
 		{[]string{"check", a, "--frobnicate"}, "unknown flag '--frobnicate'"},
 		{[]string{"check", a, "-Wno-E001"}, "only warnings can be hidden"},
-		{[]string{"check", a, "--lib", "core"}, "'--lib' is not supported yet"},
-		{[]string{"check", a, "--top=Cpu"}, "'--top' is not supported yet"},
-		{[]string{"run", a}, "'run' is not implemented yet"},
+		{[]string{"check", a, "--lib", "riscv"}, "unknown library 'riscv'"},
+		{[]string{"check", a, "--allow", "Nnad"}, "no built-in chip named 'Nnad'"},
+		{[]string{"check", a, "--table"}, "'--table' does not apply to mhdl check"},
+		{[]string{"check", a, "--top"}, "'--top' needs a value"},
+		{[]string{"run", a, "--cycles", "-1"}, "--cycles needs a number"},
+		{[]string{"test", a}, "--spec is required"},
+		{[]string{"chips"}, "'chips' is not implemented yet"},
 		{[]string{"frob"}, "unknown command 'frob'"},
 	}
 	for _, tt := range tests {
@@ -106,18 +247,7 @@ func TestUsageErrors(t *testing.T) {
 			t.Errorf("mhdl %v: exit %d, stderr %q; want 4 and %q", tt.args, code, errOut, tt.msg)
 		}
 	}
-}
-
-func TestFlags(t *testing.T) {
-	opts, err := parseFlags([]string{"a.hdl", "-Wnone", "-Wno-W001", "-Wno-W003", "--json", "--", "-odd.hdl"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !opts.json || !opts.noWarnings || !opts.hidden["W001"] || !opts.hidden["W003"] ||
-		strings.Join(opts.files, " ") != "a.hdl -odd.hdl" {
-		t.Errorf("opts = %+v", opts)
-	}
-	if code, out, _ := mhdl("help"); code != 0 || !strings.Contains(out, "check files...") {
+	if code, out, _ := mhdl("help"); code != 0 || !strings.Contains(out, "test [files...] --spec FILE") {
 		t.Errorf("help: exit %d", code)
 	}
 }

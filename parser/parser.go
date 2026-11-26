@@ -458,27 +458,7 @@ func (p *parser) assignTarget() *ast.Ref {
 func (p *parser) instance() *ast.InstanceStmt {
 	start := p.tok.Span
 	s := &ast.InstanceStmt{Chip: p.ident("a chip name")}
-	if p.tok.Kind == lexer.Lt {
-		p.next()
-		if p.tok.Kind == lexer.Gt {
-			p.fail(p.errHere("empty generic argument list").
-				WithHelp("leave out '<>' to use the defaults: %s(...)", s.Chip.Name))
-		}
-		for {
-			a := &ast.GenericArg{}
-			if p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Assign {
-				a.Name = p.ident("")
-				p.next()
-			}
-			a.Value = p.expr(true)
-			s.Args = append(s.Args, a)
-			if p.tok.Kind != lexer.Comma {
-				break
-			}
-			p.next()
-		}
-		p.closeGeneric(fmt.Sprintf("the generic arguments of '%s'", s.Chip.Name))
-	}
+	s.Args = p.genericArgs(s.Chip.Name)
 	if p.tok.Kind == lexer.Ident {
 		l := &ast.Label{Name: p.ident("")}
 		l.At = l.Name.At
@@ -502,6 +482,52 @@ func (p *parser) instance() *ast.InstanceStmt {
 	end := p.expect(lexer.Semi, "after connection list")
 	s.At = start.To(end.Span)
 	return s
+}
+
+// genericArgs parses "<32, N = 4>" after a chip name, if it is there.
+func (p *parser) genericArgs(chip string) []*ast.GenericArg {
+	if p.tok.Kind != lexer.Lt {
+		return nil
+	}
+	p.next()
+	if p.tok.Kind == lexer.Gt {
+		p.fail(p.errHere("empty generic argument list").
+			WithHelp("leave out '<>' to use the defaults: %s(...)", chip))
+	}
+	var args []*ast.GenericArg
+	for {
+		a := &ast.GenericArg{}
+		if p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Assign {
+			a.Name = p.ident("")
+			p.next()
+		}
+		a.Value = p.expr(true)
+		args = append(args, a)
+		if p.tok.Kind != lexer.Comma {
+			break
+		}
+		p.next()
+	}
+	p.closeGeneric(fmt.Sprintf("the generic arguments of '%s'", chip))
+	return args
+}
+
+// ParseChipRef parses a chip name with optional generic arguments, the way
+// --top and the "top" key of a test spec give it: "Cpu", "RippleAdder<8>",
+// "Mux<N = 4>". The name is used in diagnostics.
+func ParseChipRef(name, src string) (*ast.Ident, []*ast.GenericArg, diag.List) {
+	p := newParser(source.NewFile(name, []byte(src)))
+	var chip *ast.Ident
+	var args []*ast.GenericArg
+	p.run(func() {
+		c := p.ident("a chip name")
+		a := p.genericArgs(c.Name)
+		if p.tok.Kind != lexer.EOF {
+			p.fail(p.errHere("unexpected %s after '%s'", p.tok.Describe(), p.textSince(c.At)))
+		}
+		chip, args = c, a
+	})
+	return chip, args, p.finish()
 }
 
 // continuesExpr reports whether a token of kind k could continue an

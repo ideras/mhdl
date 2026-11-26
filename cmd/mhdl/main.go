@@ -1,27 +1,36 @@
 // Command mhdl checks, simulates and tests Mini-HDL designs.
-//
-// This version implements "mhdl check", which parses the files and reports
-// syntax errors (E001) and the literal errors the parser can see (E022,
-// E023). Elaboration and the other checks come with the next stages.
 package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/ideras/mhdl/ast"
+	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/elab"
+	"github.com/ideras/mhdl/lib/core"
+	"github.com/ideras/mhdl/lib/mips"
 	"github.com/ideras/mhdl/parser"
+	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
+	"github.com/ideras/mhdl/spec"
 )
 
 // Exit codes from the language spec.
 const (
 	exitOK      = 0
+	exitFailed  = 1
 	exitCompile = 2
+	exitRuntime = 3
 	exitUsage   = 4
 )
 
@@ -31,19 +40,38 @@ const maxErrors = 20
 const usage = `usage: mhdl <command> [flags] [files...]
 
 Commands:
-  check files...   parse and check a design; print errors and warnings
-  help             show this help
+  check files...                parse and check a design
+  run files... [--top NAME]     simulate a design
+  test [files...] --spec FILE   run a JSON test spec
+  help                          show this help
 
-Flags for check:
-  --json           print one JSON document instead of text
-  -Wnone           hide every warning
-  -Wno-CODE        hide one warning code, such as -Wno-W003 (can repeat)
+Flags for every command:
+  --top NAME        the chip to check or simulate, such as "RippleAdder<8>"
+  --lib LIST        the built-in libraries to use (default core,mips)
+  --allow LIST      the only built-in chips the design may use
+  -Wnone            hide every warning
+  -Wno-CODE         hide one warning code, such as -Wno-W003 (can repeat)
 
-Not implemented yet: mhdl run, mhdl test, mhdl chips, and the flags
---top, --lib and --allow. This version of check parses only.
+Flags for check and test:
+  --json            print one JSON document instead of text
 
-Exit codes: 0 success, 2 compile error, 4 usage or I/O error.
+Flags for run:
+  --cycles N        the cycle ceiling (default 10000); 0 only settles the logic
+  --set NAME=VALUE  set a top input, or a memory cell, before the first cycle
+  --until PATH==V   stop at the first cycle where the signal PATH is V
+  --no-halt-on-loop keep running when a cycle changes no state
+  --table           print every cycle, not only the last one
+  --timeout D       the wall-clock limit (default 10s)
+  --strict          an out-of-range memory access is a runtime error
+
+Not implemented yet: mhdl chips, memory files (--load, --rom, --ram, --dump),
+--watch, --trace and --changes.
+
+Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
+4 usage or I/O error.
 `
+
+var libraries = map[string]*builtin.Library{"core": core.Library, "mips": mips.Library}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -54,111 +82,362 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	switch cmd := args[0]; cmd {
-	case "check":
-		return check(args[1:], stdout, stderr)
+	cmd := args[0]
+	switch cmd {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
-	case "run", "test", "chips":
+	case "check", "run", "test":
+	case "chips":
 		fmt.Fprintf(stderr, "mhdl: '%s' is not implemented yet\n", cmd)
 		return exitUsage
 	default:
 		fmt.Fprintf(stderr, "mhdl: unknown command '%s'\n\n%s", cmd, usage)
 		return exitUsage
 	}
+	opts, err := parseFlags(cmd, args[1:])
+	if err != nil {
+		fmt.Fprintf(stderr, "mhdl %s: %v\n", cmd, err)
+		return exitUsage
+	}
+	s := &session{cmd: cmd, opts: opts, stdout: stdout, stderr: stderr, order: map[*source.File]int{}}
+	switch cmd {
+	case "check":
+		return s.check()
+	case "run":
+		return s.simulate()
+	default:
+		return s.test()
+	}
 }
 
 // options are the parsed flags of a command.
 type options struct {
-	json       bool
-	noWarnings bool
-	hidden     map[string]bool // warning codes hidden with -Wno-CODE
-	files      []string
+	json, table, strict, noHalt bool
+	noWarnings                  bool
+	hidden                      map[string]bool
+	top, lib, allow, spec       string
+	until                       string
+	cycles                      int
+	timeout                     time.Duration
+	sets                        []string
+	set                         map[string]bool // the value flags that were given
+	files                       []string
 }
 
-var warningCode = regexp.MustCompile(`^W[0-9]{3}$`)
+var (
+	valueFlags = map[string]string{ // flag: the commands it applies to
+		"--top": "check run test", "--lib": "check run test", "--allow": "check run test",
+		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
+	}
+	boolFlags = map[string]string{
+		"--json": "check test", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
+	}
+	warningCode = regexp.MustCompile(`^W[0-9]{3}$`)
+)
 
-// notYet are flags of the spec that this version does not implement.
-var notYet = map[string]bool{"--top": true, "--lib": true, "--allow": true}
-
-func parseFlags(args []string) (*options, error) {
-	opts := &options{hidden: map[string]bool{}}
+func parseFlags(cmd string, args []string) (*options, error) {
+	o := &options{hidden: map[string]bool{}, set: map[string]bool{}, cycles: 10_000, timeout: 10 * time.Second}
 	flags := true
-	for _, a := range args {
-		name, _, _ := strings.Cut(a, "=")
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.Cut(a, "=")
 		switch {
 		case !flags || a == "-" || !strings.HasPrefix(a, "-"):
-			opts.files = append(opts.files, a)
+			o.files = append(o.files, a)
 		case a == "--":
 			flags = false
-		case a == "--json":
-			opts.json = true
 		case a == "-Wnone":
-			opts.noWarnings = true
+			o.noWarnings = true
 		case strings.HasPrefix(a, "-Wno-"):
 			code := strings.TrimPrefix(a, "-Wno-")
 			if !warningCode.MatchString(code) {
 				return nil, fmt.Errorf("'%s': only warnings can be hidden, by a code such as W003", a)
 			}
-			opts.hidden[code] = true
-		case notYet[name]:
-			return nil, fmt.Errorf("'%s' is not supported yet: this version of check parses only", name)
+			o.hidden[code] = true
+		case valueFlags[name] != "":
+			if !strings.Contains(valueFlags[name], cmd) {
+				return nil, fmt.Errorf("'%s' does not apply to mhdl %s", name, cmd)
+			}
+			if !hasVal {
+				if i+1 >= len(args) {
+					return nil, fmt.Errorf("'%s' needs a value", name)
+				}
+				i++
+				val = args[i]
+			}
+			if err := o.setValue(name, val); err != nil {
+				return nil, err
+			}
+		case boolFlags[name] != "":
+			if !strings.Contains(boolFlags[name], cmd) {
+				return nil, fmt.Errorf("'%s' does not apply to mhdl %s", name, cmd)
+			}
+			if hasVal {
+				return nil, fmt.Errorf("'%s' takes no value", name)
+			}
+			switch name {
+			case "--json":
+				o.json = true
+			case "--table":
+				o.table = true
+			case "--strict":
+				o.strict = true
+			case "--no-halt-on-loop":
+				o.noHalt = true
+			}
 		default:
 			return nil, fmt.Errorf("unknown flag '%s'", a)
 		}
 	}
-	return opts, nil
+	return o, nil
 }
 
-func check(args []string, stdout, stderr io.Writer) int {
-	opts, err := parseFlags(args)
-	if err != nil {
-		fmt.Fprintf(stderr, "mhdl check: %v\n", err)
-		return exitUsage
+func (o *options) setValue(name, val string) error {
+	o.set[name] = true
+	switch name {
+	case "--top":
+		o.top = val
+	case "--lib":
+		o.lib = val
+	case "--allow":
+		o.allow = val
+	case "--spec":
+		o.spec = val
+	case "--until":
+		o.until = val
+	case "--set":
+		o.sets = append(o.sets, val)
+	case "--cycles":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 {
+			return fmt.Errorf("--cycles needs a number of cycles, got '%s'", val)
+		}
+		o.cycles = n
+	case "--timeout":
+		d, err := time.ParseDuration(val)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("--timeout needs a duration such as 10s, got '%s'", val)
+		}
+		o.timeout = d
 	}
-	if len(opts.files) == 0 {
-		fmt.Fprintln(stderr, "mhdl check: no input files")
-		return exitUsage
-	}
+	return nil
+}
 
-	// Read every file first: a missing file is a usage error, not a
-	// compile error, and nothing is checked.
-	var files []*source.File
-	ioFailed := false
-	for _, name := range opts.files {
+// session carries one command through reading, parsing, elaborating and
+// building the design.
+type session struct {
+	cmd            string
+	opts           *options
+	stdout, stderr io.Writer
+	files          []*source.File
+	order          map[*source.File]int // the position of each file on the command line
+	diags          diag.List
+}
+
+func (s *session) usageError(format string, args ...any) int {
+	fmt.Fprintf(s.stderr, "mhdl %s: %s\n", s.cmd, fmt.Sprintf(format, args...))
+	return exitUsage
+}
+
+// read reads every file. A missing file is a usage error, and nothing is
+// checked.
+func (s *session) read(names []string) bool {
+	ok := true
+	for _, name := range names {
 		src, err := os.ReadFile(name)
 		if err != nil {
-			fmt.Fprintf(stderr, "mhdl check: cannot read '%s': %v\n", name, unwrap(err))
-			ioFailed = true
+			var pe *os.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err
+			}
+			fmt.Fprintf(s.stderr, "mhdl %s: cannot read '%s': %v\n", s.cmd, name, err)
+			ok = false
 			continue
 		}
-		files = append(files, source.NewFile(name, src))
+		f := source.NewFile(name, src)
+		s.order[f] = len(s.files)
+		s.files = append(s.files, f)
 	}
-	if ioFailed {
-		return exitUsage
-	}
+	return ok
+}
 
-	// Diagnostics in the order of the files on the command line.
-	var all diag.List
-	for _, f := range files {
-		_, diags := parser.ParseFile(f)
-		all = append(all, diags...)
+// libraries returns the libraries and the allow list the flags (or a spec)
+// ask for.
+func (s *session) libraries(lib string, allow []string) ([]*builtin.Library, []string, error) {
+	if lib == "" {
+		lib = "core,mips"
 	}
-	var errs, warnings diag.List
-	for _, d := range all {
-		switch {
-		case d.Severity == diag.Error:
-			errs = append(errs, d)
-		case !opts.noWarnings && !opts.hidden[d.Code]:
-			warnings = append(warnings, d)
+	var libs []*builtin.Library
+	known := map[string]bool{}
+	for _, name := range strings.Split(lib, ",") {
+		l, ok := libraries[strings.TrimSpace(name)]
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown library '%s' in --lib; the libraries are core and mips", name)
+		}
+		libs = append(libs, l)
+		for _, n := range l.Names() {
+			known[n] = true
 		}
 	}
+	for _, n := range allow {
+		if !known[n] {
+			return nil, nil, fmt.Errorf("no built-in chip named '%s' in --allow", n)
+		}
+	}
+	return libs, allow, nil
+}
 
-	if opts.json {
-		writeJSON(stdout, errs, warnings)
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// compile parses the files and collects the design. It returns nil after a
+// syntax error, since later messages would only be noise.
+func (s *session) compile(libs []*builtin.Library, allow []string) *elab.Design {
+	var asts []*ast.File
+	syntax := false
+	for _, f := range s.files {
+		a, diags := parser.ParseFile(f)
+		asts = append(asts, a)
+		s.diags = append(s.diags, diags...)
+		for _, d := range diags {
+			syntax = syntax || d.Code == "E001"
+		}
+	}
+	if syntax {
+		return nil
+	}
+	return elab.New(asts, elab.Options{Libraries: libs, Allow: allow})
+}
+
+// netlist elaborates one top chip and builds its simulation. It returns an
+// exit code other than exitOK on failure, after collecting the diagnostics.
+func (s *session) netlist(d *elab.Design, top string) (*elab.Netlist, *sim.Sim, int) {
+	nl, err := d.Netlist(top)
+	if err != nil {
+		s.diags = append(s.diags, d.Diagnostics()...)
+		return nil, nil, s.usageError("%v", err)
+	}
+	if nl == nil {
+		return nil, nil, exitCompile
+	}
+	sm, diags := sim.Build(nl, sim.Options{Strict: s.opts.strict})
+	s.diags = append(s.diags, diags...)
+	if sm == nil {
+		return nil, nil, exitCompile
+	}
+	return nl, sm, exitOK
+}
+
+// finish collects the design's diagnostics and sorts everything in the
+// order of the files on the command line.
+func (s *session) finish(d *elab.Design) {
+	if d != nil {
+		s.diags = append(s.diags, d.Diagnostics()...)
+	}
+	sort.SliceStable(s.diags, func(i, j int) bool {
+		a, b := s.diags[i].Span, s.diags[j].Span
+		ai, aok := s.order[a.File]
+		bi, bok := s.order[b.File]
+		if !aok {
+			ai = -1
+		}
+		if !bok {
+			bi = -1
+		}
+		if ai != bi {
+			return ai < bi
+		}
+		return a.Start < b.Start
+	})
+	var kept diag.List
+	for _, d := range s.diags {
+		if d.Severity == diag.Warning && (s.opts.noWarnings || s.opts.hidden[d.Code]) {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	s.diags = kept
+}
+
+// writeText prints the diagnostics. After maxErrors errors it stops and
+// says how many more there are.
+func (s *session) writeText() {
+	shown, total := 0, 0
+	for _, d := range s.diags {
+		if d.Severity == diag.Error {
+			total++
+			if shown == maxErrors {
+				continue
+			}
+			shown++
+		}
+		diag.Write(s.stderr, d)
+	}
+	if total > shown {
+		fmt.Fprintf(s.stderr, "mhdl %s: %d more errors not shown\n", s.cmd, total-shown)
+	}
+}
+
+func (s *session) split() (errs, warnings []diag.Record) {
+	errs, warnings = []diag.Record{}, []diag.Record{}
+	for _, d := range s.diags {
+		if d.Severity == diag.Error {
+			errs = append(errs, d.Record())
+		} else {
+			warnings = append(warnings, d.Record())
+		}
+	}
+	return errs, warnings
+}
+
+func writeJSON(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+// check checks the top chip, or every chip whose generics have defaults.
+func (s *session) check() int {
+	if len(s.opts.files) == 0 {
+		return s.usageError("no input files")
+	}
+	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
+	if err != nil {
+		return s.usageError("%v", err)
+	}
+	if !s.read(s.opts.files) {
+		return exitUsage
+	}
+	d := s.compile(libs, allow)
+	if d != nil {
+		tops := []string{s.opts.top}
+		if s.opts.top == "" {
+			tops = d.DefaultTops()
+		}
+		for _, top := range tops {
+			if _, _, code := s.netlist(d, top); code == exitUsage {
+				return exitUsage
+			}
+		}
+	}
+	s.finish(d)
+	errs, warnings := s.split()
+	if s.opts.json {
+		writeJSON(s.stdout, struct {
+			OK       bool          `json:"ok"`
+			Errors   []diag.Record `json:"errors"`
+			Warnings []diag.Record `json:"warnings"`
+		}{len(errs) == 0, errs, warnings})
 	} else {
-		writeText(stderr, all, opts)
+		s.writeText()
 	}
 	if len(errs) > 0 {
 		return exitCompile
@@ -166,53 +445,314 @@ func check(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// writeText prints the diagnostics in file order. After maxErrors errors it
-// stops and says how many more there are.
-func writeText(w io.Writer, all diag.List, opts *options) {
-	shown, errors := 0, 0
-	for _, d := range all {
-		if d.Severity == diag.Warning {
-			if opts.noWarnings || opts.hidden[d.Code] {
-				continue
-			}
-		} else {
-			errors++
-			if shown == maxErrors {
-				continue
-			}
-			shown++
+// simulate runs the top chip and prints its values.
+func (s *session) simulate() int {
+	if len(s.opts.files) == 0 {
+		return s.usageError("no input files")
+	}
+	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
+	if err != nil {
+		return s.usageError("%v", err)
+	}
+	if !s.read(s.opts.files) {
+		return exitUsage
+	}
+	d := s.compile(libs, allow)
+	if d == nil {
+		s.finish(nil)
+		s.writeText()
+		return exitCompile
+	}
+	top := s.opts.top
+	if top == "" {
+		chips := d.Chips()
+		if len(chips) != 1 {
+			return s.usageError("--top is required: the files define %s", strings.Join(chips, ", "))
 		}
-		diag.Write(w, d)
+		top = chips[0]
 	}
-	if errors > shown {
-		fmt.Fprintf(w, "mhdl check: %d more errors not shown\n", errors-shown)
+	nl, sm, code := s.netlist(d, top)
+	s.finish(d)
+	s.writeText()
+	if code != exitOK {
+		return code
 	}
+
+	for _, kv := range s.opts.sets {
+		if err := setValue(sm, kv); err != nil {
+			return s.usageError("--set %s: %v", kv, err)
+		}
+	}
+	var until func() bool
+	if s.opts.until != "" {
+		path, val, ok := strings.Cut(s.opts.until, "==")
+		if !ok {
+			return s.usageError("--until needs PATH==VALUE, got '%s'", s.opts.until)
+		}
+		op, found := nl.Lookup(strings.TrimSpace(path))
+		if !found {
+			return s.usageError("--until: no signal '%s'", path)
+		}
+		v, err := builtin.ParseUint(strings.TrimSpace(val))
+		if err != nil {
+			return s.usageError("--until: %v", err)
+		}
+		until = func() bool { return sm.Get(op) == v }
+	}
+
+	cols := columns(nl)
+	var last []string
+	if s.opts.table {
+		printRow(s.stdout, header(cols), cols)
+	}
+	r := sm.Run(sim.RunOptions{
+		MaxCycles:  s.opts.cycles,
+		HaltOnLoop: !s.opts.noHalt,
+		Until:      until,
+		Timeout:    s.opts.timeout,
+		Sample: func(cycle int) {
+			last = row(sm, cols, cycle)
+			if s.opts.table {
+				printRow(s.stdout, last, cols)
+			}
+		},
+	})
+	if !s.opts.table && last != nil {
+		printRow(s.stdout, header(cols), cols)
+		printRow(s.stdout, last, cols)
+	}
+	switch r.Stop {
+	case sim.Settled:
+		fmt.Fprintf(s.stderr, "mhdl run: settled the logic once (--cycles 0)\n")
+	case sim.FixedPoint:
+		fmt.Fprintf(s.stderr, "mhdl run: stopped at a fixed point after %d cycles\n", r.Cycles)
+	case sim.Until:
+		fmt.Fprintf(s.stderr, "mhdl run: stopped at %s after %d cycles\n", s.opts.until, r.Cycles)
+	case sim.CycleLimit:
+		fmt.Fprintf(s.stderr, "mhdl run: runtime error: reached the cycle ceiling of %d\n", r.Cycles)
+		return exitRuntime
+	case sim.TimedOut:
+		fmt.Fprintf(s.stderr, "mhdl run: runtime error: timed out after %v (%d cycles)\n", s.opts.timeout, r.Cycles)
+		return exitRuntime
+	case sim.Faulted:
+		fmt.Fprintf(s.stderr, "mhdl run: runtime error: %v\n", sm.Fault())
+		return exitRuntime
+	}
+	return exitOK
 }
 
-type jsonResult struct {
-	OK       bool          `json:"ok"`
-	Errors   []diag.Record `json:"errors"`
-	Warnings []diag.Record `json:"warnings"`
+type column struct {
+	name  string
+	op    elab.Operand
+	width int // of the printed text
 }
 
-func writeJSON(w io.Writer, errs, warnings diag.List) {
-	r := jsonResult{OK: len(errs) == 0, Errors: []diag.Record{}, Warnings: []diag.Record{}}
-	for _, d := range errs {
-		r.Errors = append(r.Errors, d.Record())
+// columns are the top chip's ports, then every probed signal.
+func columns(nl *elab.Netlist) []column {
+	var cols []column
+	seen := map[string]bool{}
+	add := func(name string, op elab.Operand) {
+		if !seen[name] {
+			seen[name] = true
+			w := max(len(name), len(sim.Format(0, op.Width)))
+			cols = append(cols, column{name, op, w})
+		}
 	}
-	for _, d := range warnings {
-		r.Warnings = append(r.Warnings, d.Record())
+	for _, i := range append(append([]int{}, nl.Inputs...), nl.Outputs...) {
+		add(nl.Signals[i].Name, elab.Operand{Sig: i, Width: nl.Signals[i].Width})
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.Encode(r)
+	for _, p := range nl.Probes {
+		add(p.Name, p.Op)
+	}
+	return cols
 }
 
-// unwrap returns the innermost error, so that "open x.hdl: no such file or
-// directory" prints as "no such file or directory".
-func unwrap(err error) error {
-	if pe, ok := err.(*os.PathError); ok {
-		return pe.Err
+func header(cols []column) []string {
+	h := []string{"cycle"}
+	for _, c := range cols {
+		h = append(h, c.name)
 	}
-	return err
+	return h
+}
+
+func row(sm *sim.Sim, cols []column, cycle int) []string {
+	r := []string{strconv.Itoa(cycle)}
+	for _, c := range cols {
+		r = append(r, sim.Format(sm.Get(c.op), c.op.Width))
+	}
+	return r
+}
+
+func printRow(w io.Writer, cells []string, cols []column) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-6s", cells[0])
+	for i, c := range cols {
+		fmt.Fprintf(&b, "  %-*s", c.width, cells[i+1])
+	}
+	fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
+}
+
+// setValue applies --set NAME=VALUE: a top input, or a memory cell (a
+// one-cell memory by its path, or PATH.CELL[KEY]).
+func setValue(sm *sim.Sim, kv string) error {
+	name, val, ok := strings.Cut(kv, "=")
+	if !ok {
+		return fmt.Errorf("needs NAME=VALUE")
+	}
+	v, err := builtin.ParseUint(val)
+	if err != nil {
+		return err
+	}
+	nl := sm.Netlist()
+	if op, found := nl.Lookup(name); found {
+		for _, i := range nl.Inputs {
+			if op.Sig == i && op.Lo == 0 && op.Width == nl.Signals[i].Width {
+				if !builtin.Fits(v, op.Width) {
+					return fmt.Errorf("%d does not fit in '%s', which has %d bits", v, name, op.Width)
+				}
+				sm.Set(op, v)
+				return nil
+			}
+		}
+	}
+	m, cell, err := findCell(sm, name)
+	if err != nil {
+		return err
+	}
+	lm, ok := m.(builtin.Loadable)
+	if !ok {
+		return fmt.Errorf("'%s' cannot be set from outside the circuit", name)
+	}
+	if !builtin.Fits(v, m.Layout().Width) {
+		return fmt.Errorf("%d does not fit in a cell of %d bits", v, m.Layout().Width)
+	}
+	lm.Poke(cell, v)
+	return nil
+}
+
+func findCell(sm *sim.Sim, name string) (builtin.Memory, int, error) {
+	if m, ok := sm.Memory(name); ok {
+		if m.Layout().Depth != 1 {
+			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s.%s[0]", name, m.Layout().Depth, name, m.Layout().Cell)
+		}
+		return m, 0, nil
+	}
+	open := strings.LastIndex(name, "[")
+	if open > 0 && strings.HasSuffix(name, "]") {
+		prefix, key := name[:open], name[open+1:len(name)-1]
+		if dot := strings.LastIndex(prefix, "."); dot > 0 {
+			if m, ok := sm.Memory(prefix[:dot]); ok && m.Layout().Cell == prefix[dot+1:] {
+				i, err := m.Layout().Lookup(key)
+				return m, i, err
+			}
+		}
+	}
+	return nil, 0, fmt.Errorf("'%s' is neither an input of the top chip nor a memory cell", name)
+}
+
+// test runs a JSON test spec.
+func (s *session) test() int {
+	if s.opts.spec == "" {
+		return s.usageError("--spec is required")
+	}
+	f, err := spec.Load(s.opts.spec)
+	if err != nil {
+		return s.usageError("%v", err)
+	}
+	files := append([]string{}, s.opts.files...)
+	for _, p := range f.Files {
+		path, _ := f.Path(p)
+		files = append(files, path)
+	}
+	if len(files) == 0 {
+		return s.usageError("no input files: name them on the command line or in the spec's \"files\"")
+	}
+	top := f.Top
+	if s.opts.set["--top"] {
+		top = s.opts.top
+	}
+	if top == "" {
+		return s.usageError("no top chip: give --top or the spec's \"top\"")
+	}
+	lib := strings.Join(f.Lib, ",")
+	if s.opts.set["--lib"] {
+		lib = s.opts.lib
+	}
+	allow := f.Allow
+	if s.opts.set["--allow"] {
+		allow = splitList(s.opts.allow)
+	}
+	libs, allow, err := s.libraries(lib, allow)
+	if err != nil {
+		return s.usageError("%v", err)
+	}
+	if !s.read(files) {
+		return exitUsage
+	}
+	d := s.compile(libs, allow)
+	var sm *sim.Sim
+	code := exitCompile
+	if d != nil {
+		_, sm, code = s.netlist(d, top)
+		if code == exitUsage {
+			return exitUsage
+		}
+	}
+	s.finish(d)
+	errs, _ := s.split()
+	if code != exitOK || len(errs) > 0 {
+		if s.opts.json {
+			writeJSON(s.stdout, spec.Result{Errors: errs, Results: []spec.Case{}})
+		} else {
+			s.writeText()
+		}
+		return exitCompile
+	}
+	if !s.opts.json {
+		s.writeText() // warnings
+	}
+	r, err := spec.Run(f, sm)
+	if err != nil {
+		var rt *spec.RuntimeError
+		if errors.As(err, &rt) {
+			fmt.Fprintf(s.stderr, "mhdl test: runtime error: %v\n", err)
+			return exitRuntime
+		}
+		return s.usageError("%s: %v", s.opts.spec, err)
+	}
+	if s.opts.json {
+		writeJSON(s.stdout, r)
+	} else {
+		for _, c := range r.Results {
+			status := "PASS"
+			if !c.OK {
+				status = "FAIL"
+			}
+			fmt.Fprintf(s.stdout, "%s  %s\n", status, c.Name)
+			if !c.OK {
+				for _, k := range sortedKeys(c.Expected) {
+					if c.Expected[k] != c.Actual[k] {
+						fmt.Fprintf(s.stdout, "      %s: expected %s, got %s\n", k, c.Expected[k], c.Actual[k])
+					}
+				}
+				if c.Message != "" {
+					fmt.Fprintf(s.stdout, "      %s\n", c.Message)
+				}
+			}
+		}
+		fmt.Fprintf(s.stdout, "%d passed, %d failed\n", r.Passed, r.Failed)
+	}
+	if !r.OK {
+		return exitFailed
+	}
+	return exitOK
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

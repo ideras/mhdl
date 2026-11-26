@@ -187,7 +187,7 @@ Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every
 - **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. Indices are compile-time expressions, high must be at least low, and both must be inside the bus. There is no run-time indexing: use `Mux` or `Decoder`.
 - **No implicit resizing.** A 16-bit signal never connects to a 32-bit pin by itself. Use a slice, `ZeroExt`, `SignExt` or `Merge`, so the student sees every width change.
 - **Literals.** A sized literal, and a compile-time value with its own width (`${LIMIT:N}`), must have exactly the pin's width. A fill literal (`'0`, `'1`) and a plain compile-time value (`$LIMIT`) take the pin's width. A bare integer such as `0`, or a bare parameter such as `LIMIT`, is never a signal (error E023).
-- **Drivers.** Every bit of a wire or `out` port has exactly one driver: an instance output, or an `assign`. Inputs of the chip are driven from outside. Different instances may drive different slices of one bus if the slices cover it with no overlap. A bit with no driver is error E031; a bit with two drivers is E030.
+- **Drivers.** Every bit of a wire or `out` port has exactly one driver: an instance output, or an `assign`. Inputs of the chip are driven from outside. Different instances may drive different slices of one bus if the slices cover it with no overlap. A bit with no driver is error E031; a bit with two drivers is E030. A wire that is neither driven nor read is only warning W001.
 - **Fan-out.** A signal can feed any number of input pins.
 - **Width limit.** v0.1 stores each signal in one 64-bit machine word, so 64 bits is the maximum width. MIPS32 needs 32.
 
@@ -335,7 +335,7 @@ Because every write uses the values from step (a), the order of sequential chips
 - a condition given with `--until signal==value`;
 - the cycle ceiling `--cycles N` (default 10,000), reported as runtime error exit code 3.
 
-**Top chip.** `--top` names the chip to simulate: a user chip, or a built-in one such as `--top "ALU<32>"`. Its `in` ports are driven by test vectors or `--set name=value`, and its `out` ports can be read, traced and checked. When the top chip is a built-in with a memory, that memory's path is `top` itself (`top.r[8]`). A full CPU usually has no `in` ports at all, because the memories are inside it. `--cycles 0` only settles the combinational logic, which is how a purely combinational chip is tested.
+**Top chip.** `--top` names the chip to simulate: a user chip, or a built-in one such as `--top "ALU<32>"`. When the files define a single chip, `mhdl run` uses it without `--top`. Its `in` ports are driven by test vectors or `--set name=value`, and its `out` ports can be read, traced and checked. When the top chip is a built-in with a memory, that memory's path is `top` itself (`top.r[8]`). A full CPU usually has no `in` ports at all, because the memories are inside it. `--cycles 0` only settles the combinational logic, which is how a purely combinational chip is tested.
 
 ## Probes, tracing and memory loading
 
@@ -348,7 +348,7 @@ Any signal can be observed without changing the design, and memories are loaded 
 | Flag | Output |
 | --- | --- |
 | `--trace out.vcd` | Value-change dump, one time step per cycle; opens in GTKWave |
-| `--table` | Text table, one row per cycle, values in hex |
+| `--table` | Text table, one row per cycle, values in hex. Without it, `mhdl run` prints only the last row |
 | `--json` | One JSON document at the end, with the final state and, when `--table` or `--watch` is also given, every sampled row |
 | `--changes` | One line per memory cell the circuit changes, for example `cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f` |
 | `--dump PATH[@ADDR:COUNT][=FILE]` | Final cells of any memory: a table with cell names or, with `=FILE`, a file in any memory format. `@ADDR:COUNT` limits it to `COUNT` cells from address `ADDR` |
@@ -485,6 +485,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E011 | Unknown pin | `chip Mux has no pin 'c'` |
 | E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` |
 | E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected` |
+| E014 | Pin connected twice | `pin 'a' of Nand is connected twice` |
 | E020 | Width mismatch | `expected 32 bits, got 16` |
 | E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` |
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` |
@@ -498,8 +499,9 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E040 | Combinational loop (through inputs not sampled at the edge) | `loop: alu -> mux1 -> alu` |
 | E050 | Generic argument missing or invalid | `chip Adder needs a value for 'N'` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` |
+| E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` |
 | E060 | Chip not allowed by `--allow` | `ALU is not allowed in this exercise` |
-| W001 | Wire declared but never read | `wire 'tmp' is never used` |
+| W001 | Wire, Split field or implicit signal never read | `wire 'tmp' is never used` |
 | W002 | Probe or watch path matches nothing | `'top.alu.carry' not found` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` |
 
@@ -595,13 +597,13 @@ Pipelining needs no new language features: stage registers are `Reg` chips, and 
 
 **Go package layout**
 
-`source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, flattening), `check` (widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests) and `cmd/mhdl`. The companion document *Mini-HDL Component Model* describes the `builtin` interfaces.
+`source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests) and `cmd/mhdl`. The companion document *Mini-HDL Component Model* describes the `builtin` interfaces.
 
 **Build order**
 
-1. Lexer, parser, elaborator and checker, with the `builtin` interfaces and `testkit`, `Nand`, the gates, `Mux`, `DFF` and the `--table` output. Students can already build gates and an adder.
+1. Lexer, parser, elaborator and checker, with the `builtin` interfaces and `testkit`, the gates and the other `core` chips except the memories, the `--table` output, and `mhdl test` for chip and run specs. Students can already build gates and an adder, and tests grade them.
 2. The rest of `core`, `builtin/state`, `memfile` with `--load`, `--set` and `--dump`, then the `mips` library. The worked example runs.
-3. VCD tracing, `--changes`, `mhdl test`, JSON output and exit codes. The exam platform can grade.
+3. VCD tracing, `--changes`, `--watch`, and `mhdl run --json`. The exam platform can grade full programs.
 4. The `std/` reference chips, `mhdl chips`, value views such as `:asm`, and the `help:` hints on diagnostics.
 5. Integration with the exam platform through the Go package.
 

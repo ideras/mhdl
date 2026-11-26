@@ -1,0 +1,426 @@
+// Package spec reads JSON test specs and runs them on a simulation.
+//
+// A chip test sets inputs, settles, compares outputs and applies clock
+// edges, vector by vector. A run test runs the design until it stops, then
+// checks the final signals and memories. The result has the shape of the
+// spec's --json output, so the exam platform can use this package directly.
+package spec
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/elab"
+	"github.com/ideras/mhdl/sim"
+)
+
+// DefaultMaxCycles is the cycle ceiling of a run test without maxCycles.
+const DefaultMaxCycles = 10_000
+
+// File is a test spec.
+type File struct {
+	Kind            string                     `json:"kind"`
+	Top             string                     `json:"top"`
+	Files           []string                   `json:"files"`
+	Lib             []string                   `json:"lib"`
+	Allow           []string                   `json:"allow"`
+	Vectors         []Vector                   `json:"vectors"`
+	MaxCycles       int                        `json:"maxCycles"`
+	AllowCycleLimit bool                       `json:"allowCycleLimit"`
+	Init            map[string]json.RawMessage `json:"init"`
+	Load            map[string]string          `json:"load"`
+	ROM             string                     `json:"rom"`
+	RAM             string                     `json:"ram"`
+	Expect          *Expect                    `json:"expect"`
+
+	Dir string `json:"-"` // the spec's directory: its paths resolve inside it
+}
+
+// Vector is one step of a chip test.
+type Vector struct {
+	Name   string           `json:"name"`
+	Set    map[string]Value `json:"set"`
+	Expect map[string]Value `json:"expect"`
+	Tick   int              `json:"tick"`
+}
+
+// Expect is the final state a run test checks.
+type Expect struct {
+	Signals map[string]Value           `json:"signals"`
+	State   map[string]json.RawMessage `json:"state"`
+	Regs    map[string]Value           `json:"regs"`
+	Mem     map[string]Value           `json:"mem"`
+}
+
+// Value is a number in a spec: a JSON number, or a string in decimal, hex
+// (0x) or binary (0b), with optional '_' separators.
+type Value struct{ V uint64 }
+
+func (v *Value) UnmarshalJSON(data []byte) error {
+	text := string(data)
+	if strings.HasPrefix(text, `"`) {
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+	}
+	n, err := builtin.ParseUint(text)
+	if err != nil {
+		return fmt.Errorf("%s is not a non-negative integer", string(data))
+	}
+	v.V = n
+	return nil
+}
+
+// Load reads a spec. Paths in it must stay inside its directory.
+func Load(path string) (*File, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	f := &File{Dir: filepath.Dir(path)}
+	if err := dec.Decode(f); err != nil {
+		return nil, fmt.Errorf("%s: %v", path, err)
+	}
+	switch f.Kind {
+	case "chip", "run":
+	case "":
+		return nil, fmt.Errorf("%s: no \"kind\": use \"chip\" or \"run\"", path)
+	default:
+		return nil, fmt.Errorf("%s: unknown kind %q: use \"chip\" or \"run\"", path, f.Kind)
+	}
+	for _, p := range f.Files {
+		if _, err := f.Path(p); err != nil {
+			return nil, fmt.Errorf("%s: %v", path, err)
+		}
+	}
+	return f, nil
+}
+
+// Path resolves a path of the spec inside its directory. Absolute paths and
+// paths that leave the directory are rejected, so that a spec from a
+// submission cannot read other files.
+func (f *File) Path(p string) (string, error) {
+	clean := filepath.Clean(p)
+	if filepath.IsAbs(p) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q must stay inside the spec's directory", p)
+	}
+	return filepath.Join(f.Dir, clean), nil
+}
+
+// Result is the outcome of a spec, in the shape of the --json output.
+type Result struct {
+	OK      bool          `json:"ok"`
+	Passed  int           `json:"passed"`
+	Failed  int           `json:"failed"`
+	Errors  []diag.Record `json:"errors"`
+	Results []Case        `json:"results"`
+}
+
+// Case is the outcome of one vector, or of the final state of a run.
+type Case struct {
+	Name     string            `json:"name"`
+	OK       bool              `json:"ok"`
+	Expected map[string]string `json:"expected,omitempty"`
+	Actual   map[string]string `json:"actual,omitempty"`
+	Message  string            `json:"message,omitempty"`
+}
+
+// SpecError is a problem with the spec itself, such as a signal it names
+// that the design does not have. The command line reports it with exit code 4.
+type SpecError struct{ Msg string }
+
+func (e *SpecError) Error() string { return e.Msg }
+
+func specErr(format string, args ...any) error { return &SpecError{fmt.Sprintf(format, args...)} }
+
+// RuntimeError is a fault during the run, such as an out-of-range access
+// under --strict. The command line reports it with exit code 3.
+type RuntimeError struct{ Msg string }
+
+func (e *RuntimeError) Error() string { return e.Msg }
+
+// Run runs the spec on a freshly built simulation.
+func Run(f *File, s *sim.Sim) (*Result, error) {
+	if len(f.Load) > 0 || f.ROM != "" || f.RAM != "" {
+		return nil, specErr("\"load\", \"rom\" and \"ram\" are not supported yet (memory files come in step 2)")
+	}
+	if err := initState(f, s); err != nil {
+		return nil, err
+	}
+	var cases []Case
+	var err error
+	if f.Kind == "chip" {
+		cases, err = runChip(f, s)
+	} else {
+		cases, err = runRun(f, s)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r := &Result{Errors: []diag.Record{}, Results: cases}
+	for _, c := range cases {
+		if c.OK {
+			r.Passed++
+		} else {
+			r.Failed++
+		}
+	}
+	r.OK = r.Failed == 0
+	return r, nil
+}
+
+func runChip(f *File, s *sim.Sim) ([]Case, error) {
+	nl := s.Netlist()
+	inputs := map[string]int{}
+	for _, i := range nl.Inputs {
+		inputs[nl.Signals[i].Name] = i
+	}
+	var cases []Case
+	for vi, v := range f.Vectors {
+		name := v.Name
+		if name == "" {
+			name = fmt.Sprintf("vector %d", vi+1)
+		}
+		for _, k := range sortedKeys(v.Set) {
+			i, ok := inputs[strings.TrimPrefix(k, "top.")]
+			if !ok {
+				return nil, specErr("vector %q sets '%s', which is not an input of %s", name, k, nl.Top)
+			}
+			w := nl.Signals[i].Width
+			if !builtin.Fits(v.Set[k].V, w) {
+				return nil, specErr("vector %q: %d does not fit in '%s', which has %d bits", name, v.Set[k].V, k, w)
+			}
+			s.Set(elab.Operand{Sig: i, Width: w}, v.Set[k].V)
+		}
+		s.Settle()
+		if err := s.Fault(); err != nil {
+			return nil, &RuntimeError{err.Error()}
+		}
+		c, err := compareSignals(s, name, v.Expect)
+		if err != nil {
+			return nil, err
+		}
+		cases = append(cases, c)
+		for t := range v.Tick {
+			if t > 0 {
+				s.Settle()
+			}
+			s.Edge()
+			if err := s.Fault(); err != nil {
+				return nil, &RuntimeError{err.Error()}
+			}
+		}
+	}
+	return cases, nil
+}
+
+func runRun(f *File, s *sim.Sim) ([]Case, error) {
+	max := f.MaxCycles
+	if max == 0 {
+		max = DefaultMaxCycles
+	}
+	r := s.Run(sim.RunOptions{MaxCycles: max, HaltOnLoop: true})
+	if r.Stop == sim.Faulted {
+		return nil, &RuntimeError{s.Fault().Error()}
+	}
+	c := Case{Name: "final state", OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+	if f.Expect != nil {
+		sc, err := compareSignals(s, c.Name, f.Expect.Signals)
+		if err != nil {
+			return nil, err
+		}
+		merge(&c, sc)
+		state := map[string]json.RawMessage{}
+		for k, v := range f.Expect.State {
+			state[k] = v
+		}
+		for role, vals := range map[string]map[string]Value{"regfile": f.Expect.Regs, "ram": f.Expect.Mem} {
+			if len(vals) == 0 {
+				continue
+			}
+			path, err := byRole(s, role)
+			if err != nil {
+				return nil, err
+			}
+			raw, _ := json.Marshal(valuesToRaw(vals))
+			state[path] = raw
+		}
+		for _, path := range sortedKeys(state) {
+			mc, err := compareMemory(s, path, state[path])
+			if err != nil {
+				return nil, err
+			}
+			merge(&c, mc)
+		}
+	}
+	if r.Stop == sim.CycleLimit && !f.AllowCycleLimit {
+		c.OK = false
+		c.Message = fmt.Sprintf("the run did not stop within %d cycles", max)
+	} else {
+		c.Message = fmt.Sprintf("stopped after %d cycles", r.Cycles)
+	}
+	return []Case{c}, nil
+}
+
+func merge(c *Case, other Case) {
+	for k, v := range other.Expected {
+		c.Expected[k] = v
+	}
+	for k, v := range other.Actual {
+		c.Actual[k] = v
+	}
+	c.OK = c.OK && other.OK
+}
+
+func compareSignals(s *sim.Sim, name string, expect map[string]Value) (Case, error) {
+	c := Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+	nl := s.Netlist()
+	for _, k := range sortedKeys(expect) {
+		op, ok := nl.Lookup(k)
+		if !ok {
+			return c, specErr("%q expects '%s', which %s does not have", name, k, nl.Top)
+		}
+		want := expect[k].V
+		if !builtin.Fits(want, op.Width) {
+			return c, specErr("%q: %d does not fit in '%s', which has %d bits", name, want, k, op.Width)
+		}
+		got := s.Get(op)
+		c.Expected[k], c.Actual[k] = sim.Format(want, op.Width), sim.Format(got, op.Width)
+		if got != want {
+			c.OK = false
+		}
+	}
+	return c, nil
+}
+
+// cellValues reads the value of a memory in a spec: a number for a one-cell
+// memory, or an object from cell names or addresses to numbers.
+func cellValues(path string, m builtin.Memory, raw json.RawMessage) (map[string]Value, error) {
+	var one Value
+	if err := json.Unmarshal(raw, &one); err == nil {
+		if m.Layout().Depth != 1 {
+			return nil, specErr("'%s' has %d cells: give an object of cells, such as {\"0x10\": 5}", path, m.Layout().Depth)
+		}
+		return map[string]Value{"0": one}, nil
+	}
+	var cells map[string]Value
+	if err := json.Unmarshal(raw, &cells); err != nil {
+		return nil, specErr("'%s': %v", path, err)
+	}
+	return cells, nil
+}
+
+func memory(s *sim.Sim, path string) (builtin.Memory, error) {
+	m, ok := s.Memory(path)
+	if !ok {
+		paths := strings.Join(s.Memories(), ", ")
+		if paths == "" {
+			paths = "none"
+		}
+		return nil, specErr("'%s' is not a memory of %s (its memories: %s)", path, s.Netlist().Top, paths)
+	}
+	return m, nil
+}
+
+func compareMemory(s *sim.Sim, path string, raw json.RawMessage) (Case, error) {
+	c := Case{OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+	m, err := memory(s, path)
+	if err != nil {
+		return c, err
+	}
+	cells, err := cellValues(path, m, raw)
+	if err != nil {
+		return c, err
+	}
+	l := m.Layout()
+	for _, key := range sortedKeys(cells) {
+		i, err := l.Lookup(key)
+		if err != nil {
+			return c, specErr("'%s': %v", path, err)
+		}
+		want := cells[key].V
+		if !builtin.Fits(want, l.Width) {
+			return c, specErr("'%s': %d does not fit in a cell of %d bits", path, want, l.Width)
+		}
+		name := path
+		if l.Depth > 1 {
+			name = fmt.Sprintf("%s[%s]", path, key)
+		}
+		got := m.Peek(i)
+		c.Expected[name], c.Actual[name] = sim.Format(want, l.Width), sim.Format(got, l.Width)
+		if got != want {
+			c.OK = false
+		}
+	}
+	return c, nil
+}
+
+func initState(f *File, s *sim.Sim) error {
+	for _, path := range sortedKeys(f.Init) {
+		m, err := memory(s, path)
+		if err != nil {
+			return err
+		}
+		lm, ok := m.(builtin.Loadable)
+		if !ok {
+			return specErr("'%s' cannot be set from outside the circuit", path)
+		}
+		cells, err := cellValues(path, m, f.Init[path])
+		if err != nil {
+			return err
+		}
+		l := m.Layout()
+		for _, key := range sortedKeys(cells) {
+			i, err := l.Lookup(key)
+			if err != nil {
+				return specErr("init '%s': %v", path, err)
+			}
+			if !builtin.Fits(cells[key].V, l.Width) {
+				return specErr("init '%s': %d does not fit in a cell of %d bits", path, cells[key].V, l.Width)
+			}
+			lm.Poke(i, cells[key].V)
+		}
+	}
+	return nil
+}
+
+func byRole(s *sim.Sim, role string) (string, error) {
+	var found []string
+	for _, p := range s.Memories() {
+		m, _ := s.Memory(p)
+		if m.Layout().Role == role {
+			found = append(found, p)
+		}
+	}
+	if len(found) != 1 {
+		return "", specErr("the spec checks the only memory with role %s, but the design has %d", role, len(found))
+	}
+	return found[0], nil
+}
+
+func valuesToRaw(vals map[string]Value) map[string]string {
+	out := map[string]string{}
+	for k, v := range vals {
+		out[k] = strconv.FormatUint(v.V, 10)
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

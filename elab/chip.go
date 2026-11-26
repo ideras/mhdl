@@ -1,0 +1,1171 @@
+package elab
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/ideras/mhdl/ast"
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/source"
+)
+
+// A chip type is a user chip elaborated with one set of parameter values.
+type chipType struct {
+	name    string // "RippleAdder<8>"
+	chip    *ast.Chip
+	params  map[string]uint64
+	ports   []*signal // in declaration order
+	signals []*signal // every signal of the chip, ports first
+	byName  map[string]*signal
+	insts   []*inst
+	copies  []*copyOp
+	probes  []probe
+	portsOK bool // the ports are known, so instances can be checked against them
+	ok      bool // no errors here or in any chip it uses
+}
+
+type sigKind uint8
+
+const (
+	sigIn sigKind = iota
+	sigOut
+	sigWire
+	sigField    // a field of a Split
+	sigImplicit // declared by being driven
+)
+
+type signal struct {
+	name    string
+	width   int
+	kind    sigKind
+	decl    source.Span
+	used    bool // read somewhere, or probed
+	bad     bool // its declaration had an error: skip checks that involve it
+	drivers []driver
+}
+
+type driver struct {
+	lo, width int
+	desc      string // for messages: "u1.y", "'r[20..0] <- b'"
+	span      source.Span
+}
+
+// operand is a range of bits of a local signal, or a constant when sig is
+// nil. For an output, a nil sig means the pin is not connected.
+type operand struct {
+	sig   *signal
+	lo    int
+	width int
+	value uint64
+}
+
+// inst is an instance of a built-in chip (spec) or of a user chip (child).
+type inst struct {
+	label   string
+	at      source.Span // the label, or the chip name when there is no label
+	spec    *builtin.Spec
+	params  builtin.Params
+	child   *chipType
+	inputs  []operand // in pin or port order
+	outputs []operand
+}
+
+// copyOp copies bits from src to dst: an assignment, or a field of a Split
+// or a Merge.
+type copyOp struct {
+	src, dst operand
+	span     source.Span
+	name     string // for loop messages
+}
+
+type probe struct {
+	text string
+	op   operand
+}
+
+// ctx holds the state of elaborating one chip type.
+type ctx struct {
+	d        *Design
+	t        *chipType
+	failed   bool
+	ctNames  map[string]string // every compile-time name of the chip, with its kind
+	labels   map[string]source.Span
+	auto     map[string]int
+	poisoned map[string]bool // names a failed instance would have declared
+	insts    []*pendInst
+	assigns  []*pendAssign
+	splits   []*pendSplit
+	probes   [][]rRef
+}
+
+type pinInfo struct {
+	name  string
+	out   bool
+	width int
+}
+
+// pendInst is an instance statement after pass 1: its chip and generics
+// are resolved and its compile-time expressions evaluated.
+type pendInst struct {
+	stmt    *ast.InstanceStmt
+	label   string
+	display string // the chip as written: "Mux<32>"
+	spec    *builtin.Spec
+	params  builtin.Params
+	child   *chipType
+	pins    []pinInfo
+	conns   []rConn
+	bad     bool // the chip could not be resolved: its connections are not checked
+}
+
+func (pi *pendInst) pin(name string) (pinInfo, bool) {
+	for _, p := range pi.pins {
+		if p.name == name {
+			return p, true
+		}
+	}
+	return pinInfo{}, false
+}
+
+type rConn struct {
+	pin *ast.Ident
+	out bool
+	val rValue
+	at  source.Span
+}
+
+type valKind uint8
+
+const (
+	vBad valKind = iota // already reported
+	vRef
+	vConst // sized literal or true/false
+	vFill
+	vComp // $NAME, ${NAME}, ${NAME:WIDTH}
+	vDiscard
+)
+
+// rValue is a value with its compile-time parts evaluated.
+type rValue struct {
+	kind  valKind
+	ref   rRef
+	width int // vConst, and vComp with a width; 0 takes the width of the other side
+	value uint64
+	text  string
+	span  source.Span
+}
+
+// rRef is a signal reference with its index evaluated.
+type rRef struct {
+	name   string
+	index  bool
+	slice  bool
+	hi, lo uint64
+	text   string
+	span   source.Span
+	bad    bool
+}
+
+func (r rRef) nameSpan() source.Span {
+	return source.Span{File: r.span.File, Start: r.span.Start, End: r.span.Start + len(r.name)}
+}
+
+type pendAssign struct {
+	stmt   *ast.AssignStmt
+	target rRef
+	src    rValue
+}
+
+type pendSplit struct {
+	stmt   *ast.SplitStmt
+	total  int
+	fields []rField
+	conns  []rConn
+	bad    bool
+}
+
+type rField struct {
+	name      string // "" for _
+	span      source.Span
+	lo, width int
+}
+
+func (c *ctx) errorf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
+	c.failed = true
+	return c.d.errorf(code, span, format, args...)
+}
+
+func elaborate(d *Design, t *chipType) {
+	c := &ctx{d: d, t: t, ctNames: map[string]string{}, labels: map[string]source.Span{},
+		auto: map[string]int{}, poisoned: map[string]bool{}}
+	sc := &scope{vals: map[string]uint64{}, kinds: map[string]string{}}
+	for name, v := range t.params {
+		sc.vals[name], sc.kinds[name], c.ctNames[name] = v, "parameter", "parameter"
+	}
+	for _, port := range t.chip.Ports {
+		kind := sigIn
+		if port.Dir == ast.Output {
+			kind = sigOut
+		}
+		for _, dcl := range port.Decls {
+			if s := c.declare(dcl.Name, dcl.Width, kind, sc); s != nil {
+				t.ports = append(t.ports, s)
+			}
+		}
+	}
+	t.portsOK = !c.failed
+	c.stmts(t.chip.Body, sc, false)
+	c.implicit()
+	c.build()
+	c.checkDrivers()
+	t.ok = !c.failed
+}
+
+// --- pass 1: declarations and compile-time evaluation ---
+
+func (c *ctx) eval(e ast.Expr, sc *scope) (uint64, bool) {
+	v, err := ast.Eval(e, sc.fn())
+	if err != nil {
+		d := c.errorf(err.Code, err.Span, "%s", err.Msg)
+		if err.Code == "E032" {
+			name := err.Span.Text()
+			if _, isSig := c.t.byName[name]; isSig {
+				d.WithHelp("'%s' is a signal; compile-time expressions use parameters, consts and loop variables", name)
+			}
+		}
+		return 0, false
+	}
+	return v, true
+}
+
+func (c *ctx) declare(name *ast.Ident, width ast.Expr, kind sigKind, sc *scope) *signal {
+	w, bad := 1, false
+	if width != nil {
+		v, ok := c.eval(width, sc)
+		switch {
+		case !ok:
+			bad = true
+		case v < 1 || v > 64:
+			c.errorf("E052", width.Span(), "the width of '%s' is %d, but a signal has 1 to 64 bits", name.Name, v)
+			bad = true
+		default:
+			w = int(v)
+		}
+	}
+	s := c.addSignal(name.Name, w, kind, name.At)
+	if s != nil {
+		s.bad = bad
+	}
+	return s
+}
+
+func (c *ctx) addSignal(name string, width int, kind sigKind, at source.Span) *signal {
+	if prev, ok := c.t.byName[name]; ok {
+		c.errorf("E033", at, "'%s' is already declared at line %d", name, prev.decl.Position().Line)
+		return nil
+	}
+	if k, ok := c.ctNames[name]; ok {
+		c.errorf("E033", at, "'%s' is already declared as a %s", name, k)
+		return nil
+	}
+	s := &signal{name: name, width: width, kind: kind, decl: at}
+	c.t.signals = append(c.t.signals, s)
+	c.t.byName[name] = s
+	return s
+}
+
+// defineCT declares a const or a loop variable in sc.
+func (c *ctx) defineCT(sc *scope, name *ast.Ident, v uint64, kind string) bool {
+	if k, ok := sc.kind(name.Name); ok {
+		c.errorf("E033", name.At, "'%s' is already declared as a %s", name.Name, k)
+		return false
+	}
+	if _, ok := c.t.byName[name.Name]; ok {
+		c.errorf("E033", name.At, "'%s' is already declared as a signal", name.Name)
+		return false
+	}
+	sc.vals[name.Name], sc.kinds[name.Name], c.ctNames[name.Name] = v, kind, kind
+	return true
+}
+
+func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
+	for _, s := range list {
+		switch s := s.(type) {
+		case *ast.WireStmt:
+			for _, dcl := range s.Decls {
+				c.declare(dcl.Name, dcl.Width, sigWire, sc)
+			}
+		case *ast.ConstStmt:
+			v, _ := c.eval(s.Value, sc)
+			c.defineCT(sc, s.Name, v, "const")
+		case *ast.ForStmt:
+			from, ok1 := c.eval(s.From, sc)
+			to, ok2 := c.eval(s.To, sc)
+			if !ok1 || !ok2 {
+				continue
+			}
+			if to >= from && to-from >= MaxInstances {
+				c.errorf("E051", s.At, "this loop runs %d times; the limit is %s", to-from+1, thousands(MaxInstances))
+				continue
+			}
+			for i := from; i <= to; i++ {
+				inner := sc.child()
+				if !c.defineCT(inner, s.Var, i, "loop variable") {
+					break
+				}
+				c.stmts(s.Body, inner, true)
+				if i == math.MaxUint64 {
+					break
+				}
+			}
+		case *ast.IfStmt:
+			cond, ok := c.eval(s.Cond, sc)
+			switch {
+			case !ok:
+			case cond != 0:
+				c.stmts(s.Then, sc.child(), inLoop)
+			case s.Else != nil:
+				c.stmts(s.Else, sc.child(), inLoop)
+			}
+		case *ast.InstanceStmt:
+			c.instance(s, sc, inLoop)
+		case *ast.SplitStmt:
+			c.split(s, sc)
+		case *ast.AssignStmt:
+			c.assigns = append(c.assigns, &pendAssign{stmt: s, target: c.ref(s.Target, sc), src: c.value(s.Source, sc)})
+		case *ast.ProbeStmt:
+			var refs []rRef
+			for _, r := range s.Refs {
+				refs = append(refs, c.ref(r, sc))
+			}
+			c.probes = append(c.probes, refs)
+		}
+	}
+}
+
+func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
+	rr := rRef{name: r.Name.Name, text: r.At.Text(), span: r.At}
+	if kind, ok := sc.kind(rr.name); ok {
+		c.errorf("E023", r.At, "'%s' is a %s, not a signal", rr.name, kind).
+			WithHelp("use '$%s' to make a signal from its value", rr.name)
+		rr.bad = true
+		return rr
+	}
+	if r.Hi != nil {
+		rr.index = true
+		hi, ok := c.eval(r.Hi, sc)
+		rr.hi, rr.lo, rr.bad = hi, hi, !ok
+		if r.Lo != nil {
+			lo, ok := c.eval(r.Lo, sc)
+			rr.lo, rr.slice = lo, true
+			rr.bad = rr.bad || !ok
+		}
+	}
+	return rr
+}
+
+func (c *ctx) value(v ast.Value, sc *scope) rValue {
+	rv := rValue{span: v.Span(), text: v.Span().Text()}
+	switch v := v.(type) {
+	case *ast.Ref:
+		rv.kind, rv.ref = vRef, c.ref(v, sc)
+		if rv.ref.bad {
+			rv.kind = vBad
+		}
+	case *ast.SizedLit:
+		if v.Width > 0 { // a width of 0 was reported by the lexer (E022)
+			rv.kind, rv.width, rv.value = vConst, v.Width, v.Value
+		}
+	case *ast.FillLit:
+		rv.kind = vFill
+		if v.Ones {
+			rv.value = 1
+		}
+	case *ast.BoolLit:
+		rv.kind, rv.width = vConst, 1
+		if v.Value {
+			rv.value = 1
+		}
+	case *ast.CompValue:
+		val, ok := sc.lookup(v.Name.Name)
+		if !ok {
+			d := c.errorf("E032", v.Name.At, "unknown name '%s'", v.Name.Name)
+			if _, isSig := c.t.byName[v.Name.Name]; isSig {
+				d.WithHelp("'%s' is a signal; '$' takes a parameter, a const or a loop variable", v.Name.Name)
+			}
+			return rv
+		}
+		rv.kind, rv.value = vComp, val
+		if v.Width != nil {
+			w, ok := c.eval(v.Width, sc)
+			switch {
+			case !ok:
+				rv.kind = vBad
+			case w < 1 || w > 64:
+				c.errorf("E052", v.Width.Span(), "the width of '%s' is %d, but a signal has 1 to 64 bits", rv.text, w)
+				rv.kind = vBad
+			case !builtin.Fits(val, int(w)):
+				c.errorf("E022", v.At, "'%s' is %d, which does not fit in %d bits", rv.text, val, w)
+				rv.kind = vBad
+			default:
+				rv.width = int(w)
+			}
+		}
+	case *ast.Discard:
+		rv.kind = vDiscard
+	}
+	return rv
+}
+
+func (c *ctx) label(s *ast.InstanceStmt, sc *scope, inLoop bool) (string, bool) {
+	if s.Label == nil {
+		base := s.Chip.Name
+		for {
+			name := fmt.Sprintf("%s_%d", base, c.auto[base])
+			c.auto[base]++
+			if _, used := c.labels[name]; !used {
+				c.labels[name] = s.Chip.At
+				return name, true
+			}
+		}
+	}
+	name := s.Label.Name.Name
+	if s.Label.Index != nil {
+		idx, ok := c.eval(s.Label.Index, sc)
+		if !ok {
+			return "", false
+		}
+		name = fmt.Sprintf("%s[%d]", name, idx)
+	}
+	if prev, dup := c.labels[name]; dup {
+		d := c.errorf("E033", s.Label.At, "instance '%s' is already declared at line %d", name, prev.Position().Line)
+		if inLoop && s.Label.Index == nil {
+			d.WithHelp("index the label with the loop variable, as in %s[i]", name)
+		}
+		return name, false
+	}
+	c.labels[name] = s.Label.At
+	return name, true
+}
+
+func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
+	pi := &pendInst{stmt: s, display: s.Chip.Name}
+	if len(s.Args) > 0 {
+		var texts []string
+		for _, a := range s.Args {
+			texts = append(texts, a.Span().Text())
+		}
+		pi.display += "<" + strings.Join(texts, ", ") + ">"
+	}
+	label, ok := c.label(s, sc, inLoop)
+	pi.label, pi.bad = label, !ok
+	name := s.Chip.Name
+	if chip, user := c.d.chips[name]; user {
+		params, ok := c.d.bindUser(chip, s.Args, sc, s.Chip.At, c.errorf)
+		var child *chipType
+		if ok {
+			child = c.d.typeFor(chip, params, s.Chip.At)
+		}
+		switch {
+		case child == nil:
+			c.failed = true
+			pi.bad = true
+		case !child.portsOK:
+			c.failed = true
+			pi.bad = true
+		default:
+			if !child.ok {
+				c.failed = true // its errors are reported in its own chip
+			}
+			pi.child = child
+			for _, p := range child.ports {
+				pi.pins = append(pi.pins, pinInfo{p.name, p.kind == sigOut, p.width})
+			}
+		}
+	} else if spec, ok := c.d.builtins[name]; ok {
+		if c.d.allow != nil && !c.d.allow[name] {
+			c.errorf("E060", s.Chip.At, "'%s' is not allowed in this exercise", name).
+				WithHelp("the built-in chips allowed here are: %s", c.d.allowList())
+			pi.bad = true
+		} else if params, ok := c.d.bindBuiltin(spec, s.Args, sc, s.Chip.At, c.errorf); !ok {
+			pi.bad = true
+		} else if widths, err := spec.PinWidths(params); err != nil {
+			c.errorf("E052", s.Chip.At, "%s: %v", pi.display, err)
+			pi.bad = true
+		} else {
+			pi.spec, pi.params = spec, params
+			for i, p := range spec.Pins {
+				pi.pins = append(pi.pins, pinInfo{p.Name, p.Dir == builtin.DirOut, widths[i]})
+			}
+		}
+	} else {
+		msg := fmt.Sprintf("no chip named '%s'", name)
+		if s := suggest(name, c.d.allNames()); s != "" {
+			msg += fmt.Sprintf("; did you mean '%s'?", s)
+		}
+		c.errorf("E010", s.Chip.At, "%s", msg)
+		pi.bad = true
+	}
+	for _, cn := range s.Conns {
+		pi.conns = append(pi.conns, rConn{pin: cn.Pin, out: cn.Out, val: c.value(cn.Signal, sc), at: cn.At})
+	}
+	c.insts = append(c.insts, pi)
+}
+
+func (d *Design) allowList() string {
+	var names []string
+	for n := range d.allow {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+func (c *ctx) split(s *ast.SplitStmt, sc *scope) {
+	kw := "Split"
+	if s.Merge {
+		kw = "Merge"
+	}
+	ps := &pendSplit{stmt: s}
+	total, ok := c.eval(s.Width, sc)
+	switch {
+	case !ok:
+		ps.bad = true
+	case total < 1 || total > 64:
+		c.errorf("E052", s.Width.Span(), "%s is %d bits wide, but a signal has 1 to 64 bits", kw, total)
+		ps.bad = true
+	}
+	ps.total = int(total)
+	sum := 0
+	for _, f := range s.Fields {
+		name := ""
+		if f.Name != nil {
+			name = f.Name.Name
+		}
+		w, ok := c.eval(f.Width, sc)
+		if ok && (w < 1 || w > 64) {
+			c.errorf("E052", f.Width.Span(), "the width of field '%s' is %d, but a field has 1 to 64 bits", name, w)
+			ok = false
+		}
+		if !ok {
+			ps.bad = true
+			w = 1
+		}
+		ps.fields = append(ps.fields, rField{name: name, span: f.At, width: int(w)})
+		sum += int(w)
+	}
+	if !ps.bad && sum != ps.total {
+		c.errorf("E024", s.Width.Span(), "fields add up to %d bits, expected %d", sum, ps.total)
+		ps.bad = true
+	}
+	if !ps.bad {
+		hi := ps.total
+		for i := range ps.fields { // the fields are listed from the high bits down
+			ps.fields[i].lo = hi - ps.fields[i].width
+			hi = ps.fields[i].lo
+		}
+	}
+	if !s.Merge {
+		for i, f := range ps.fields {
+			if f.name != "" {
+				if sig := c.addSignal(f.name, f.width, sigField, s.Fields[i].Name.At); sig != nil {
+					sig.bad = ps.bad
+				}
+			}
+		}
+	}
+	for _, cn := range s.Conns {
+		ps.conns = append(ps.conns, rConn{pin: cn.Pin, out: cn.Out, val: c.value(cn.Signal, sc), at: cn.At})
+	}
+	c.splits = append(c.splits, ps)
+}
+
+// --- pass 2: implicit declarations ---
+
+// implicit declares the names that are driven without being declared, with
+// the width of what drives them: an output pin, a Merge, or the source of an
+// assignment.
+func (c *ctx) implicit() {
+	declare := func(r rRef, width int) bool {
+		if r.bad || r.index || c.t.byName[r.name] != nil {
+			return false
+		}
+		if _, ct := c.ctNames[r.name]; ct {
+			return false
+		}
+		return c.addSignal(r.name, width, sigImplicit, r.span) != nil
+	}
+	for _, pi := range c.insts {
+		for _, cn := range pi.conns {
+			if !cn.out || cn.val.kind != vRef {
+				continue
+			}
+			if pi.bad {
+				c.poisoned[cn.val.ref.name] = true
+				continue
+			}
+			if pin, ok := pi.pin(cn.pin.Name); ok && pin.out {
+				declare(cn.val.ref, pin.width)
+			}
+		}
+	}
+	for _, ps := range c.splits {
+		for _, cn := range ps.conns {
+			if ps.stmt.Merge && cn.out && cn.pin.Name == "y" && cn.val.kind == vRef {
+				if ps.bad {
+					c.poisoned[cn.val.ref.name] = true
+				} else {
+					declare(cn.val.ref, ps.total)
+				}
+			}
+		}
+	}
+	// Assignments may form chains (b <- a; c <- b;), so repeat until no more
+	// names can be declared.
+	for progress := true; progress; {
+		progress = false
+		for _, pa := range c.assigns {
+			if c.t.byName[pa.target.name] != nil {
+				continue
+			}
+			if pa.src.kind == vBad {
+				c.poisoned[pa.target.name] = true
+				continue
+			}
+			if w := c.widthOf(pa.src); w > 0 && declare(pa.target, w) {
+				progress = true
+			}
+		}
+	}
+}
+
+// widthOf returns the width a value has on its own, or 0 when it takes the
+// width of what it connects to (or is not known yet).
+func (c *ctx) widthOf(v rValue) int {
+	switch v.kind {
+	case vRef:
+		s := c.t.byName[v.ref.name]
+		if s == nil {
+			return 0
+		}
+		if !v.ref.index {
+			return s.width
+		}
+		if v.ref.hi < v.ref.lo || v.ref.hi >= uint64(s.width) {
+			return 0
+		}
+		return int(v.ref.hi - v.ref.lo + 1)
+	case vConst, vComp:
+		return v.width
+	}
+	return 0
+}
+
+// --- pass 3: connections ---
+
+func (c *ctx) build() {
+	for _, pi := range c.insts {
+		c.buildInst(pi)
+	}
+	for _, ps := range c.splits {
+		c.buildSplit(ps)
+	}
+	for _, pa := range c.assigns {
+		c.buildAssign(pa)
+	}
+	for _, refs := range c.probes {
+		for _, r := range refs {
+			if op, ok := c.read(r); ok {
+				c.t.probes = append(c.t.probes, probe{text: r.text, op: op})
+			}
+		}
+	}
+	// A label and a signal with one name would make paths such as top.alu
+	// ambiguous.
+	for label, at := range c.labels {
+		base, _, _ := strings.Cut(label, "[")
+		if s := c.t.byName[base]; s != nil {
+			c.errorf("E033", at, "'%s' names both an instance and a signal (declared at line %d)", base, s.decl.Position().Line)
+		}
+	}
+}
+
+// skipTarget is called for an output connection that had an error: the
+// signal it would have driven is not checked for drivers, so the first error
+// does not cause more.
+func (c *ctx) skipTarget(v rValue) {
+	if v.kind != vRef {
+		return
+	}
+	if s := c.t.byName[v.ref.name]; s != nil {
+		s.bad = true
+	} else {
+		c.poisoned[v.ref.name] = true
+	}
+}
+
+func (c *ctx) markUsed(v rValue) {
+	if v.kind == vRef {
+		if s := c.t.byName[v.ref.name]; s != nil {
+			s.used = true
+		}
+	}
+}
+
+func (c *ctx) buildInst(pi *pendInst) {
+	if pi.bad {
+		for _, cn := range pi.conns {
+			if cn.out {
+				c.skipTarget(cn.val)
+			} else {
+				c.markUsed(cn.val)
+			}
+		}
+		return
+	}
+	var nIn, nOut int
+	slot := map[string]int{}
+	for _, p := range pi.pins {
+		if p.out {
+			slot[p.name] = nOut
+			nOut++
+		} else {
+			slot[p.name] = nIn
+			nIn++
+		}
+	}
+	in, out := make([]operand, nIn), make([]operand, nOut)
+	set := map[string]bool{}
+	for _, cn := range pi.conns {
+		pin, ok := pi.pin(cn.pin.Name)
+		if !ok {
+			c.unknownPin(pi.display, cn.pin, pi.pins)
+			if cn.out {
+				c.skipTarget(cn.val)
+			} else {
+				c.markUsed(cn.val)
+			}
+			continue
+		}
+		if set[pin.name] {
+			c.errorf("E014", cn.pin.At, "pin '%s' of %s is connected twice", pin.name, pi.display)
+			continue
+		}
+		set[pin.name] = true
+		if pin.out != cn.out {
+			c.wrongArrow(pi.display, pin, cn)
+			if pin.out {
+				c.markUsed(cn.val)
+			} else {
+				c.skipTarget(cn.val)
+			}
+			continue
+		}
+		where := fmt.Sprintf("pin '%s' of %s", pin.name, pi.display)
+		if cn.out {
+			if cn.val.kind == vDiscard || cn.val.kind == vBad {
+				continue
+			}
+			if op, ok := c.target(cn.val.ref, pin.width, where, "'"+pi.label+"."+pin.name+"'", cn.at); ok {
+				out[slot[pin.name]] = op
+			}
+		} else {
+			op, _ := c.input(cn.val, pin.width, where)
+			in[slot[pin.name]] = op
+		}
+	}
+	for _, p := range pi.pins {
+		if !p.out && !set[p.name] {
+			c.errorf("E013", pi.stmt.Chip.At, "pin '%s' of %s is not connected", p.name, pi.display)
+		}
+	}
+	at := pi.stmt.Chip.At
+	if pi.stmt.Label != nil {
+		at = pi.stmt.Label.At
+	}
+	c.t.insts = append(c.t.insts, &inst{label: pi.label, at: at, spec: pi.spec, params: pi.params,
+		child: pi.child, inputs: in, outputs: out})
+}
+
+func (c *ctx) unknownPin(chip string, pin *ast.Ident, pins []pinInfo) {
+	var names []string
+	for _, p := range pins {
+		names = append(names, p.name)
+	}
+	d := c.errorf("E011", pin.At, "chip %s has no pin '%s'", chip, pin.Name)
+	if s := suggest(pin.Name, names); s != "" {
+		d.WithHelp("did you mean '%s'?", s)
+	} else if len(names) > 0 {
+		d.WithHelp("its pins are %s", joinAnd(names))
+	}
+}
+
+func (c *ctx) wrongArrow(chip string, pin pinInfo, cn rConn) {
+	if pin.out {
+		c.errorf("E012", cn.pin.At, "pin '%s' of %s is an output; use '->'", pin.name, chip).
+			WithHelp("an output pin drives a signal: %s -> signal", pin.name)
+	} else {
+		c.errorf("E012", cn.pin.At, "pin '%s' of %s is an input; use '<-'", pin.name, chip).
+			WithHelp("an input pin is fed from a signal: %s <- signal", pin.name)
+	}
+}
+
+func joinAnd(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// read resolves a signal reference that is read.
+func (c *ctx) read(r rRef) (operand, bool) {
+	if r.bad {
+		return operand{}, false
+	}
+	s := c.t.byName[r.name]
+	if s == nil {
+		if c.poisoned[r.name] {
+			c.failed = true
+			return operand{}, false
+		}
+		d := c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name)
+		if near := suggest(r.name, c.signalNames()); near != "" {
+			d.WithHelp("did you mean '%s'?", near)
+		}
+		return operand{}, false
+	}
+	s.used = true
+	lo, width, ok := c.bits(s, r)
+	return operand{sig: s, lo: lo, width: width}, ok
+}
+
+func (c *ctx) signalNames() []string {
+	var names []string
+	for _, s := range c.t.signals {
+		names = append(names, s.name)
+	}
+	return names
+}
+
+// bits returns the bit range a reference selects.
+func (c *ctx) bits(s *signal, r rRef) (lo, width int, ok bool) {
+	if !r.index {
+		return 0, s.width, true
+	}
+	if r.slice && r.hi < r.lo {
+		c.errorf("E021", r.span, "'%s' is written low..high; write '%s[%d..%d]'", r.text, r.name, r.lo, r.hi)
+		return 0, 0, false
+	}
+	if r.hi >= uint64(s.width) {
+		bits := "bits"
+		if s.width == 1 {
+			bits = "bit"
+		}
+		c.errorf("E021", r.span, "'%s' used but '%s' has %d %s", r.text, r.name, s.width, bits)
+		return 0, 0, false
+	}
+	return int(r.lo), int(r.hi - r.lo + 1), true
+}
+
+// input resolves a value that feeds something w bits wide.
+func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
+	switch v.kind {
+	case vRef:
+		op, ok := c.read(v.ref)
+		if !ok {
+			return operand{width: w}, false
+		}
+		if !op.sig.bad && op.width != w {
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d (signal '%s')", where, w, op.width, v.text)
+			if op.width < w {
+				d.WithHelp("widen '%s' with SignExt<%d, %d> or ZeroExt<%d, %d>", v.text, op.width, w, op.width, w)
+			} else {
+				d.WithHelp("use a slice of %d bits, such as '%s[%d..%d]'", w, v.ref.name, op.lo+w-1, op.lo)
+			}
+			return op, false
+		}
+		return op, true
+	case vConst:
+		if v.width != w {
+			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d (literal '%s')", where, w, v.width, v.text).
+				WithHelp("write a %d-bit literal, such as %d'd%d, or a fill literal ('0 or '1), which takes the pin's width", w, w, v.value&builtin.Mask(w))
+			return operand{width: w}, false
+		}
+		return operand{width: w, value: v.value}, true
+	case vFill:
+		if v.value == 1 {
+			return operand{width: w, value: builtin.Mask(w)}, true
+		}
+		return operand{width: w}, true
+	case vComp:
+		if v.width == 0 {
+			if !builtin.Fits(v.value, w) {
+				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w)
+				return operand{width: w}, false
+			}
+		} else if v.width != w {
+			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, v.width, v.text)
+			return operand{width: w}, false
+		}
+		return operand{width: w, value: v.value}, true
+	}
+	return operand{width: w}, false
+}
+
+// target resolves a signal that is driven by something w bits wide (w < 0:
+// any width), and records the driver.
+func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand, bool) {
+	if r.bad {
+		return operand{}, false
+	}
+	s := c.t.byName[r.name]
+	if s == nil {
+		if c.poisoned[r.name] {
+			c.failed = true
+			return operand{}, false
+		}
+		d := c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name)
+		if r.index {
+			d.WithHelp("declare it first, as in 'wire %s[%d];', to drive it bit by bit", r.name, r.hi+1)
+		}
+		return operand{}, false
+	}
+	if s.kind == sigIn {
+		c.errorf("E032", r.span, "'in' port '%s' cannot be driven inside the chip", r.name)
+		return operand{}, false
+	}
+	lo, width, ok := c.bits(s, r)
+	if !ok {
+		return operand{}, false
+	}
+	if w >= 0 && !s.bad && width != w {
+		c.errorf("E020", r.span, "width mismatch on %s: expected %d bits, got %d (signal '%s')", where, w, width, r.text).
+			WithHelp("the pin has %d bits, so the signal it drives needs %d bits too", w, w)
+		return operand{}, false
+	}
+	s.drivers = append(s.drivers, driver{lo: lo, width: width, desc: desc, span: at})
+	return operand{sig: s, lo: lo, width: width}, true
+}
+
+func (c *ctx) buildAssign(pa *pendAssign) {
+	text := ast.ValueString(pa.stmt.Target) + " <- " + ast.ValueString(pa.stmt.Source)
+	if pa.stmt.Reversed {
+		text = ast.ValueString(pa.stmt.Source) + " -> " + ast.ValueString(pa.stmt.Target)
+	}
+	if c.t.byName[pa.target.name] == nil && !pa.target.index && !pa.target.bad && !c.poisoned[pa.target.name] &&
+		(pa.src.kind == vFill || pa.src.kind == vComp) {
+		c.errorf("E020", pa.target.span, "cannot tell the width of '%s': '%s' takes the width of what it connects to",
+			pa.target.name, pa.src.text).
+			WithHelp("declare it with 'wire %s[N];', or give the value a width, such as ${NAME:N}", pa.target.name)
+		return
+	}
+	dst, ok := c.target(pa.target, -1, "", "'"+text+"'", pa.target.span)
+	if !ok {
+		c.markUsed(pa.src)
+		return
+	}
+	src, ok := c.input(pa.src, dst.width, fmt.Sprintf("the assignment to '%s'", pa.target.text))
+	if !ok {
+		return
+	}
+	c.t.copies = append(c.t.copies, &copyOp{src: src, dst: dst, span: pa.target.span, name: pa.target.text})
+}
+
+func (c *ctx) buildSplit(ps *pendSplit) {
+	kw, merge := "Split", ps.stmt.Merge
+	if merge {
+		kw = "Merge"
+	}
+	if ps.bad {
+		for _, cn := range ps.conns {
+			if cn.out {
+				c.skipTarget(cn.val)
+			} else {
+				c.markUsed(cn.val)
+			}
+		}
+		return
+	}
+	// The pins: Split has the input x; Merge has an input per named field
+	// and the output y.
+	var pins []pinInfo
+	if merge {
+		for _, f := range ps.fields {
+			if f.name != "" {
+				pins = append(pins, pinInfo{f.name, false, f.width})
+			}
+		}
+		pins = append(pins, pinInfo{"y", true, ps.total})
+	} else {
+		pins = append(pins, pinInfo{"x", false, ps.total})
+	}
+	inputs := map[string]operand{}
+	var y operand
+	set := map[string]bool{}
+	for _, cn := range ps.conns {
+		var pin pinInfo
+		found := false
+		for _, p := range pins {
+			if p.name == cn.pin.Name {
+				pin, found = p, true
+			}
+		}
+		if !found {
+			c.unknownPin(kw, cn.pin, pins)
+			continue
+		}
+		if set[pin.name] {
+			c.errorf("E014", cn.pin.At, "pin '%s' of %s is connected twice", pin.name, kw)
+			continue
+		}
+		set[pin.name] = true
+		if pin.out != cn.out {
+			c.wrongArrow(kw, pin, cn)
+			continue
+		}
+		where := fmt.Sprintf("pin '%s' of %s<%d>", pin.name, kw, ps.total)
+		if cn.out {
+			if cn.val.kind == vRef {
+				y, _ = c.target(cn.val.ref, pin.width, where, kw, cn.at)
+			}
+		} else if op, ok := c.input(cn.val, pin.width, where); ok {
+			inputs[pin.name] = op
+		}
+	}
+	for _, p := range pins {
+		if !p.out && !set[p.name] {
+			c.errorf("E013", ps.stmt.At, "pin '%s' of %s is not connected", p.name, kw)
+		}
+	}
+	if !merge {
+		src, ok := inputs["x"]
+		if !ok {
+			return
+		}
+		for _, f := range ps.fields {
+			sig := c.t.byName[f.name]
+			if f.name == "" || sig == nil || sig.kind != sigField {
+				continue
+			}
+			sig.drivers = append(sig.drivers, driver{lo: 0, width: f.width, desc: fmt.Sprintf("field '%s' of the Split", f.name), span: f.span})
+			c.t.copies = append(c.t.copies, &copyOp{src: sub(src, f.lo, f.width), dst: operand{sig: sig, width: f.width},
+				span: f.span, name: f.name})
+		}
+		return
+	}
+	if y.sig == nil {
+		return // y is not connected, or had an error
+	}
+	for _, f := range ps.fields {
+		src := operand{width: f.width} // a "_" field gives zeros
+		if f.name != "" {
+			op, ok := inputs[f.name]
+			if !ok {
+				continue
+			}
+			src = op
+		}
+		c.t.copies = append(c.t.copies, &copyOp{src: src, dst: sub(y, f.lo, f.width), span: f.span, name: "Merge"})
+	}
+}
+
+// sub returns bits [lo, lo+width) of an operand.
+func sub(op operand, lo, width int) operand {
+	if op.sig == nil {
+		return operand{width: width, value: op.value >> lo & builtin.Mask(width)}
+	}
+	return operand{sig: op.sig, lo: op.lo + lo, width: width}
+}
+
+// --- pass 4: drivers and unused signals ---
+
+func (c *ctx) checkDrivers() {
+	for _, s := range c.t.signals {
+		if s.bad || s.kind == sigIn {
+			continue
+		}
+		owner := make([]int, s.width)
+		for i := range owner {
+			owner[i] = -1
+		}
+		reported := map[[2]int]bool{}
+		for di, dr := range s.drivers {
+			for b := dr.lo; b < dr.lo+dr.width; b++ {
+				prev := owner[b]
+				if prev < 0 {
+					owner[b] = di
+					continue
+				}
+				if reported[[2]int{prev, di}] {
+					continue
+				}
+				reported[[2]int{prev, di}] = true
+				p := s.drivers[prev]
+				lo, hi := max(p.lo, dr.lo), min(p.lo+p.width, dr.lo+dr.width)-1
+				c.errorf("E030", dr.span, "%s of '%s' %s two drivers: %s and %s",
+					bitRange(lo, hi), s.name, verb(lo, hi, "has", "have"), p.desc, dr.desc)
+			}
+		}
+		var undriven []string
+		for b := s.width - 1; b >= 0; b-- {
+			if owner[b] >= 0 {
+				continue
+			}
+			lo := b
+			for lo > 0 && owner[lo-1] < 0 {
+				lo--
+			}
+			undriven = append(undriven, rangeText(lo, b))
+			b = lo
+		}
+		switch {
+		case len(s.drivers) == 0 && !s.used && s.kind == sigWire:
+			c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name)
+		case len(undriven) == 1 && len(s.drivers) == 0:
+			d := c.errorf("E031", s.decl, "'%s' is never driven", s.name)
+			if s.kind == sigOut {
+				d.WithHelp("connect an instance output to it, as in 'y -> %s', or assign it: '%s <- ...;'", s.name, s.name)
+			}
+		case len(undriven) == 1 && !strings.Contains(undriven[0], ".."):
+			c.errorf("E031", s.decl, "bit %s of '%s' is never driven", undriven[0], s.name)
+		case len(undriven) > 0:
+			c.errorf("E031", s.decl, "bits %s of '%s' are never driven", joinAnd(undriven), s.name)
+		case !s.used && s.kind != sigOut:
+			switch s.kind {
+			case sigField:
+				c.d.warnf("W001", s.decl, "field '%s' is never used", s.name).
+					WithHelp("write _[%d] in the Split for bits you do not need", s.width)
+			case sigImplicit:
+				c.d.warnf("W001", s.decl, "'%s' is never used", s.name).
+					WithHelp("discard an output you do not need with 'pin -> _'")
+			default:
+				c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name)
+			}
+		}
+	}
+}
+
+// bitRange returns "bit 3" or "bits 20..16".
+func bitRange(lo, hi int) string {
+	if lo == hi {
+		return fmt.Sprintf("bit %d", lo)
+	}
+	return fmt.Sprintf("bits %d..%d", hi, lo)
+}
+
+func rangeText(lo, hi int) string {
+	if lo == hi {
+		return fmt.Sprint(lo)
+	}
+	return fmt.Sprintf("%d..%d", hi, lo)
+}
+
+func verb(lo, hi int, one, many string) string {
+	if lo == hi {
+		return one
+	}
+	return many
+}

@@ -312,3 +312,41 @@ func TestParseExpr(t *testing.T) {
 		}
 	}
 }
+
+func TestParseChipRef(t *testing.T) {
+	for src, want := range map[string]string{
+		"Cpu":              "Cpu",
+		"RippleAdder<8>":   "RippleAdder 8",
+		"Mux<N = 4, 2>":    "Mux N=4 2",
+		" ALU < 32 > ":     "ALU 32",
+		"CountTo<8, 1<<3>": "CountTo 8 (<< 1 3)",
+	} {
+		chip, args, diags := ParseChipRef("--top", src)
+		if len(diags) > 0 {
+			t.Errorf("%q: %v", src, diags)
+			continue
+		}
+		got := chip.Name
+		for _, a := range args {
+			got += " "
+			if a.Name != nil {
+				got += a.Name.Name + "="
+			}
+			got += sexpr(a.Value)
+		}
+		if got != want {
+			t.Errorf("%q = %q, want %q", src, got, want)
+		}
+	}
+	for src, msg := range map[string]string{
+		"":         "expected a chip name, found end of file",
+		"Cpu Foo":  "unexpected 'Foo' after 'Cpu'",
+		"Mux<8":    "expected '>' to close the generic arguments of 'Mux'",
+		"Mux<8> x": "unexpected 'x' after 'Mux<8>'",
+	} {
+		chip, _, diags := ParseChipRef("--top", src)
+		if chip != nil || len(diags) != 1 || diags[0].Message != msg {
+			t.Errorf("%q: %v, want %q", src, diags, msg)
+		}
+	}
+}
