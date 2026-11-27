@@ -61,6 +61,9 @@ func (d *Diagnostic) WithHelp(format string, args ...any) *Diagnostic {
 // Error returns the first line of the printed form, so a Diagnostic can be
 // used as an error.
 func (d *Diagnostic) Error() string {
+	if d.Span.File == nil { // about the command line, such as a --watch path
+		return fmt.Sprintf("%s[%s]: %s", d.Severity, d.Code, d.Message)
+	}
 	return fmt.Sprintf("%s: %s[%s]: %s", d.Span.Position(), d.Severity, d.Code, d.Message)
 }
 

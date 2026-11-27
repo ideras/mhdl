@@ -364,15 +364,21 @@ Any signal can be observed without changing the design, and memories are loaded 
 
 **Hierarchical names.** Every signal and instance pin has a dotted path from the top chip: `top.pcReg.q`, `top.alu.y`, `top.fa[3].cout`. Every memory also exposes its cells: `top.rf.r[8]`, `top.dmem.w[4]`, and for a one-cell memory such as `top.pcReg`, the instance path itself. Brackets hold a cell index, or a cell name for a register file: `top.rf.r[$t0]`. Patterns accept `*`, so `top.alu.*` means every pin of the ALU. On the command line, quote any path that contains `[`, `*` or `$` (`--watch 'top.rf.r[$t0]'`), because shells such as bash and zsh expand those characters.
 
-**Probes in source.** `probe pc, inst, aluY;` marks signals of the current chip for the default trace. The default trace holds the top chip's ports plus every probed signal in the whole hierarchy. `--trace-all` records every internal signal, and `--watch 'top.alu.y,top.rf.r[8]'` adds paths at run time.
+**Probes in source.** `probe pc, inst, aluY;` marks signals of the current chip for the default trace. The default trace holds the top chip's ports plus every probed signal in the whole hierarchy, the same columns as `--table`. `--trace-all` records every internal signal and every pin of a built-in chip, and `--watch 'top.alu.y,top.rf.r[8]'` adds paths at run time.
+
+**Watching.** `--watch PATHS` takes a comma-separated list and can repeat. On `mhdl run`, the watched values become columns of the table (and of the last row), JSON rows and the trace; on `mhdl test`, which has no table, they add to the trace (`--trace`).
+
+- A path names a signal (`pc`, `top.fa[3].cout`), a pin of a built-in (`top.alu.y`), a memory cell (`top.rf.r[$t0]`, `top.dmem.w[4]`), or a memory: a one-cell memory such as `top.pcReg` is its cell, and a larger one such as `top.rf` is every cell.
+- `*` matches any characters within one part of a path: `top.alu.*` is every pin of the ALU, `top.fa[*].cout` every carry. Memory cells match only a pattern for cells, such as `top.rf.r[*]` or `top.rf.r[$t*]`, so `top.dmem.*` is the pins of the memory, not its 1024 words.
+- A path or pattern that matches nothing, or an output connected to `_` (which has no value), is warning W002 and the run goes on: watching never changes a result.
 
 | Flag | Output |
 | --- | --- |
-| `--trace out.vcd` | Value-change dump, one time step per cycle; opens in GTKWave |
+| `--trace out.vcd` | Value-change dump that opens in GTKWave, on `mhdl run` and `mhdl test`: the default trace, every signal with `--trace-all`, plus the watches. See Traces below |
 | `--table` | Text table, one row per cycle, values in hex. Without it, `mhdl run` prints only the last row |
-| `--json` | One JSON document at the end, with the final state and, when `--table` or `--watch` is also given, every sampled row |
-| `--changes` | One line per memory cell the circuit changes, for example `cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f` |
-| `--dump PATH[@ADDR:COUNT][=FILE]` | Final cells of any memory: a table with cell names or, with `=FILE`, a file in any memory format. `@ADDR:COUNT` limits it to `COUNT` cells from address `ADDR`. Dumps come after the run stops, whatever stopped it, a runtime error included |
+| `--json` | One JSON document at the end, with the final signals and state and, when `--table` or `--watch` is also given, every sampled row. See below |
+| `--changes` | One line per memory cell the circuit changes, for example `cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f`. With `--table`, each cycle's changes follow its row |
+| `--dump PATH[:VIEW][@ADDR:COUNT][=FILE]` | Final cells of any memory: a table with cell names or, with `=FILE`, a file in any memory format. `@ADDR:COUNT` limits it to `COUNT` cells from address `ADDR`. Dumps come after the run stops, whatever stopped it, a runtime error included |
 
 Samples are taken at step (b) of the cycle (after settling, before the clock edge), so a row shows what the datapath is doing during that instruction.
 
@@ -392,7 +398,32 @@ r[1]   $at    0x00000000                0x10010004  w[1]  0x00000005
 r[2]   $v0    0x0000000c                ...
 ```
 
-**Views.** A path in `--watch` or `--dump` can end in a view that sets how values print: `:hex` (the default), `:dec`, `:signed`, or a view from a library, such as `:asm` from `mips`. `--watch top.inst:asm` prints the disassembly, as in the comments of the table above.
+**Views.** A path in `--watch` or `--dump` can end in a view that sets how values print: `:hex` (the default), `:dec`, `:signed`, or a view from a library, such as `:asm` from `mips` (step 4 of the build plan). `--watch top.inst:asm` prints the disassembly, as in the comments of the table above. A view changes only text: a column `aluY:signed` sits next to `aluY`, while JSON and traces always carry the bits, and a `--dump` to a file is in the file's own format.
+
+**Changes.** `--changes` prints a line for every cell the circuit writes with a new value, at the edge of the cycle whose instruction wrote it. The cell is shown by its name (`$t2`), else by its address in a memory whose addresses are not cell numbers (`0x10010014`), else by its label (`w[3]`); a one-cell memory needs none, so the PC shows as `cycle 2  top.pcReg  0x00400008 -> 0x0040000c`, once a cycle. Loads, `--set` and `init` are not circuit writes and do not appear.
+
+**Traces.** A trace is a VCD file with one scope per instance (`top`, `top.alu`, `top.fa[3]`). One cycle is 10 ns of trace time, and a `clk` that the tool adds rises at each clock edge and falls 5 ns later, so values change just after each rising edge, as in a real waveform; the last edge shows in full. A pin connected to a whole signal shares its waveform. Memory cells appear only when watched (`--watch top.rf`): `--trace-all` leaves them out, since the worked example's two memories alone hold 2048 cells. On `mhdl test`, a run test traces its run; a chip test has a time step for each vector and one for each `tick` after the first, and `clk` rises only where a tick applied an edge.
+
+```
+mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex --trace cpu.vcd --watch top.rf
+mhdl test --spec tests/sum.json --trace sum.vcd --watch 'top.rf.r[$v0]'
+gtkwave cpu.vcd
+```
+
+**JSON.** `mhdl run --json` prints one document and nothing else on standard output. `state` holds every memory the circuit can write (not a `ROM` or `InstrMem`, whose contents are the program) in the shape of a test spec's `expect.state`, without the cells that hold 0. `signals` is the last row. `rows` comes with `--table` or `--watch`, `changes` with `--changes`, and `dumps` with a `--dump` that has no `=FILE`. A runtime error sets `ok` to false, `stop` to `cycle-limit`, `timeout` or `fault`, and `error` to the message; the exit codes are the same as without `--json`, and compile errors come as in `mhdl check --json`.
+
+```json
+{
+  "ok": true, "stop": "fixed-point", "cycles": 3, "errors": [], "warnings": [],
+  "signals": { "pc_out": "0x00400008", "inst": "0x1000ffff", "regWrite": "0" },
+  "state": {
+    "top.pcReg": "0x00400008",
+    "top.rf":   { "$v0": "0x0000000c", "$a0": "0x00000005", "$a1": "0x00000007", "$gp": "0x10010000" },
+    "top.dmem": { "0x10010000": "0x0000000c" }
+  },
+  "changes": [ { "cycle": 0, "memory": "top.rf", "cell": "$v0", "from": "0x00000000", "to": "0x0000000c" } ]
+}
+```
 
 **Loading, setting and exporting memory**
 
@@ -415,12 +446,12 @@ The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports
 | --- | --- |
 | `mhdl check files... [--top NAME]` | Parse, elaborate, check, and build the chips without simulating them. Without `--top`, every chip whose generics all have defaults is checked with those defaults. Prints errors and warnings |
 | `mhdl run files... --top Cpu [flags]` | Simulate; print traces and dumps |
-| `mhdl test [files...] --spec spec.json [--json]` | Run a test spec, with the spec's own `files`, and report results |
+| `mhdl test [files...] --spec spec.json [--json] [--trace FILE]` | Run a test spec, with the spec's own `files`, and report results |
 | `mhdl chips [name]` | List built-in chips with their library, generics, pins (marking those sampled at the edge) and memory layout |
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0.
 
@@ -531,7 +562,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` |
 | E060 | Chip not allowed by `--allow` | `ALU is not allowed in this exercise` |
 | W001 | Wire or implicit signal never read | `wire 'tmp' is never used` |
-| W002 | Probe or watch path matches nothing | `'top.alu.carry' not found` |
+| W002 | Watch path matches nothing | `--watch 'top.alu.carry' not found` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` |
 
 Warnings never change the exit code. `-Wnone` hides every warning. `-Wno-CODE` hides one code and can be repeated, for example `-Wno-W003` in a lab where students replace the built-in gates on purpose. Hidden warnings are left out of `--json` output too. The first 20 errors are shown, and checking stops early after a syntax error, since later messages would only be noise.
@@ -596,7 +627,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes twenty-three choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes twenty-six choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -623,6 +654,9 @@ This draft makes twenty-three choices on your behalf, and each is easy to revers
 - `RAM` and `DataMem` have a read enable `re`, as in the textbook datapath (MemRead): `rd` is 0 while it is 0, and `--strict` checks only the accesses the circuit asks for. `MipsControl` drives it with `memRead`.
 - In a `.hex` file, values are always hex (`0x` optional, as MARS writes them), but `@` addresses are numbers as everywhere else in the tool: decimal (`@28`) or hex with `0x`.
 - Memories are named only by their path (`--load top.imem=prog.hex`, `"state": { "top.rf": ... }`). There are no shortcuts by kind of memory (`--rom`, `--dump-regs`, `"regs"`): they saved typing, but a spec still had to fix the labels for `init` and the signals it checks.
+- The final `state` of `mhdl run --json` is every memory the circuit can write, without the cells that hold 0, in the shape of `expect.state`, so the exam platform can compare it with a spec.
+- A trace has a cycle every 10 ns and a `clk` added by the tool, and it holds memory cells only when they are watched, even with `--trace-all`.
+- `mhdl test` can write a trace too, so a student sees the waveform of exactly the run that failed.
 
 **Open questions**
 

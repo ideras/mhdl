@@ -1,0 +1,246 @@
+package sim
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/elab"
+)
+
+// A Watch is one value the tool can observe while a design runs: a signal,
+// a pin of a built-in chip, or a cell of a memory. Tables, traces and JSON
+// rows are lists of watches.
+type Watch struct {
+	Path  string // "top.aluY", "top.alu.y", "top.rf.r[$t0]"
+	Width int
+	Op    elab.Operand   // a signal or a pin
+	Mem   builtin.Memory // a cell: its memory; nil for a signal or a pin
+	MemAt string         // a cell: the path of its memory, "top.rf"
+	Cell  int
+}
+
+// Name is the path below the top chip, as tables show it: "alu.y".
+func (w Watch) Name() string {
+	if w.Path == "top" {
+		return w.Path
+	}
+	return strings.TrimPrefix(w.Path, "top.")
+}
+
+// Value returns the current value of a watch.
+func (s *Sim) Value(w Watch) uint64 {
+	if w.Mem != nil {
+		return w.Mem.Peek(w.Cell)
+	}
+	return s.Get(w.Op)
+}
+
+// SignalWatch returns the watch of a whole signal.
+func (s *Sim) SignalWatch(sig int) Watch {
+	return Watch{Path: s.nl.Signals[sig].Path, Width: s.nl.Signals[sig].Width,
+		Op: elab.Operand{Sig: sig, Width: s.nl.Signals[sig].Width}}
+}
+
+// pin is one pin of a built-in instance.
+type pin struct {
+	path      string
+	op        elab.Operand
+	discarded bool // an output connected to _, whose value is never stored
+}
+
+func (s *Sim) builtinPins() []pin {
+	if s.pins != nil {
+		return s.pins
+	}
+	for _, n := range s.nl.Nodes {
+		if n.Spec == nil {
+			continue
+		}
+		in, out := 0, 0
+		for _, p := range n.Spec.Pins {
+			var op elab.Operand
+			if p.Dir == builtin.DirIn {
+				op, in = n.Inputs[in], in+1
+			} else {
+				op, out = n.Outputs[out], out+1
+			}
+			s.pins = append(s.pins, pin{path: n.Path + "." + p.Name, op: op,
+				discarded: p.Dir == builtin.DirOut && op.Sig < 0})
+		}
+	}
+	return s.pins
+}
+
+// Everything returns every named signal and every connected pin of a
+// built-in, in netlist order: what --trace-all records. Memory cells are
+// left out; watch them by path.
+func (s *Sim) Everything() []Watch {
+	var out []Watch
+	seen := map[string]bool{}
+	for i, sig := range s.nl.Signals {
+		if !sig.Hidden {
+			out = append(out, s.SignalWatch(i))
+			seen[sig.Path] = true
+		}
+	}
+	for _, p := range s.builtinPins() {
+		if !p.discarded && !seen[p.path] {
+			out = append(out, Watch{Path: p.path, Width: p.op.Width, Op: p.op})
+		}
+	}
+	return out
+}
+
+// Resolve returns what a watch path names, in netlist order:
+//
+//   - a signal ("pc", "top.fa[3].cout") or a pin of a built-in ("top.alu.y");
+//   - a memory cell ("top.rf.r[$t0]", "top.dmem.w[4]");
+//   - a memory: a one-cell memory ("top.pcReg") is its cell, and a larger
+//     one ("top.rf") is every cell.
+//
+// A '*' matches any characters within one part of the path, so top.alu.*
+// is every pin of the ALU and top.fa[*].cout every carry. Memory cells match
+// only a pattern for cells, such as top.rf.r[*], so top.dmem.* is the pins
+// of the memory, not its 1024 words. The error says why nothing matched.
+func (s *Sim) Resolve(path string) ([]Watch, error) {
+	if !strings.HasPrefix(path, "top.") && path != "top" {
+		path = "top." + path
+	}
+	if strings.Contains(path, "*") {
+		return s.match(path)
+	}
+	for _, p := range s.builtinPins() {
+		if p.path == path && p.discarded {
+			return nil, fmt.Errorf("'%s' is connected to _, so it has no value", path)
+		}
+	}
+	if op, ok := s.nl.Lookup(path); ok {
+		return []Watch{{Path: path, Width: op.Width, Op: op}}, nil
+	}
+	if m, ok := s.Memory(path); ok {
+		return cells(path, m, 0, m.Layout().Depth), nil
+	}
+	if mp, m, key, ok := s.cellParts(path); ok {
+		i, err := m.Layout().Lookup(key)
+		if err != nil {
+			return nil, fmt.Errorf("'%s': %v", path, err)
+		}
+		return []Watch{{Path: path, Width: m.Layout().Width, Mem: m, MemAt: mp, Cell: i}}, nil
+	}
+	return nil, fmt.Errorf("'%s' not found", path)
+}
+
+// cells returns the watches of n cells of a memory from cell first, named
+// by cell name when the memory has names: top.rf.r[$t0], top.dmem.w[4].
+func cells(path string, m builtin.Memory, first, n int) []Watch {
+	l := m.Layout()
+	if l.Depth == 1 {
+		return []Watch{{Path: path, Width: l.Width, Mem: m, MemAt: path}}
+	}
+	var out []Watch
+	for i := first; i < first+n; i++ {
+		out = append(out, Watch{Path: path + "." + cellLabel(l, i), Width: l.Width, Mem: m, MemAt: path, Cell: i})
+	}
+	return out
+}
+
+// cellLabel is the last part of a cell's path: r[$t0], or w[4] when the cell
+// has no name.
+func cellLabel(l builtin.Layout, i int) string {
+	if i < len(l.Names) && l.Names[i] != "" {
+		return fmt.Sprintf("%s[%s]", l.Cell, l.Names[i])
+	}
+	return fmt.Sprintf("%s[%d]", l.Cell, i)
+}
+
+func (s *Sim) match(pattern string) ([]Watch, error) {
+	pat := splitPath(pattern)
+	var out []Watch
+	seen := map[string]bool{}
+	add := func(w Watch) {
+		if !seen[w.Path] {
+			seen[w.Path] = true
+			out = append(out, w)
+		}
+	}
+	for i, sig := range s.nl.Signals {
+		if !sig.Hidden && matchPath(pat, splitPath(sig.Path)) {
+			add(s.SignalWatch(i))
+		}
+	}
+	for _, p := range s.builtinPins() {
+		if !p.discarded && matchPath(pat, splitPath(p.path)) {
+			add(Watch{Path: p.path, Width: p.op.Width, Op: p.op})
+		}
+	}
+	if last := pat[len(pat)-1]; strings.Contains(last, "[") {
+		for _, mp := range s.memPaths {
+			m := s.memories[mp]
+			if l := m.Layout(); l.Depth > 1 && matchPath(pat[:len(pat)-1], splitPath(mp)) {
+				for _, w := range cells(mp, m, 0, l.Depth) {
+					label := w.Path[len(mp)+1:]
+					if matchPart(last, label) || matchPart(last, fmt.Sprintf("%s[%d]", l.Cell, w.Cell)) {
+						add(w)
+					}
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("'%s' matches nothing", pattern)
+	}
+	return out, nil
+}
+
+// splitPath splits a path at its dots, but not at the dots of a slice
+// inside brackets.
+func splitPath(p string) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+		case '.':
+			if depth == 0 {
+				parts = append(parts, p[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, p[start:])
+}
+
+func matchPath(pat, parts []string) bool {
+	if len(pat) != len(parts) {
+		return false
+	}
+	for i := range pat {
+		if !matchPart(pat[i], parts[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// matchPart matches one part of a path against a pattern in which only '*'
+// is special: it matches any run of characters.
+func matchPart(pat, s string) bool {
+	star := strings.IndexByte(pat, '*')
+	if star < 0 {
+		return pat == s
+	}
+	if !strings.HasPrefix(s, pat[:star]) {
+		return false
+	}
+	rest := pat[star+1:]
+	for i := star; i <= len(s); i++ {
+		if matchPart(rest, s[i:]) {
+			return true
+		}
+	}
+	return false
+}

@@ -329,7 +329,7 @@ func TestMemoryFlags(t *testing.T) {
 		{[]string{"--top", "TwoRAMs", "--dump-regs"}, "unknown flag '--dump-regs'"},
 		{[]string{"--top", "Table", "--dump", "top.table@14:3"}, "3 cells from address 14 go past the end of the memory (0 to 15)"},
 		{[]string{"--top", "Table", "--dump", "top.table=out.txt"}, "unknown memory file format '.txt'"},
-		{[]string{"--top", "Table", "--dump", "top.table:asm"}, "value views such as ':asm' are not implemented yet"},
+		{[]string{"--top", "Table", "--dump", "top.table:asm"}, "the :asm view is not implemented yet; the views are :hex, :dec and :signed"},
 		{[]string{"--top", "Table", "--dump", "top.table@3"}, "needs ADDR:COUNT"},
 		{[]string{"--top", "Table", "--dump", "top.table@0:0"}, "COUNT must be a number of cells from 1"},
 		{[]string{"--top", "Table", "--load", "top.table"}, "--load needs PATH=FILE"},
@@ -386,5 +386,173 @@ func TestSpecMemories(t *testing.T) {
 		if code, _, errOut := mhdl("test", "--spec", p); code != 4 || !strings.Contains(errOut, tt.msg) {
 			t.Errorf("%s: exit %d, stderr %q; want 4 and %q", name, code, errOut, tt.msg)
 		}
+	}
+}
+
+func TestWatch(t *testing.T) {
+	a := write(t, t.TempDir(), "c.hdl", counter)
+	code, out, errOut := mhdl("run", a, "--top", "CountTo", "--table", "--watch", "c.next:dec,count:signed", "--watch", "top.c.r")
+	want := "cycle   count  en  c.next:dec  count:signed  c.r\n" +
+		"0       0x00   1   1           0             0x00\n" +
+		"1       0x01   1   2           1             0x01\n" +
+		"2       0x02   1   3           2             0x02\n" +
+		"3       0x03   0   4           3             0x03\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d\nstdout:\n%s\nwant:\n%s\nstderr: %s", code, out, want, errOut)
+	}
+	// A pattern; a path that matches nothing is W002, and the run goes on.
+	code, out, errOut = mhdl("run", a, "--top", "CountTo", "--watch", "top.c.inc.*,top.nope")
+	if code != 0 || !strings.Contains(out, "c.inc.a  c.inc.b  c.inc.cin  c.inc.sum") || strings.Contains(out, "cout") ||
+		!strings.Contains(errOut, "warning[W002]: --watch 'top.nope' not found") {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+	if _, _, errOut := mhdl("run", a, "--top", "CountTo", "--watch", "top.nope", "-Wno-W002"); strings.Contains(errOut, "W002") {
+		t.Errorf("-Wno-W002: %s", errOut)
+	}
+	for _, tt := range []struct {
+		args []string
+		msg  string
+	}{
+		{[]string{"run", a, "--top", "CountTo", "--watch", "count:asm"}, "the :asm view is not implemented yet"},
+		{[]string{"run", a, "--top", "CountTo", "--watch", "count:oct"}, "unknown view ':oct'"},
+		{[]string{"run", a, "--top", "CountTo", "--trace-all"}, "--trace-all needs --trace FILE"},
+		{[]string{"test", "--spec", "x.json", "--watch", "count"}, "--watch on mhdl test adds to the trace"},
+		{[]string{"run", a, "--top", "CountTo", "--trace", filepath.Join(t.TempDir(), "no", "dir", "t.vcd")}, "--trace: cannot write"},
+	} {
+		if code, _, errOut := mhdl(tt.args...); code != 4 || !strings.Contains(errOut, tt.msg) {
+			t.Errorf("%v: exit %d, stderr %q; want 4 and %q", tt.args, code, errOut, tt.msg)
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	a := write(t, t.TempDir(), "c.hdl", counter)
+	code, out, _ := mhdl("run", a, "--top", "CountTo", "--changes")
+	want := "cycle 0  top.c.r  0x00 -> 0x01\ncycle 1  top.c.r  0x01 -> 0x02\ncycle 2  top.c.r  0x02 -> 0x03\n" +
+		"cycle   count  en\n3       0x03   0\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d\n%s\nwant:\n%s", code, out, want)
+	}
+	// Cells: by name, by address in a word memory, by label otherwise. Loads
+	// and --set are not changes.
+	dir := t.TempDir()
+	src := write(t, dir, "m.hdl", `chip M { in a[32]; out y[32]; impl {
+		DataMem<4, 0x100> m(addr <- a, re <- true, wd <- 32'd7, we <- true, rd -> y);
+		RAM<AW = 2, DW = 4, DEPTH = 4> r(addr <- a[1..0], re <- true, wd <- 4'd3, we <- true, rd -> _);
+	} }`)
+	_, out, _ = mhdl("run", src, "--set", "a=0x104", "--set", "top.r.w[0]=5", "--changes", "--cycles", "1")
+	if !strings.HasPrefix(out, "cycle 0  top.m  0x00000104  0x00000000 -> 0x00000007\ncycle 0  top.r  w[0]  0x5 -> 0x3\n") {
+		t.Errorf("changes:\n%s", out)
+	}
+}
+
+func TestTrace(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "c.hdl", counter)
+	vcd := filepath.Join(dir, "run.vcd")
+	if code, _, errOut := mhdl("run", a, "--top", "CountTo", "--trace", vcd, "--watch", "c.next"); code != 0 {
+		t.Fatalf("exit %d %s", code, errOut)
+	}
+	got, _ := os.ReadFile(vcd)
+	for _, want := range []string{"$var wire 8 ! count [7:0] $end", "$var wire 1 \" en $end", "$scope module c $end",
+		"$var wire 8 # next [7:0] $end", "#30\n1$\nb11 !\n0\"\nb100 #\n#35\n0$\n#40\n"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	// --trace-all records every signal and pin.
+	if code, _, _ := mhdl("run", a, "--top", "CountTo", "--trace", vcd, "--trace-all"); code != 0 {
+		t.Fatal(code)
+	}
+	if got, _ := os.ReadFile(vcd); !strings.Contains(string(got), "$scope module inc $end") || !strings.Contains(string(got), "$var wire 8 $ limit [7:0] $end") {
+		t.Errorf("--trace-all:\n%s", got)
+	}
+	// mhdl test: a time step for each vector and for each tick after the first.
+	spec := write(t, dir, "s.json", `{ "kind": "chip", "top": "Counter<4>", "files": ["c.hdl"],
+		"vectors": [ { "set": { "en": 1 }, "expect": { "count": 0 }, "tick": 2 }, { "expect": { "count": 2 } } ] }`)
+	if code, out, errOut := mhdl("test", "--spec", spec, "--trace", vcd, "--watch", "r.d"); code != 0 {
+		t.Fatalf("test: exit %d %s%s", code, out, errOut)
+	}
+	got, _ = os.ReadFile(vcd)
+	for _, want := range []string{"$var wire 4 # d [3:0] $end", "#0\n$dumpvars\n0$\n1!\nb0 \"\nb1 #\n$end\n#10\n1$\nb1 \"\nb10 #\n#15\n0$\n#20\n1$\nb10 \"\nb11 #\n#25\n0$\n#30\n"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestRunJSON(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "c.hdl", counter)
+	type doc struct {
+		OK       bool
+		Stop     string
+		Cycles   int
+		Error    string
+		Errors   []struct{ Code string }
+		Warnings []struct{ Code string }
+		Signals  map[string]string
+		State    map[string]any
+		Rows     []struct {
+			Cycle  int
+			Values map[string]string
+		}
+		Changes []struct{ Cycle int }
+	}
+	parse := func(out string) doc {
+		t.Helper()
+		var d doc
+		if err := json.Unmarshal([]byte(out), &d); err != nil {
+			t.Fatalf("bad JSON %q: %v", out, err)
+		}
+		return d
+	}
+	code, out, errOut := mhdl("run", a, "--top", "CountTo", "--json", "--table", "--changes")
+	d := parse(out)
+	if code != 0 || errOut != "" || !d.OK || d.Stop != "fixed-point" || d.Cycles != 4 || d.Signals["count"] != "0x03" ||
+		d.State["top.c.r"] != "0x03" || len(d.Rows) != 4 || d.Rows[2].Values["count"] != "0x02" || len(d.Changes) != 3 {
+		t.Errorf("exit %d %s: %+v", code, errOut, d)
+	}
+	// Without --table or --watch, no rows; a runtime error is ok false.
+	code, out, _ = mhdl("run", a, "--top", "CountTo<8, 200>", "--json", "--cycles", "5")
+	if d := parse(out); code != 3 || d.OK || d.Stop != "cycle-limit" || d.Error != "reached the cycle ceiling of 5" || d.Rows != nil {
+		t.Errorf("exit %d: %+v", code, d)
+	}
+	// Compile errors, and warnings, as in check --json.
+	b := write(t, dir, "b.hdl", "chip B { out y; impl { wire w; } }")
+	code, out, _ = mhdl("run", b, "--json")
+	if d := parse(out); code != 2 || d.OK || len(d.Errors) != 1 || d.Errors[0].Code != "E031" || len(d.Warnings) != 1 {
+		t.Errorf("exit %d: %+v", code, d)
+	}
+	_, out, _ = mhdl("run", a, "--top", "CountTo", "--json", "--watch", "nope")
+	if d := parse(out); len(d.Warnings) != 1 || d.Warnings[0].Code != "W002" || d.Rows == nil {
+		t.Errorf("%+v", d)
+	}
+	// Only the memories the circuit can write, without the cells that hold 0;
+	// --dump PATH goes in the document.
+	src := write(t, dir, "m.hdl", memories)
+	hex := write(t, dir, "t.hex", "0x3F\n0x06\n")
+	_, out, _ = mhdl("run", src, "--top", "Table", "--load", "top.table="+hex, "--json", "--cycles", "0", "--dump", "top.table@0:3")
+	if !strings.Contains(out, `"dumps": {
+    "top.table": {
+      "0": "0x3f",
+      "1": "0x06",
+      "2": "0x00"
+    }
+  }`) || strings.Contains(out, `"state"`) {
+		t.Errorf("dumps:\n%s", out)
+	}
+}
+
+func TestDumpViews(t *testing.T) {
+	dir := t.TempDir()
+	src := write(t, dir, "m.hdl", memories)
+	hex := write(t, dir, "t.hex", "0x3F\n0x46\n")
+	_, out, _ := mhdl("run", src, "--top", "Table", "--load", "top.table="+hex, "--cycles", "0", "--dump", "top.table:signed@0:2")
+	if !strings.HasSuffix(out, "w[0]  63\nw[1]  -58\n") {
+		t.Errorf("dump:\n%s", out)
+	}
+	if code, _, errOut := mhdl("run", src, "--top", "Table", "--dump", "top.table:dec=x.hex"); code != 4 || !strings.Contains(errOut, "a view sets how a table prints") {
+		t.Errorf("exit %d %s", code, errOut)
 	}
 }

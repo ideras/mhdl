@@ -16,10 +16,11 @@ type memLoad struct {
 	path, file string
 }
 
-// memDump is one --dump PATH[@ADDR:COUNT][=FILE].
+// memDump is one --dump PATH[:VIEW][@ADDR:COUNT][=FILE].
 type memDump struct {
 	flag        string // for messages
 	path        string
+	view        view
 	from        uint64 // with ranged, COUNT cells from the address from
 	count       int
 	ranged      bool
@@ -28,7 +29,7 @@ type memDump struct {
 	first, size int // the cells to dump, found before the run
 }
 
-// parseDump reads PATH[@ADDR:COUNT][=FILE].
+// parseDump reads PATH[:VIEW][@ADDR:COUNT][=FILE].
 func parseDump(val string) (memDump, error) {
 	d := memDump{flag: "--dump " + val}
 	spec, file, hasFile := strings.Cut(val, "=")
@@ -37,9 +38,14 @@ func parseDump(val string) (memDump, error) {
 	}
 	d.file = file
 	path, rng, ranged := strings.Cut(spec, "@")
-	if strings.Contains(path, ":") {
-		return d, fmt.Errorf("--dump %s: value views such as ':asm' are not implemented yet", val)
+	path, v, err := splitView(path)
+	if err != nil {
+		return d, fmt.Errorf("--dump %v", err)
 	}
+	if v != "" && file != "" {
+		return d, fmt.Errorf("--dump %s: a view sets how a table prints, but =FILE writes the file's own format", val)
+	}
+	d.view = v
 	if path == "" {
 		return d, fmt.Errorf("--dump needs PATH[@ADDR:COUNT][=FILE], such as --dump top.dmem@0x10010000:16; got '%s'", val)
 	}
@@ -124,7 +130,7 @@ func (d *memDump) write(w io.Writer, opt memfile.Options) error {
 		return nil
 	}
 	fmt.Fprintln(w)
-	writeTable(w, d.path, d.mem, d.first, d.size)
+	writeTable(w, d.path, d.mem, d.first, d.size, d.view)
 	return nil
 }
 
@@ -135,10 +141,10 @@ func (d *memDump) write(w io.Writer, opt memfile.Options) error {
 //	top.dmem: 2 of 1024 cells of 32 bits
 //	0x10010000  w[0]  0x00000003
 //	0x10010004  w[1]  0x00000005
-func writeTable(w io.Writer, path string, m builtin.Memory, first, size int) {
+func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v view) {
 	l := m.Layout()
 	if l.Depth == 1 {
-		fmt.Fprintf(w, "%s: %s\n", path, sim.Format(m.Peek(0), l.Width))
+		fmt.Fprintf(w, "%s: %s\n", path, v.format(m.Peek(0), l.Width))
 		return
 	}
 	if size == l.Depth {
@@ -160,7 +166,7 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int) {
 			}
 			r = append(r, name)
 		}
-		rows = append(rows, append(r, sim.Format(m.Peek(i), l.Width)))
+		rows = append(rows, append(r, v.format(m.Peek(i), l.Width)))
 	}
 	widths := make([]int, len(rows[0]))
 	for _, r := range rows {

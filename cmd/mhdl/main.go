@@ -24,6 +24,7 @@ import (
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/spec"
+	"github.com/ideras/mhdl/trace"
 )
 
 // Exit codes from the language spec.
@@ -54,7 +55,7 @@ Flags for every command:
   -Wno-CODE         hide one warning code, such as -Wno-W003 (can repeat)
 
 Flags for check and test:
-  --json            print one JSON document instead of text
+  --json            print one JSON document instead of text (run has it too)
 
 Flags for test:
   -I DIR            also look for the files a spec names in DIR, and let the
@@ -69,17 +70,26 @@ Flags for run:
   --no-halt-on-loop keep running when a cycle changes no state
   --table           print every cycle, not only the last one
   --timeout D       the wall-clock limit (default 10s)
-  --dump PATH[@ADDR:COUNT][=FILE]
+  --dump PATH[:VIEW][@ADDR:COUNT][=FILE]
                     print the final cells of a memory, or COUNT cells from the
                     address ADDR; with =FILE, write them to a .hex or .bin file
                     (can repeat)
+  --changes         print a line for every memory cell the circuit changes
+  --json            print one JSON document: the final signals and state,
+                    and the rows (with --table or --watch) and changes
 
 Flags for run and test:
+  --watch PATHS     also show signals, pins or memory cells, such as
+                    'top.alu.y,top.rf.r[$t0]', 'top.alu.*' or 'top.rf'; add a
+                    view, :dec or :signed, to print a value in decimal (can
+                    repeat; on test, it adds to the trace)
+  --trace FILE      write a VCD trace for GTKWave: the top chip's ports, the
+                    probes and the watches, one cycle every 10 ns
+  --trace-all       trace every signal and pin of the design
   --strict          an access outside a memory is a runtime error
   --endian E        the byte order of .bin files: little (default) or big
 
-Not implemented yet: mhdl chips, --watch, --trace, --changes and value views
-such as :asm.
+Not implemented yet: mhdl chips and the :asm view.
 
 Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 4 usage or I/O error.
@@ -138,6 +148,9 @@ type options struct {
 	loads                       []memLoad // --load, in order
 	dumps                       []memDump // --dump, in order
 	bigEndian                   bool
+	watches                     []watchFlag // --watch, in order
+	trace                       string      // --trace FILE
+	traceAll, changes           bool
 	includes                    []string        // -I directories
 	set                         map[string]bool // the value flags that were given
 	files                       []string
@@ -147,10 +160,11 @@ var (
 	valueFlags = map[string]string{ // flag: the commands it applies to
 		"--top": "check run test", "--lib": "check run test", "--allow": "check run test",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
-		"--load": "run", "--dump": "run", "--endian": "run test",
+		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
 	}
 	boolFlags = map[string]string{
-		"--json": "check test", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
+		"--json": "check run test", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
+		"--trace-all": "run test", "--changes": "run",
 	}
 	warningCode = regexp.MustCompile(`^W[0-9]{3}$`)
 )
@@ -217,10 +231,20 @@ func parseFlags(cmd string, args []string) (*options, error) {
 				o.strict = true
 			case "--no-halt-on-loop":
 				o.noHalt = true
+			case "--trace-all":
+				o.traceAll = true
+			case "--changes":
+				o.changes = true
 			}
 		default:
 			return nil, fmt.Errorf("unknown flag '%s'", a)
 		}
+	}
+	if o.traceAll && o.trace == "" {
+		return nil, fmt.Errorf("--trace-all needs --trace FILE")
+	}
+	if cmd == "test" && len(o.watches) > 0 && o.trace == "" {
+		return nil, fmt.Errorf("--watch on mhdl test adds to the trace, so it needs --trace FILE")
 	}
 	return o, nil
 }
@@ -252,6 +276,16 @@ func (o *options) setValue(name, val string) error {
 			return err
 		}
 		o.dumps = append(o.dumps, d)
+	case "--watch":
+		for _, part := range splitList(val) {
+			path, v, err := splitView(part)
+			if err != nil {
+				return fmt.Errorf("--watch %v", err)
+			}
+			o.watches = append(o.watches, watchFlag{path, v})
+		}
+	case "--trace":
+		o.trace = val
 	case "--endian":
 		switch val {
 		case "little":
@@ -286,6 +320,7 @@ type session struct {
 	files          []*source.File
 	order          map[*source.File]int // the position of each file on the command line
 	diags          diag.List
+	onWrite        func(path string, cell int, prev, next uint64) // circuit writes: --changes
 }
 
 func (s *session) usageError(format string, args ...any) int {
@@ -393,7 +428,12 @@ func (s *session) netlist(d *elab.Design, top string) (*elab.Netlist, *sim.Sim, 
 	if nl == nil {
 		return nil, nil, exitCompile
 	}
-	sm, diags := sim.Build(nl, sim.Options{Strict: s.opts.strict})
+	sm, diags := sim.Build(nl, sim.Options{Strict: s.opts.strict,
+		OnWrite: func(path string, cell int, prev, next uint64) {
+			if s.onWrite != nil {
+				s.onWrite(path, cell, prev, next)
+			}
+		}})
 	s.diags = append(s.diags, diags...)
 	if sm == nil {
 		return nil, nil, exitCompile
@@ -537,9 +577,20 @@ func (s *session) simulate() int {
 		top = chips[0]
 	}
 	nl, sm, code := s.netlist(d, top)
+	var watched []column
+	if code == exitOK {
+		watched = s.watchedColumns(sm)
+	}
 	s.finish(d)
-	s.writeText()
+	doc := &runJSON{Errors: []diag.Record{}, Warnings: []diag.Record{}}
+	doc.Errors, doc.Warnings = s.split()
+	if !s.opts.json {
+		s.writeText()
+	}
 	if code != exitOK {
+		if s.opts.json && code == exitCompile {
+			writeJSON(s.stdout, doc)
+		}
 		return code
 	}
 
@@ -575,10 +626,29 @@ func (s *session) simulate() int {
 		}
 		until = func() bool { return sm.Get(op) == v }
 	}
+	var rec *trace.Recorder
+	closeTrace := func() error { return nil }
+	if s.opts.trace != "" {
+		var err error
+		if rec, closeTrace, err = s.openTrace(sm, watched); err != nil {
+			return s.usageError("%v", err)
+		}
+	}
+	if s.opts.changes {
+		s.onWrite = func(path string, cell int, prev, next uint64) {
+			c := newChange(sm, path, cell, prev, next)
+			if s.opts.json {
+				doc.Changes = append(doc.Changes, c)
+			} else {
+				fmt.Fprintln(s.stdout, c)
+			}
+		}
+	}
 
-	cols := columns(nl)
+	cols := dedup(append(defaultColumns(sm), watched...))
+	keepRows := s.opts.table || len(s.opts.watches) > 0
 	var last []string
-	if s.opts.table {
+	if s.opts.table && !s.opts.json {
 		printRow(s.stdout, header(cols), cols)
 	}
 	r := sm.Run(sim.RunOptions{
@@ -587,96 +657,92 @@ func (s *session) simulate() int {
 		Until:      until,
 		Timeout:    s.opts.timeout,
 		Sample: func(cycle int) {
-			last = row(sm, cols, cycle)
-			if s.opts.table {
-				printRow(s.stdout, last, cols)
+			switch {
+			case s.opts.json:
+				doc.Signals = rawValues(sm, cols)
+				if keepRows {
+					doc.Rows = append(doc.Rows, jsonRow{cycle, doc.Signals})
+				}
+			default:
+				last = row(sm, cols, cycle)
+				if s.opts.table {
+					printRow(s.stdout, last, cols)
+				}
+			}
+			if rec != nil {
+				rec.Sample()
+			}
+		},
+		Edge: func(int) {
+			if rec != nil {
+				rec.Edge()
 			}
 		},
 	})
-	if !s.opts.table && last != nil {
+	s.onWrite = nil
+	if !s.opts.table && !s.opts.json && last != nil {
 		printRow(s.stdout, header(cols), cols)
 		printRow(s.stdout, last, cols)
 	}
 	code = exitOK
+	var msg string
 	switch r.Stop {
 	case sim.Settled:
-		fmt.Fprintf(s.stderr, "mhdl run: settled the logic once (--cycles 0)\n")
+		msg = "settled the logic once (--cycles 0)"
 	case sim.FixedPoint:
-		fmt.Fprintf(s.stderr, "mhdl run: stopped at a fixed point after %d cycles\n", r.Cycles)
+		msg = fmt.Sprintf("stopped at a fixed point after %d cycles", r.Cycles)
 	case sim.Until:
-		fmt.Fprintf(s.stderr, "mhdl run: stopped at %s after %d cycles\n", s.opts.until, r.Cycles)
+		msg = fmt.Sprintf("stopped at %s after %d cycles", s.opts.until, r.Cycles)
 	case sim.CycleLimit:
-		fmt.Fprintf(s.stderr, "mhdl run: runtime error: reached the cycle ceiling of %d\n", r.Cycles)
+		msg = fmt.Sprintf("reached the cycle ceiling of %d", r.Cycles)
 		code = exitRuntime
 	case sim.TimedOut:
-		fmt.Fprintf(s.stderr, "mhdl run: runtime error: timed out after %v (%d cycles)\n", s.opts.timeout, r.Cycles)
+		msg = fmt.Sprintf("timed out after %v (%d cycles)", s.opts.timeout, r.Cycles)
 		code = exitRuntime
 	case sim.Faulted:
-		fmt.Fprintf(s.stderr, "mhdl run: runtime error: %v\n", sm.Fault())
+		msg = sm.Fault().Error()
 		code = exitRuntime
+	}
+	if !s.opts.json {
+		if code == exitRuntime {
+			fmt.Fprintf(s.stderr, "mhdl run: runtime error: %s\n", msg)
+		} else {
+			fmt.Fprintf(s.stderr, "mhdl run: %s\n", msg)
+		}
+	}
+	problem := func(err error) {
+		fmt.Fprintf(s.stderr, "mhdl run: %v\n", err)
+		if code == exitOK {
+			code = exitUsage
+		}
+	}
+	if err := closeTrace(); err != nil {
+		problem(err)
 	}
 	// Dumps come whatever stopped the run: a run that did not stop is when
 	// they help the most.
 	for i := range s.opts.dumps {
-		if err := s.opts.dumps[i].write(s.stdout, opt); err != nil {
-			fmt.Fprintf(s.stderr, "mhdl run: %v\n", err)
-			if code == exitOK {
-				code = exitUsage
+		d := &s.opts.dumps[i]
+		if s.opts.json && d.file == "" {
+			if doc.Dumps == nil {
+				doc.Dumps = map[string]any{}
 			}
+			doc.Dumps[d.path] = memoryJSON(d.mem, d.first, d.size, false)
+			continue
 		}
+		if err := d.write(s.stdout, opt); err != nil {
+			problem(err)
+		}
+	}
+	if s.opts.json {
+		doc.OK, doc.Stop, doc.Cycles = code == exitOK, stopNames[r.Stop], r.Cycles
+		if code == exitRuntime {
+			doc.Error = msg
+		}
+		doc.State = finalState(sm)
+		writeJSON(s.stdout, doc)
 	}
 	return code
-}
-
-type column struct {
-	name  string
-	op    elab.Operand
-	width int // of the printed text
-}
-
-// columns are the top chip's ports, then every probed signal.
-func columns(nl *elab.Netlist) []column {
-	var cols []column
-	seen := map[string]bool{}
-	add := func(name string, op elab.Operand) {
-		if !seen[name] {
-			seen[name] = true
-			w := max(len(name), len(sim.Format(0, op.Width)))
-			cols = append(cols, column{name, op, w})
-		}
-	}
-	for _, i := range append(append([]int{}, nl.Inputs...), nl.Outputs...) {
-		add(nl.Signals[i].Name, elab.Operand{Sig: i, Width: nl.Signals[i].Width})
-	}
-	for _, p := range nl.Probes {
-		add(p.Name, p.Op)
-	}
-	return cols
-}
-
-func header(cols []column) []string {
-	h := []string{"cycle"}
-	for _, c := range cols {
-		h = append(h, c.name)
-	}
-	return h
-}
-
-func row(sm *sim.Sim, cols []column, cycle int) []string {
-	r := []string{strconv.Itoa(cycle)}
-	for _, c := range cols {
-		r = append(r, sim.Format(sm.Get(c.op), c.op.Width))
-	}
-	return r
-}
-
-func printRow(w io.Writer, cells []string, cols []column) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%-6s", cells[0])
-	for i, c := range cols {
-		fmt.Fprintf(&b, "  %-*s", c.width, cells[i+1])
-	}
-	fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 }
 
 // setValue applies --set NAME=VALUE: a top input, or a memory cell (a
@@ -759,10 +825,14 @@ func (s *session) test() int {
 	d := s.compile(libs, allow)
 	var sm *sim.Sim
 	code := exitCompile
+	var watched []column
 	if d != nil {
 		_, sm, code = s.netlist(d, top)
 		if code == exitUsage {
 			return exitUsage
+		}
+		if code == exitOK {
+			watched = s.watchedColumns(sm)
 		}
 	}
 	s.finish(d)
@@ -778,8 +848,22 @@ func (s *session) test() int {
 	if !s.opts.json {
 		s.writeText() // warnings
 	}
-	f.MemOptions = memfile.Options{BigEndian: s.opts.bigEndian}
-	r, err := spec.Run(f, sm)
+	opts := spec.Options{Mem: memfile.Options{BigEndian: s.opts.bigEndian}}
+	closeTrace := func() error { return nil }
+	if s.opts.trace != "" {
+		rec, closer, err := s.openTrace(sm, watched)
+		if err != nil {
+			return s.usageError("%v", err)
+		}
+		opts.Sample, opts.Edge, closeTrace = rec.Sample, rec.Edge, closer
+	}
+	r, err := spec.Run(f, sm, opts)
+	if terr := closeTrace(); terr != nil {
+		fmt.Fprintf(s.stderr, "mhdl test: %v\n", terr)
+		if err == nil && r.OK {
+			return exitUsage
+		}
+	}
 	if err != nil {
 		var rt *spec.RuntimeError
 		if errors.As(err, &rt) {

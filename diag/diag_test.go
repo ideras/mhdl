@@ -72,3 +72,12 @@ func TestListAndRecord(t *testing.T) {
 		t.Errorf("record = %+v", r)
 	}
 }
+
+// A diagnostic about the command line has no position.
+func TestNoPosition(t *testing.T) {
+	var b strings.Builder
+	Write(&b, Warningf("W002", source.Span{}, "'top.alu.carry' not found"))
+	if got := b.String(); got != "warning[W002]: 'top.alu.carry' not found\n" {
+		t.Errorf("got %q", got)
+	}
+}

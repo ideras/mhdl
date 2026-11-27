@@ -39,9 +39,27 @@ type File struct {
 	Load            map[string]string          `json:"load"`
 	Expect          *Expect                    `json:"expect"`
 
-	Dir        string          `json:"-"` // the spec's directory
-	Includes   []string        `json:"-"` // the -I directories
-	MemOptions memfile.Options `json:"-"` // how to read memory files (--endian)
+	Dir      string   `json:"-"` // the spec's directory
+	Includes []string `json:"-"` // the -I directories
+}
+
+// Options configure Run.
+type Options struct {
+	Mem    memfile.Options // how to read memory files (--endian)
+	Sample func()          // called after the logic settles, as for a row of a trace
+	Edge   func()          // called after each clock edge
+}
+
+func (o Options) sample() {
+	if o.Sample != nil {
+		o.Sample()
+	}
+}
+
+func (o Options) edge() {
+	if o.Edge != nil {
+		o.Edge()
+	}
 }
 
 // Vector is one step of a chip test.
@@ -192,8 +210,8 @@ type RuntimeError struct{ Msg string }
 func (e *RuntimeError) Error() string { return e.Msg }
 
 // Run runs the spec on a freshly built simulation.
-func Run(f *File, s *sim.Sim) (*Result, error) {
-	if err := loadMemories(f, s); err != nil {
+func Run(f *File, s *sim.Sim, opt Options) (*Result, error) {
+	if err := loadMemories(f, s, opt.Mem); err != nil {
 		return nil, err
 	}
 	if err := initState(f, s); err != nil {
@@ -202,9 +220,9 @@ func Run(f *File, s *sim.Sim) (*Result, error) {
 	var cases []Case
 	var err error
 	if f.Kind == "chip" {
-		cases, err = runChip(f, s)
+		cases, err = runChip(f, s, opt)
 	} else {
-		cases, err = runRun(f, s)
+		cases, err = runRun(f, s, opt)
 	}
 	if err != nil {
 		return nil, err
@@ -221,7 +239,7 @@ func Run(f *File, s *sim.Sim) (*Result, error) {
 	return r, nil
 }
 
-func runChip(f *File, s *sim.Sim) ([]Case, error) {
+func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	nl := s.Netlist()
 	inputs := map[string]int{}
 	for _, i := range nl.Inputs {
@@ -248,6 +266,7 @@ func runChip(f *File, s *sim.Sim) ([]Case, error) {
 		if err := s.Fault(); err != nil {
 			return nil, &RuntimeError{err.Error()}
 		}
+		opt.sample()
 		c, err := compareSignals(s, name, v.Expect)
 		if err != nil {
 			return nil, err
@@ -256,8 +275,10 @@ func runChip(f *File, s *sim.Sim) ([]Case, error) {
 		for t := range v.Tick {
 			if t > 0 {
 				s.Settle()
+				opt.sample()
 			}
 			s.Edge()
+			opt.edge()
 			if err := s.Fault(); err != nil {
 				return nil, &RuntimeError{err.Error()}
 			}
@@ -266,12 +287,13 @@ func runChip(f *File, s *sim.Sim) ([]Case, error) {
 	return cases, nil
 }
 
-func runRun(f *File, s *sim.Sim) ([]Case, error) {
+func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	max := f.MaxCycles
 	if max == 0 {
 		max = DefaultMaxCycles
 	}
-	r := s.Run(sim.RunOptions{MaxCycles: max, HaltOnLoop: true})
+	r := s.Run(sim.RunOptions{MaxCycles: max, HaltOnLoop: true,
+		Sample: func(int) { opt.sample() }, Edge: func(int) { opt.edge() }})
 	if r.Stop == sim.Faulted {
 		return nil, &RuntimeError{s.Fault().Error()}
 	}
@@ -357,16 +379,16 @@ func memory(s *sim.Sim, path string) (builtin.Memory, error) {
 
 // loadMemories applies "load", before "init". Every file is found with
 // File.Path, so it must be inside the allowed directories.
-func loadMemories(f *File, s *sim.Sim) error {
+func loadMemories(f *File, s *sim.Sim, opt memfile.Options) error {
 	for _, path := range sortedKeys(f.Load) {
-		if err := loadFile(f, s, path, f.Load[path]); err != nil {
+		if err := loadFile(f, s, path, f.Load[path], opt); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func loadFile(f *File, s *sim.Sim, path, file string) error {
+func loadFile(f *File, s *sim.Sim, path, file string, opt memfile.Options) error {
 	what := fmt.Sprintf("load '%s'", path)
 	m, err := memory(s, path)
 	if err != nil {
@@ -380,7 +402,7 @@ func loadFile(f *File, s *sim.Sim, path, file string) error {
 	if err != nil {
 		return specErr("%s: %v", what, err)
 	}
-	if err := memfile.Import(lm, p, f.MemOptions); err != nil {
+	if err := memfile.Import(lm, p, opt); err != nil {
 		return specErr("%s: %v", what, err)
 	}
 	return nil

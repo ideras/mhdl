@@ -569,7 +569,7 @@ func (s *Sim) Step() (changed bool) {
 }
 ```
 
-A fault reported through `Env.Fault` is checked after (a) and after (c), and it ends the run with exit code 3. `Env.Wrote` events feed `--changes`, a new per-cycle log of state changes (`cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f`). They also let VCD traces of memory cells avoid rescanning whole memories.
+A fault reported through `Env.Fault` is checked after (a) and after (c), and it ends the run with exit code 3. `Env.Wrote` events feed `--changes`, a per-cycle log of state changes (`cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f`). A VCD trace holds only the memory cells that are watched, and compares just those at each sample, so a trace never rescans a whole memory.
 
 ## Command line and test specs
 

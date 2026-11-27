@@ -10,9 +10,10 @@ import (
 
 // Signal is one signal of a flat design.
 type Signal struct {
-	Path  string // "top.fa[3].cout"
-	Name  string // the path below the top chip: "fa[3].cout"
-	Width int
+	Path   string // "top.fa[3].cout"
+	Name   string // the path below the top chip: "fa[3].cout"
+	Width  int
+	Hidden bool // the bus of a concatenation, which has no name in the source
 }
 
 // Operand is a range of bits of a signal (Sig >= 0) or a constant (Sig < 0).
@@ -147,6 +148,7 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 	sigs := map[*signal]int{}
 	for _, s := range t.signals {
 		sigs[s] = nl.addSignal(path+"."+s.name, s.width)
+		nl.Signals[sigs[s]].Hidden = s.kind == sigHidden
 	}
 	op := func(o operand) Operand {
 		if o.sig == nil {

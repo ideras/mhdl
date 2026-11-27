@@ -37,6 +37,7 @@ type Sim struct {
 	memories map[string]builtin.Memory
 	memPaths []string
 	memChips map[string]string // the chip of each memory, for messages
+	pins     []pin             // the pins of every built-in, built on first use
 	cells    int
 	faults   []string
 	cycle    int
@@ -192,17 +193,33 @@ func (s *Sim) Cell(name string) (builtin.Memory, int, error) {
 		}
 		return m, 0, nil
 	}
-	open := strings.LastIndex(name, "[")
-	if open > 0 && strings.HasSuffix(name, "]") {
-		prefix, key := name[:open], name[open+1:len(name)-1]
-		if dot := strings.LastIndex(prefix, "."); dot > 0 {
-			if m, ok := s.Memory(prefix[:dot]); ok && m.Layout().Cell == prefix[dot+1:] {
-				i, err := m.Layout().Lookup(key)
-				return m, i, err
-			}
-		}
+	if _, m, key, ok := s.cellParts(name); ok {
+		i, err := m.Layout().Lookup(key)
+		return m, i, err
 	}
 	return nil, 0, fmt.Errorf("'%s' is neither an input of the top chip nor a memory cell", name)
+}
+
+// cellParts splits PATH.LABEL[KEY] into the memory at PATH and KEY, if PATH
+// is a memory whose cells have that label.
+func (s *Sim) cellParts(name string) (string, builtin.Memory, string, bool) {
+	open := strings.LastIndex(name, "[")
+	if open <= 0 || !strings.HasSuffix(name, "]") {
+		return "", nil, "", false
+	}
+	prefix, key := name[:open], name[open+1:len(name)-1]
+	dot := strings.LastIndex(prefix, ".")
+	if dot <= 0 {
+		return "", nil, "", false
+	}
+	m, ok := s.Memory(prefix[:dot])
+	if !ok || m.Layout().Cell != prefix[dot+1:] {
+		return "", nil, "", false
+	}
+	if !strings.HasPrefix(prefix, "top.") && prefix != "top" {
+		prefix = "top." + prefix
+	}
+	return prefix[:strings.LastIndex(prefix, ".")], m, key, true
 }
 
 // Stop says why a run ended.
@@ -223,6 +240,7 @@ type RunOptions struct {
 	HaltOnLoop bool // stop at the first cycle that changes no state
 	Until      func() bool
 	Sample     func(cycle int) // called after each settle
+	Edge       func(cycle int) // called after the clock edge of each cycle
 	Timeout    time.Duration   // 0 means none
 }
 
@@ -259,6 +277,9 @@ func (s *Sim) Run(o RunOptions) Result {
 			return Result{Cycles: c + 1, Stop: Until}
 		}
 		changed := s.Edge()
+		if o.Edge != nil {
+			o.Edge(c)
+		}
 		if s.Fault() != nil {
 			return Result{Cycles: c + 1, Stop: Faulted}
 		}

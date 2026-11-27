@@ -54,6 +54,10 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | Binary values in a spec | `control/` |
 | `--set` on a top input or a memory cell | `run_examples.sh` (`SevenSeg`, the CPU's `$gp`) |
 | An unknown memory path is exit code 4, and the message lists the memories | `run_examples.sh` (`top.nothing`) |
+| `--watch` adds signals, pins and memory cells, with `*` patterns and the views `:dec` and `:signed`; a path that matches nothing is W002 | `run_examples.sh` ("observing a run") |
+| `--changes` prints every cell the circuit writes, PC included | `run_examples.sh` ("observing a run") |
+| `--trace` writes a VCD file that GTKWave reads, on `run` and on `test`; `--trace-all` records every signal and pin | `run_examples.sh` (each trace is read back with GTKWave's `vcd2fst` when it is installed) |
+| `mhdl run --json` gives the final signals and state in the shape of `expect.state` | `run_examples.sh` ("observing a run") |
 | `--lib core` hides the `mips` chips | `run_examples.sh` (E010 on the CPU) |
 | `RegFile` register 0 is hardwired and writes land at the edge | `regfile/` |
 | The memory budget is checked by `mhdl check` | `checks/e051_memory_budget.hdl` |

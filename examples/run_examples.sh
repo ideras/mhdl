@@ -8,6 +8,8 @@ set -u
 MHDL=${MHDL:-mhdl}
 pass=0
 fail=0
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
 
 # expect EXIT [CODE | !CODE] -- MHDL_ARGS...
 # CODE must appear in the output as [CODE]; !CODE must not appear.
@@ -29,6 +31,17 @@ expect() {
     else
         fail=$((fail + 1)); echo "FAIL  mhdl $*  (exit $got, want $want${code:+ with $code})"
         echo "$out" | sed 's/^/      /' | head -20
+    fi
+}
+
+# vcd FILE: GTKWave reads the trace (checked only when vcd2fst is installed).
+vcd() {
+    if ! command -v vcd2fst >/dev/null; then
+        echo "SKIP  vcd2fst $1 (GTKWave is not installed)"
+    elif vcd2fst "$1" "$TMP/t.fst" >/dev/null 2>&1; then
+        pass=$((pass + 1)); echo "PASS  vcd2fst $1"
+    else
+        fail=$((fail + 1)); echo "FAIL  vcd2fst $1"
     fi
 }
 
@@ -67,6 +80,23 @@ expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.d
 # ... but without the preset, the first lw reads address 0: a runtime error
 expect 3      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
 expect 2 E010 -- check $CPU --lib core
+
+echo "== observing a run"
+# --watch adds signals, pins and cells, with views; a path that matches nothing is W002
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --table --watch 'aluY:signed,top.alu.*,top.rf.r[$t*]'
+expect 0 W002 -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --watch top.alu.carry
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --changes
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --json --changes
+# traces for GTKWave: the default one with every register, everything, and a test's run
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                     --set 'top.rf.r[$gp]=0x10010000' --trace "$TMP/arraysum.vcd" --watch top.rf
+vcd "$TMP/arraysum.vcd"
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --trace "$TMP/all.vcd" --trace-all
+vcd "$TMP/all.vcd"
+expect 0      -- test --spec $M/cpu/sum.json --trace "$TMP/sum.vcd" --watch 'top.rf.r[$v0]'
+vcd "$TMP/sum.vcd"
+expect 0      -- test --spec $M/regfile/regfile.json --trace "$TMP/regfile.vcd" --watch top
+vcd "$TMP/regfile.vcd"
 
 echo "== checks"
 for f in examples/checks/*.hdl; do
