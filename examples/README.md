@@ -7,7 +7,7 @@ go build -o mhdl ./cmd/mhdl
 MHDL=./mhdl examples/run_examples.sh
 ```
 
-The commands that need memories or the `mips` chips (`InstrMem`, `DataMem`, `RegFile`, `ALU`) fail until step 2 of the build plan. The machine code in `mips/cpu/programs/*.hex` was assembled and run on a reference model of the worked-example CPU, so its encodings, branch offsets and expected registers have been checked.
+The machine code in `mips/cpu/programs/*.hex` was assembled and run on a reference model of the worked-example CPU, so its encodings, branch offsets and expected registers have been checked.
 
 ## Layout
 
@@ -19,9 +19,9 @@ The commands that need memories or the `mips` chips (`InstrMem`, `DataMem`, `Reg
 | `core/counter/` | `Counter` (a `Reg` in a loop, tested with `tick`) and `CountTo<N, LIMIT>`, which halts at the fixed point |
 | `core/shiftreg/` | A chain of `DFF`s |
 | `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
-| `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing) |
+| `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
 | `mips/common/` | `ALUControl` and `MipsControl`, shared by `control/` and `cpu/` as `../common/control.hdl` |
-| `mips/control/` | The control unit's 18 vectors |
+| `mips/control/` | The control unit's 18 vectors, `memRead` included |
 | `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper |
 | `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp` |
 | `checks/` | One file per diagnostic (`// expect: E040`, `// expect: W003`), plus `ok_*` files the checker must accept |
@@ -41,15 +41,19 @@ The commands that need memories or the `mips` chips (`InstrMem`, `DataMem`, `Reg
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |
+| In `.hex`, values are always hex; `@` addresses are decimal or `0x` | `sevenseg/seg7.hex`, `cpu/programs/regs.hex` (`@28`), `cpu/programs/arraysum-data.hex` (`@0x10010000`) |
+| `RAM` and `DataMem` read only while `re` is 1; `MipsControl` drives it with `memRead` | `memincrement/`, `control/`, `cpu/` |
+| `--strict` checks only the accesses the circuit asks for: a `lw` outside `DataMem` stops the run, the ALU results of other instructions do not | `run_examples.sh` (`arraysum.hex` with and without the `$gp` preset) |
+| `--dump` prints a table with cell names and, for word memories, addresses | `run_examples.sh` (the CPU runs) |
 | A value wider than the cell is an error | `sevenseg/seg7_bad.hex` in `run_examples.sh` (exit code 4) |
 | `init` presets cells, also in chip tests | `regfile/`, `cpu/sum.json`, `cpu/arraysum.json` |
 | `load` in chip tests | `sevenseg/` |
 | `expect.state` by path, including a register as a one-cell memory | `counter/countto.json` (`top.c.r`), `cpu/sum.json` |
-| Role shortcuts `rom`, `ram`, `regs`, `mem` | `cpu/aluops.json`, `cpu/arraysum.json` |
+| Memories are named by path everywhere: `--load`, `--set`, `--dump`, `load`, `init`, `expect.state` | `cpu/*.json`, `run_examples.sh` |
 | A built-in as the top chip; its memory is `top` | `alu/`, `regfile/` |
 | Binary values in a spec | `control/` |
 | `--set` on a top input or a memory cell | `run_examples.sh` (`SevenSeg`, the CPU's `$gp`) |
-| A shortcut that matches nothing, an unknown memory path | `run_examples.sh` (exit code 4) |
+| An unknown memory path is exit code 4, and the message lists the memories | `run_examples.sh` (`top.nothing`) |
 | `--lib core` hides the `mips` chips | `run_examples.sh` (E010 on the CPU) |
 | `RegFile` register 0 is hardwired and writes land at the edge | `regfile/` |
 | The memory budget is checked by `mhdl check` | `checks/e051_memory_budget.hdl` |

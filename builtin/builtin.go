@@ -56,7 +56,6 @@ type Loadable interface {
 
 // Layout describes a Memory to the tool.
 type Layout struct {
-	Role   string   // "rom", "ram", "regfile", "reg": what --rom, --ram and --dump-regs pick
 	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
 	Width  int      // bits per cell, 1 to 64
 	Depth  int      // number of cells
@@ -88,6 +87,40 @@ func (l Layout) stride() uint64 {
 	return l.Stride
 }
 
+// Indexed reports whether the addresses of the memory are its cell numbers
+// (BASE 0, STRIDE 1), as in a register file.
+func (l Layout) Indexed() bool { return l.Base == 0 && l.stride() == 1 }
+
+// FormatAddr writes an address the way the tool prints it: in hex, or in
+// decimal for a memory whose addresses are its cell numbers.
+func (l Layout) FormatAddr(addr uint64) string {
+	if l.Indexed() {
+		return strconv.FormatUint(addr, 10)
+	}
+	return fmt.Sprintf("0x%08x", addr)
+}
+
+// Bounds describes the addresses of the memory: "0x10010000 to 0x10010ffc",
+// or "0 to 31".
+func (l Layout) Bounds() string {
+	return l.FormatAddr(l.Base) + " to " + l.FormatAddr(l.Addr(l.Depth-1))
+}
+
+// CellIndex returns the cell at address addr. Unlike Index, it is an error
+// for addr to fall between two cells, because a file or a test that names
+// such an address is almost always wrong.
+func (l Layout) CellIndex(addr uint64) (int, error) {
+	i, ok := l.Index(addr)
+	if !ok {
+		return 0, fmt.Errorf("address %s is outside the memory (%s)", l.FormatAddr(addr), l.Bounds())
+	}
+	if (addr-l.Base)%l.stride() != 0 {
+		return 0, fmt.Errorf("address %s is not the address of a cell: cells are %d apart, from %s",
+			l.FormatAddr(addr), l.stride(), l.FormatAddr(l.Base))
+	}
+	return i, nil
+}
+
 // Lookup returns the cell that key names: a cell name such as "$t2", or a
 // number read as an address, such as "0x10010000" or "8".
 func (l Layout) Lookup(key string) (int, error) {
@@ -103,11 +136,7 @@ func (l Layout) Lookup(key string) (int, error) {
 		}
 		return 0, fmt.Errorf("'%s' is not an address", key)
 	}
-	i, ok := l.Index(addr)
-	if !ok {
-		return 0, fmt.Errorf("address %s is outside the memory (0x%x to 0x%x)", key, l.Base, l.Addr(l.Depth-1))
-	}
-	return i, nil
+	return l.CellIndex(addr)
 }
 
 // ParseUint reads a number the way the tool takes it on the command line

@@ -109,7 +109,7 @@ func TestCounterAndFixedPoint(t *testing.T) {
 		t.Errorf("run = %+v, count %d, %d rows", r, get(t, s, "count"), len(rows))
 	}
 	m, ok := s.Memory("top.c.r")
-	if !ok || m.Peek(0) != 10 || m.Layout().Role != "reg" {
+	if !ok || m.Peek(0) != 10 || m.Layout().Depth != 1 {
 		t.Errorf("memory top.c.r: %v %v", ok, m)
 	}
 
@@ -205,5 +205,34 @@ func TestFormat(t *testing.T) {
 		if got := Format(tc.v, tc.width); got != tc.want {
 			t.Errorf("Format(%d, %d) = %s, want %s", tc.v, tc.width, got, tc.want)
 		}
+	}
+}
+
+// A memory over the storage budget is E051 when the chips are built, which
+// mhdl check does too.
+func TestStorageBudget(t *testing.T) {
+	src := `chip Huge { in addr[40]; out y[32]; impl {
+		RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
+	} }`
+	f, _ := parser.ParseFile(source.NewFile("t.hdl", []byte(src)))
+	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
+	nl, err := d.Netlist("Huge")
+	if err != nil || nl == nil {
+		t.Fatalf("%v %v", err, d.Diagnostics())
+	}
+	_, diags := Build(nl, Options{})
+	if len(diags) != 1 || diags[0].Code != "E051" || diags[0].Message != "memories need more than 4,194,304 cells" {
+		t.Errorf("diagnostics: %v", diags)
+	}
+	// Two memories that fit alone but not together.
+	src = `chip Two { in a[22]; out x[8], y[8]; impl {
+		RAM<AW = 22, DW = 8, DEPTH = 1 << 22> m1(addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
+		RAM<AW = 22, DW = 8, DEPTH = 1>       m2(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+	} }`
+	f, _ = parser.ParseFile(source.NewFile("t.hdl", []byte(src)))
+	d = elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
+	nl, _ = d.Netlist("Two")
+	if _, diags := Build(nl, Options{}); len(diags) != 1 || diags[0].Code != "E051" {
+		t.Errorf("diagnostics: %v", diags)
 	}
 }

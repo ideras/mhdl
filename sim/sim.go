@@ -36,6 +36,7 @@ type Sim struct {
 	clocked  []*node
 	memories map[string]builtin.Memory
 	memPaths []string
+	memChips map[string]string // the chip of each memory, for messages
 	cells    int
 	faults   []string
 	cycle    int
@@ -55,7 +56,8 @@ func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
 	if opts.MaxCells == 0 {
 		opts.MaxCells = DefaultMaxCells
 	}
-	s := &Sim{nl: nl, opts: opts, vals: make([]uint64, len(nl.Signals)), memories: map[string]builtin.Memory{}}
+	s := &Sim{nl: nl, opts: opts, vals: make([]uint64, len(nl.Signals)),
+		memories: map[string]builtin.Memory{}, memChips: map[string]string{}}
 	for _, n := range nl.Nodes {
 		nd := &node{in: n.Inputs, out: n.Outputs, inBuf: make([]uint64, len(n.Inputs)), outBuf: make([]uint64, len(n.Outputs))}
 		if n.Spec != nil {
@@ -75,6 +77,7 @@ func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
 			if m, ok := c.(builtin.Memory); ok {
 				s.memories[n.Path] = m
 				s.memPaths = append(s.memPaths, n.Path)
+				s.memChips[n.Path] = n.Spec.Name
 			}
 		}
 		s.nodes = append(s.nodes, nd)
@@ -159,6 +162,49 @@ func (s *Sim) Memory(path string) (builtin.Memory, bool) {
 // Memories returns the paths of every memory, in netlist order.
 func (s *Sim) Memories() []string { return s.memPaths }
 
+// FindMemory returns the memory at path, or an error that lists the
+// memories of the design.
+func (s *Sim) FindMemory(path string) (builtin.Memory, error) {
+	if m, ok := s.Memory(path); ok {
+		return m, nil
+	}
+	return nil, fmt.Errorf("'%s' is not a memory of %s (%s)", path, s.nl.Top, s.describeMemories())
+}
+
+func (s *Sim) describeMemories() string {
+	if len(s.memPaths) == 0 {
+		return "it has no memories"
+	}
+	var parts []string
+	for _, p := range s.memPaths {
+		parts = append(parts, fmt.Sprintf("%s (%s)", p, s.memChips[p]))
+	}
+	return "its memories: " + strings.Join(parts, ", ")
+}
+
+// Cell finds the memory cell that name gives: the path of a one-cell memory,
+// such as top.pcReg, or PATH.LABEL[KEY], such as top.rf.r[$t0] or
+// top.dmem.w[4]. KEY is a cell name or a number read as an address.
+func (s *Sim) Cell(name string) (builtin.Memory, int, error) {
+	if m, ok := s.Memory(name); ok {
+		if l := m.Layout(); l.Depth != 1 {
+			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s.%s[0]", name, l.Depth, name, l.Cell)
+		}
+		return m, 0, nil
+	}
+	open := strings.LastIndex(name, "[")
+	if open > 0 && strings.HasSuffix(name, "]") {
+		prefix, key := name[:open], name[open+1:len(name)-1]
+		if dot := strings.LastIndex(prefix, "."); dot > 0 {
+			if m, ok := s.Memory(prefix[:dot]); ok && m.Layout().Cell == prefix[dot+1:] {
+				i, err := m.Layout().Lookup(key)
+				return m, i, err
+			}
+		}
+	}
+	return nil, 0, fmt.Errorf("'%s' is neither an input of the top chip nor a memory cell", name)
+}
+
 // Stop says why a run ended.
 type Stop int
 
@@ -196,6 +242,9 @@ func (s *Sim) Run(o RunOptions) Result {
 	}
 	if o.MaxCycles == 0 {
 		s.Settle()
+		if s.Fault() != nil {
+			return Result{Stop: Faulted}
+		}
 		sample(0)
 		return Result{Stop: Settled}
 	}
@@ -257,8 +306,10 @@ type env struct {
 func (e *env) Path() string { return e.path }
 func (e *env) Strict() bool { return e.s.opts.Strict }
 
+// Reserve takes cells from the budget. A negative count stands for a depth
+// too large to count, so it is over budget too.
 func (e *env) Reserve(cells int) error {
-	if e.s.cells+cells > e.s.opts.MaxCells {
+	if cells < 0 || cells > e.s.opts.MaxCells-e.s.cells {
 		return budgetError{e.s.opts.MaxCells}
 	}
 	e.s.cells += cells

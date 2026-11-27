@@ -45,18 +45,6 @@ func checkFiles(t *testing.T, names ...string) diag.List {
 
 var expectLine = regexp.MustCompile(`(?m)^// expect: (\S+)`)
 
-// Chips that come in step 2 of the build plan.
-var later = []string{"RegFile", "RAM", "ROM", "InstrMem", "DataMem", "ALU"}
-
-func needsLater(src string) bool {
-	for _, c := range later {
-		if regexp.MustCompile(`\b` + c + `\b[<\s(]`).MatchString(src) {
-			return true
-		}
-	}
-	return false
-}
-
 // Each file in examples/checks reports the code its first line expects, and
 // the ok_ files report no errors.
 func TestCheckExamples(t *testing.T) {
@@ -66,13 +54,14 @@ func TestCheckExamples(t *testing.T) {
 	}
 	for _, name := range files {
 		src, _ := os.ReadFile(name)
-		if needsLater(string(src)) {
-			t.Logf("%s: skipped until step 2", filepath.Base(name))
-			continue
-		}
 		m := expectLine.FindStringSubmatch(string(src))
 		if m == nil {
 			t.Errorf("%s: no expect line", name)
+			continue
+		}
+		if strings.Contains(string(src), "memories need more than") {
+			// The storage budget is checked when the chips are built, after
+			// elaboration: TestStorageBudget in sim tests it.
 			continue
 		}
 		diags := checkFiles(t, name)
@@ -91,8 +80,8 @@ func TestCheckExamples(t *testing.T) {
 	}
 }
 
-// The core examples and the reference control unit check cleanly.
-func TestCoreExamples(t *testing.T) {
+// The examples check cleanly, the CPU included.
+func TestExamples(t *testing.T) {
 	sets := [][]string{
 		{"../examples/core/gates/gates.hdl", "../examples/core/gates/gates_bench.hdl"},
 		{"../examples/core/adders/adders.hdl"},
@@ -100,6 +89,9 @@ func TestCoreExamples(t *testing.T) {
 		{"../examples/core/counter/counter.hdl"},
 		{"../examples/core/shiftreg/shiftreg.hdl"},
 		{"../examples/mips/common/control.hdl"},
+		{"../examples/core/sevenseg/sevenseg.hdl"},
+		{"../examples/core/memincrement/memincrement.hdl"},
+		{"../examples/mips/cpu/cpu.hdl", "../examples/mips/common/control.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

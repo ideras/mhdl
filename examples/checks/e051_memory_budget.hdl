@@ -5,6 +5,6 @@ chip HugeMemory {
     in  addr[40];
     out y[32];
     impl {
-        RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, wd <- '0, we <- false, rd -> y);
+        RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
     }
 }

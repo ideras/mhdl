@@ -30,6 +30,11 @@ func TestVerifyCatchesBrokenChips(t *testing.T) {
 				a, err := state.New(builtin.Layout{Width: p.Int("N"), Depth: 1}, env, 0)
 				return &lying{a}, err
 			}}, "Tick returned false, but the cells changed"},
+		{"ignores every Poke", &builtin.Spec{Name: "X", Params: params, Pins: pins,
+			New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
+				a, err := state.New(builtin.Layout{Width: p.Int("N"), Depth: 4}, env, 0)
+				return &stuck{lying{a}}, err
+			}}, "Poke changes no cell"},
 		{"bad width", &builtin.Spec{Name: "X", Params: params,
 			Pins: []builtin.Pin{builtin.Out("y", "M")},
 			New:  func(builtin.Params, builtin.Env) (builtin.Component, error) { return nil, nil }},
@@ -42,6 +47,13 @@ func TestVerifyCatchesBrokenChips(t *testing.T) {
 		}
 	}
 }
+
+// stuck is a memory whose Poke does nothing. Tick is honest, so only the
+// Poke contract can catch it.
+type stuck struct{ lying }
+
+func (s *stuck) Poke(int, uint64)   {}
+func (s *stuck) Tick([]uint64) bool { return false }
 
 // lying writes its cell but always claims nothing changed.
 type lying struct{ *state.Array }

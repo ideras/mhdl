@@ -1,12 +1,16 @@
 // Package state holds the cells of built-in chips that keep data.
 package state
 
-import "github.com/ideras/mhdl/builtin"
+import (
+	"fmt"
+
+	"github.com/ideras/mhdl/builtin"
+)
 
 // Array holds a chip's cells. Embedding *Array gives a chip Layout, Peek and
-// Poke, so it is a builtin.Loadable with no more code. Read and Write are the
-// circuit's access, for Eval and Tick: they check the range, apply --strict
-// and report changes.
+// Poke, so it is a builtin.Loadable with no more code. Read and Write (by
+// cell) and ReadAddr and WriteAddr (by address) are the circuit's access, for
+// Eval and Tick: they check the range, apply --strict and report changes.
 type Array struct {
 	layout builtin.Layout
 	env    builtin.Env
@@ -15,10 +19,14 @@ type Array struct {
 }
 
 // New returns an array with every cell set to init (masked to the cell
-// width). It first reserves the cells from the environment's budget.
+// width). It first reserves the cells from the environment's budget, so a
+// huge depth is an error and not a crash.
 func New(l builtin.Layout, env builtin.Env, init uint64) (*Array, error) {
 	if err := env.Reserve(l.Depth); err != nil {
 		return nil, err
+	}
+	if l.Depth < 1 {
+		return nil, fmt.Errorf("a memory needs at least one cell")
 	}
 	a := &Array{layout: l, env: env, cells: make([]uint64, l.Depth), mask: builtin.Mask(l.Width)}
 	for i := range a.cells {
@@ -39,7 +47,7 @@ func (a *Array) Poke(i int, v uint64) { a.cells[i] = v & a.mask }
 // Read returns cell i. Outside the array it is 0, or a fault under --strict.
 func (a *Array) Read(i uint64) uint64 {
 	if i >= uint64(len(a.cells)) {
-		a.outside("read", i)
+		a.fault("read of cell %d is outside %s (cells 0 to %d)", i, a.env.Path(), len(a.cells)-1)
 		return 0
 	}
 	return a.cells[i]
@@ -49,36 +57,50 @@ func (a *Array) Read(i uint64) uint64 {
 // array the write is ignored, or a fault under --strict.
 func (a *Array) Write(i, v uint64) (changed bool) {
 	if i >= uint64(len(a.cells)) {
-		a.outside("write", i)
+		a.fault("write of cell %d is outside %s (cells 0 to %d)", i, a.env.Path(), len(a.cells)-1)
 		return false
 	}
+	return a.set(int(i), v)
+}
+
+// ReadAddr reads the cell at an address. A memory with a STRIDE ignores the
+// low bits of the address (the byte within a word).
+func (a *Array) ReadAddr(addr uint64) uint64 {
+	i, ok := a.layout.Index(addr)
+	if !ok {
+		a.outside("read", addr)
+		return 0
+	}
+	return a.cells[i]
+}
+
+// WriteAddr writes the cell at an address and reports whether it changed.
+func (a *Array) WriteAddr(addr, v uint64) (changed bool) {
+	i, ok := a.layout.Index(addr)
+	if !ok {
+		a.outside("write", addr)
+		return false
+	}
+	return a.set(i, v)
+}
+
+func (a *Array) set(i int, v uint64) bool {
 	prev := a.cells[i]
 	if v &= a.mask; v == prev {
 		return false
 	}
 	a.cells[i] = v
-	a.env.Wrote(int(i), prev, v)
+	a.env.Wrote(i, prev, v)
 	return true
 }
 
-// ReadAddr reads the cell at an address.
-func (a *Array) ReadAddr(addr uint64) uint64 { return a.Read(a.index(addr)) }
-
-// WriteAddr writes the cell at an address.
-func (a *Array) WriteAddr(addr, v uint64) bool { return a.Write(a.index(addr), v) }
-
-// index maps an address to a cell. An address below Base wraps around to a
-// huge index, so it is out of range like an address past the end.
-func (a *Array) index(addr uint64) uint64 {
-	stride := a.layout.Stride
-	if stride == 0 {
-		stride = 1
-	}
-	return (addr - a.layout.Base) / stride
+func (a *Array) outside(op string, addr uint64) {
+	l := a.layout
+	a.fault("%s at address %s is outside %s (%s)", op, l.FormatAddr(addr), a.env.Path(), l.Bounds())
 }
 
-func (a *Array) outside(op string, i uint64) {
+func (a *Array) fault(format string, args ...any) {
 	if a.env.Strict() {
-		a.env.Fault("%s at 0x%08x is outside %s", op, a.layout.Addr(int(i)), a.env.Path())
+		a.env.Fault(format, args...)
 	}
 }

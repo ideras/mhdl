@@ -27,8 +27,8 @@ chip Cpu {
              rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
         MipsControl ctl(op <- op, funct <- funct,
                         regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
-                        regWrite -> regWrite, memWrite -> memWrite, branch -> branch,
-                        aluCtl -> aluCtl);
+                        regWrite -> regWrite, memRead -> memRead, memWrite -> memWrite,
+                        branch -> branch, aluCtl -> aluCtl);
         Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
         RegFile<32, 32> rf(ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
                            rd1 -> rd1, rd2 -> rd2);
@@ -39,7 +39,8 @@ chip Cpu {
         ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
 
         // ---- memory and write-back ----
-        DataMem<1024, 0x10010000> dmem(addr <- aluY, wd <- rd2, we <- memWrite, rd -> memData);
+        DataMem<1024, 0x10010000> dmem(addr <- aluY, re <- memRead, wd <- rd2, we <- memWrite,
+                                       rd -> memData);
         Mux<32>                   wbMux(a <- aluY, b <- memData, sel <- memToReg, y -> wb);
 
         // ---- next PC ----

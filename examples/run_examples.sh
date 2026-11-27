@@ -48,19 +48,24 @@ done
 expect 0      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7.hex --set digit=0xA --cycles 0
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
-# --rom matches no memory: MemIncrement has only a RAM
-expect 4      -- run $C/memincrement/memincrement.hdl --lib core --top MemIncrement --rom $SEG/seg7.hex
 
 echo "== mips"
 for spec in control/control alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
 P=$M/cpu/programs
-expect 0      -- run $CPU --top Cpu --rom $P/sum.hex --load top.rf=$P/regs.hex --dump-regs
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --load top.rf=$P/regs.hex --dump top.rf
 # the same preset on the command line; the quotes keep $gp and [ ] from the shell
-expect 0      -- run $CPU --top Cpu --rom $P/arraysum.hex --ram $P/arraysum-data.hex \
-                     --set 'top.rf.r[$gp]=0x10010000' --dump-mem 0x10010000:6
-expect 4      -- run $CPU --top Cpu --rom $P/sum.hex --load top.nothing=$P/regs.hex
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                     --set 'top.rf.r[$gp]=0x10010000' --dump top.dmem@0x10010000:6
+expect 4      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
+# --strict checks only the accesses the circuit asks for: with $gp preset, every
+# lw and sw is inside DataMem, and the ALU results that reach dmem.addr on other
+# instructions do not count (re is 0) ...
+expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                     --set 'top.rf.r[$gp]=0x10010000' --strict
+# ... but without the preset, the first lw reads address 0: a runtime error
+expect 3      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
 expect 2 E010 -- check $CPU --lib core
 
 echo "== checks"

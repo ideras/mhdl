@@ -1,0 +1,182 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/memfile"
+	"github.com/ideras/mhdl/sim"
+)
+
+// memLoad is one --load PATH=FILE.
+type memLoad struct {
+	flag       string // "--load top.rf", for messages
+	path, file string
+}
+
+// memDump is one --dump PATH[@ADDR:COUNT][=FILE].
+type memDump struct {
+	flag        string // for messages
+	path        string
+	from        uint64 // with ranged, COUNT cells from the address from
+	count       int
+	ranged      bool
+	file        string // write the cells to this file instead of printing them
+	mem         builtin.Memory
+	first, size int // the cells to dump, found before the run
+}
+
+// parseDump reads PATH[@ADDR:COUNT][=FILE].
+func parseDump(val string) (memDump, error) {
+	d := memDump{flag: "--dump " + val}
+	spec, file, hasFile := strings.Cut(val, "=")
+	if hasFile && file == "" {
+		return d, fmt.Errorf("--dump %s: no file after '='", val)
+	}
+	d.file = file
+	path, rng, ranged := strings.Cut(spec, "@")
+	if strings.Contains(path, ":") {
+		return d, fmt.Errorf("--dump %s: value views such as ':asm' are not implemented yet", val)
+	}
+	if path == "" {
+		return d, fmt.Errorf("--dump needs PATH[@ADDR:COUNT][=FILE], such as --dump top.dmem@0x10010000:16; got '%s'", val)
+	}
+	d.path = path
+	if ranged {
+		from, count, err := parseRange(rng)
+		if err != nil {
+			return d, fmt.Errorf("--dump %s: %v", val, err)
+		}
+		d.from, d.count, d.ranged = from, count, true
+	}
+	return d, nil
+}
+
+// parseRange reads ADDR:COUNT.
+func parseRange(s string) (uint64, int, error) {
+	a, c, ok := strings.Cut(s, ":")
+	if !ok {
+		return 0, 0, fmt.Errorf("needs ADDR:COUNT, such as 0x10010000:16; got '%s'", s)
+	}
+	from, err := builtin.ParseUint(a)
+	if err != nil {
+		return 0, 0, fmt.Errorf("ADDR: %v", err)
+	}
+	n, err := builtin.ParseUint(c)
+	if err != nil || n == 0 || n > 1<<30 {
+		return 0, 0, fmt.Errorf("COUNT must be a number of cells from 1, got '%s'", c)
+	}
+	return from, int(n), nil
+}
+
+// load applies one --load.
+func load(sm *sim.Sim, ld memLoad, opt memfile.Options) error {
+	m, err := sm.FindMemory(ld.path)
+	if err != nil {
+		return fmt.Errorf("%s: %v", ld.flag, err)
+	}
+	lm, ok := m.(builtin.Loadable)
+	if !ok {
+		return fmt.Errorf("%s: '%s' cannot be loaded from outside the circuit", ld.flag, ld.path)
+	}
+	if err := memfile.Import(lm, ld.file, opt); err != nil {
+		return fmt.Errorf("%s: %v", ld.flag, err)
+	}
+	return nil
+}
+
+// prepare finds the memory and the cells of a dump, before the run, so that
+// a mistake in a --dump flag does not cost a whole run.
+func (d *memDump) prepare(sm *sim.Sim) error {
+	m, err := sm.FindMemory(d.path)
+	if err != nil {
+		return fmt.Errorf("%s: %v", d.flag, err)
+	}
+	l := m.Layout()
+	from, count := l.Base, 0
+	if d.ranged {
+		from, count = d.from, d.count
+	}
+	img, err := memfile.Snapshot(m, from, count)
+	if err != nil {
+		return fmt.Errorf("%s: %v", d.flag, err)
+	}
+	if d.file != "" {
+		if _, err := memfile.ForPath(d.file); err != nil {
+			return fmt.Errorf("%s: %v", d.flag, err)
+		}
+	}
+	d.mem = m
+	d.first, _ = l.Index(img[0].Addr)
+	d.size = len(img[0].Cells)
+	return nil
+}
+
+// write prints the dump as a table, or exports it to its file.
+func (d *memDump) write(w io.Writer, opt memfile.Options) error {
+	l := d.mem.Layout()
+	if d.file != "" {
+		if err := memfile.Export(d.mem, d.file, l.Addr(d.first), d.size, opt); err != nil {
+			return fmt.Errorf("%s: %v", d.flag, err)
+		}
+		return nil
+	}
+	fmt.Fprintln(w)
+	writeTable(w, d.path, d.mem, d.first, d.size)
+	return nil
+}
+
+// writeTable prints size cells of a memory from cell first: one row per
+// cell, with its address when addresses are not cell numbers, its label
+// (w[4]), its name when the memory names its cells, and its value.
+//
+//	top.dmem: 2 of 1024 cells of 32 bits
+//	0x10010000  w[0]  0x00000003
+//	0x10010004  w[1]  0x00000005
+func writeTable(w io.Writer, path string, m builtin.Memory, first, size int) {
+	l := m.Layout()
+	if l.Depth == 1 {
+		fmt.Fprintf(w, "%s: %s\n", path, sim.Format(m.Peek(0), l.Width))
+		return
+	}
+	if size == l.Depth {
+		fmt.Fprintf(w, "%s: %d cells of %d bits\n", path, l.Depth, l.Width)
+	} else {
+		fmt.Fprintf(w, "%s: %d of %d cells of %d bits\n", path, size, l.Depth, l.Width)
+	}
+	var rows [][]string
+	for i := first; i < first+size; i++ {
+		var r []string
+		if !l.Indexed() {
+			r = append(r, l.FormatAddr(l.Addr(i)))
+		}
+		r = append(r, fmt.Sprintf("%s[%d]", l.Cell, i))
+		if len(l.Names) > 0 {
+			name := ""
+			if i < len(l.Names) {
+				name = l.Names[i]
+			}
+			r = append(r, name)
+		}
+		rows = append(rows, append(r, sim.Format(m.Peek(i), l.Width)))
+	}
+	widths := make([]int, len(rows[0]))
+	for _, r := range rows {
+		for c, cell := range r {
+			widths[c] = max(widths[c], len(cell))
+		}
+	}
+	for _, r := range rows {
+		var b strings.Builder
+		for c, cell := range r {
+			if c == len(r)-1 {
+				b.WriteString(cell)
+			} else {
+				fmt.Fprintf(&b, "%-*s  ", widths[c], cell)
+			}
+		}
+		fmt.Fprintln(w, b.String())
+	}
+}

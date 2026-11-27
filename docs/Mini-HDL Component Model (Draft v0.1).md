@@ -17,9 +17,9 @@ Each built-in chip becomes a plain Go type that implements a few small interface
 | Draft v0.1 | Why it is MIPS-specific | In this design |
 | --- | --- | --- |
 | `RegFile`: register 0 reads 0 | `$zero` | An option of the generic register file; the `mips` library turns it on |
-| `--dump-regs` prints MIPS names; tests use `"$t2"` | Names are hard-coded in the tool | Names are data in the memory's `Layout`; any memory can have them |
+| Dumps print MIPS register names; tests use `"$t2"` | Names are hard-coded in the tool | Names are data in the memory's `Layout`; any memory can have them |
 | `InstrMem`, `DataMem`: 32-bit words, byte addresses, low two bits ignored | The MIPS memory model | Generic `ROM` and `RAM` with `DW`, `DEPTH`, `BASE`, `STRIDE`; `InstrMem` and `DataMem` are presets |
-| `--rom`, `--ram`, `regs`, `mem` mean "the only InstrMem / DataMem / RegFile" | The tool knows chip names | A role in the `Layout`; generic `--load`, `--dump` and `state` by path |
+| `--rom`, `--ram`, `regs`, `mem` mean "the only InstrMem / DataMem / RegFile" | The tool knows chip names | Removed: every memory is named by its path (`--load top.imem=...`, `--dump top.rf`, `state` by path) |
 | `top.rf.r[8]`, `top.dmem.w[4]` | Paths special-cased per chip | A cell label in the `Layout`; works for any memory |
 | Halt when "no register, memory word or PC" changes | The tool knows which chips hold state | `Tick` reports whether anything changed |
 | ALU operation codes | The textbook encoding | One ALU engine; the library supplies the op table |
@@ -87,7 +87,6 @@ type Loadable interface {
 
 // Layout describes a Memory to the tool.
 type Layout struct {
-	Role   string   // "rom", "ram", "regfile", "reg": what --rom, --ram and --dump-regs pick
 	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
 	Width  int      // bits per cell, 1 to 64
 	Depth  int      // number of cells
@@ -184,7 +183,7 @@ RegFile<N = 32, NREGS = 32>                        library mips
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
-  is   Clocked; Memory r[NREGS] of N bits, role regfile, named; Loadable
+  is   Clocked; Memory r[NREGS] of N bits, named; Loadable
 ```
 
 ### Pin timing
@@ -251,21 +250,28 @@ func (a *Array) Write(i, v uint64) (changed bool) {
 	return true
 }
 
-func (a *Array) ReadAddr(addr uint64) uint64   { return a.Read(a.index(addr)) }
-func (a *Array) WriteAddr(addr, v uint64) bool { return a.Write(a.index(addr), v) }
+// By address: Layout.Index maps an address to its cell and rejects one below
+// Base or past the end. WriteAddr is the same around Write.
+func (a *Array) ReadAddr(addr uint64) uint64 {
+	i, ok := a.layout.Index(addr)
+	if !ok {
+		a.outside("read", addr)
+		return 0
+	}
+	return a.cells[i]
+}
 
-// An address below Base wraps around to a huge index, so it is out of range
-// just like an address past the end.
-func (a *Array) index(addr uint64) uint64 { return (addr - a.layout.Base) / a.layout.Stride }
-
-func (a *Array) outside(op string, i uint64) {
+func (a *Array) outside(op string, addr uint64) {
 	if a.env.Strict() {
-		a.env.Fault("%s at 0x%08x is outside %s", op, a.layout.Base+i*a.layout.Stride, a.env.Path())
+		a.env.Fault("%s at address %s is outside %s (%s)",
+			op, a.layout.FormatAddr(addr), a.env.Path(), a.layout.Bounds())
 	}
 }
 ```
 
 Out-of-range reads return 0 and out-of-range writes are ignored, as in the draft. Under `--strict` they become a fault. That policy now lives in one place, not in every memory.
+
+Which accesses count is the chip's choice, made by whether it calls `Read` at all. A `RAM` reads only while its read enable `re` is 1, so under `--strict` only the reads the circuit asks for can fault: a `lw` outside `DataMem` does, but the ALU results that reach `dmem.addr` on every other instruction do not. A `ROM` and a `RegFile` read on every cycle, so a PC past the program, or a register number past `NREGS`, is a fault.
 
 ## Examples
 
@@ -311,7 +317,7 @@ var Reg = &builtin.Spec{
 type reg struct{ *state.Array }
 
 func newReg(p builtin.Params, env builtin.Env) (builtin.Component, error) {
-	a, err := state.New(builtin.Layout{Role: "reg", Width: p.Int("N"), Depth: 1, Stride: 1}, env, p.U64("INIT"))
+	a, err := state.New(builtin.Layout{Width: p.Int("N"), Depth: 1, Stride: 1}, env, p.U64("INIT"))
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +359,7 @@ type regFile struct {
 }
 
 func NewRegFile(n, nregs int, opt RegFileOptions, env builtin.Env) (builtin.Component, error) {
-	l := builtin.Layout{Role: "regfile", Cell: "r", Width: n, Depth: nregs, Stride: 1, Names: opt.Names}
+	l := builtin.Layout{Cell: "r", Width: n, Depth: nregs, Stride: 1, Names: opt.Names}
 	a, err := state.New(l, env, 0)
 	if err != nil {
 		return nil, err
@@ -410,27 +416,33 @@ var RegNames = []string{"$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3"
 
 ```go
 // lib/core
-type rom struct{ *state.Array } // in: addr          out: rd
-type ram struct{ *state.Array } // in: addr, wd, we  out: rd   (wd and we are AtEdge)
+type rom struct{ *state.Array } // in: addr              out: rd
+type ram struct{ *state.Array } // in: addr, re, wd, we  out: rd   (wd and we are AtEdge)
 
 func (m *rom) Eval(in, out []uint64) { out[0] = m.ReadAddr(in[0]) }
-func (m *ram) Eval(in, out []uint64) { out[0] = m.ReadAddr(in[0]) }
+
+func (m *ram) Eval(in, out []uint64) {
+	out[0] = 0
+	if in[1] != 0 { // re: rd is 0 unless the circuit asks for a read
+		out[0] = m.ReadAddr(in[0])
+	}
+}
 
 func (m *ram) Tick(in []uint64) bool {
-	if in[2] == 0 {
+	if in[3] == 0 { // we
 		return false
 	}
-	return m.WriteAddr(in[0], in[1])
+	return m.WriteAddr(in[0], in[2])
 }
 
 // lib/mips
 var InstrMem = &builtin.Spec{
 	Name:   "InstrMem",
-	Doc:    "instruction memory: 32-bit words at byte addresses; loaded with --rom",
+	Doc:    "instruction memory: 32-bit words at byte addresses; loaded from a program file",
 	Params: []builtin.Param{builtin.P("DEPTH", 1024), builtin.P("BASE", 0)},
 	Pins:   []builtin.Pin{builtin.In("addr", "32"), builtin.Out("instr", "32")},
 	New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
-		return core.NewROM(builtin.Layout{Role: "rom", Cell: "w", Width: 32,
+		return core.NewROM(builtin.Layout{Cell: "w", Width: 32,
 			Depth: p.Int("DEPTH"), Base: p.U64("BASE"), Stride: 4}, env)
 	},
 }
@@ -508,9 +520,14 @@ func Import(dst builtin.Loadable, path string, opt Options) error
 
 // Export writes count cells of src starting at address from; count 0 means all.
 func Export(src builtin.Memory, path string, from uint64, count int, opt Options) error
+
+// The two halves of Import and Export, without files: dumps and the
+// conformance suite use them.
+func Load(dst builtin.Loadable, img Image) error                       // check every cell, then poke
+func Snapshot(src builtin.Memory, from uint64, count int) (Image, error) // read cells into an image
 ```
 
-Because the format follows the cell width, `.hex` is no longer tied to 32-bit words. An 8-bit `RAM` reads one byte per line. A `RegFile` file holds one register per line, in order from `$zero`, or with `@8` to start at `$t0`.
+Because the format follows the cell width, `.hex` is no longer tied to 32-bit words. An 8-bit `RAM` reads one byte per line. A `RegFile` file holds one register per line, in order from `$zero`, or with `@8` to start at `$t0`. The language spec has the rules of each format. In short: a `.hex` value is always hex, an `@` address is a number as elsewhere in the tool, and every error names its line.
 
 ## How the simulator uses the interfaces
 
@@ -556,24 +573,24 @@ A fault reported through `Env.Fault` is checked after (a) and after (c), and it 
 
 ## Command line and test specs
 
-Each generic form works on any memory, by path. The draft's flags stay as shortcuts that pick the only memory with a given role.
+Each form works on any memory, by its path. The draft's shortcuts for "the only instruction memory" and the like (`--rom`, `--ram`, `--dump-regs`, `--dump-mem`, and `rom`, `ram`, `regs`, `mem` in test specs) are gone. They saved typing, but a spec still had to fix the labels for `init` and for the signals it checks, so one way to name a memory is simpler.
 
-| Generic form | Shortcut kept from the draft |
+| Form | Example |
 | --- | --- |
-| `--load PATH=FILE` | `--rom FILE` (role `rom`), `--ram FILE` (role `ram`) |
-| `--dump PATH[@ADDR:COUNT][=FILE]` | `--dump-regs` (role `regfile`), `--dump-mem ADDR:COUNT` (role `ram`) |
-| `--set PATH=V`, `--set 'PATH.r[$sp]=V'` | — |
-| `--watch PATH[:VIEW]` | — |
+| `--load PATH=FILE` | `--load top.imem=prog.hex` |
+| `--dump PATH[@ADDR:COUNT][=FILE]` | `--dump top.rf`, `--dump top.dmem@0x10010000:16` |
+| `--set PATH=V`, `--set 'PATH.r[$sp]=V'` | `--set top.pcReg=0x00400100` |
+| `--watch PATH[:VIEW]` | `--watch top.inst:asm` |
 
-If a shortcut matches no memory or several, it is a usage error (exit code 4) that lists the candidates, for example: `--ram is ambiguous: top.dmem and top.vram have role ram; use --load top.dmem=FILE`. Without `=FILE`, `--dump` prints a table with cell names, and a view such as `--dump top.imem:asm` adds disassembly.
+A path that matches no memory is a usage error (exit code 4) that lists the memories with their chips, for example: `'top.nothing' is not a memory of Cpu (its memories: top.pcReg (Reg), top.imem (InstrMem), top.rf (RegFile), top.dmem (DataMem))`. Without `=FILE`, `--dump` prints a table with cell names, and a view such as `--dump top.imem:asm` adds disassembly.
 
 ```
-mhdl run cpu.hdl std/mips.hdl --top Cpu --rom prog.hex \
+mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex \
     --load top.rf=init-regs.hex --dump top.rf=final-regs.hex \
     --dump top.dmem@0x10010000:16 --watch top.inst:asm --table
 ```
 
-In a test spec, `load`, `init` and `expect.state` are keyed by path. `rom`, `ram`, `regs` and `mem` keep working as role shortcuts. `init` makes it possible to test a student's function with arguments in registers:
+In a test spec, `load`, `init` and `expect.state` are keyed by path too. `init` makes it possible to test a student's function with arguments in registers:
 
 ```json
 {
@@ -607,7 +624,7 @@ func TestLibraries(t *testing.T) { testkit.Check(t, core.Library, mips.Library) 
 3. `Eval` ignores `AtEdge` inputs: randomizing them leaves the outputs unchanged. This is what keeps the scheduler honest.
 4. `Eval` changes no state (`Peek` before and after).
 5. The `changed` result of `Tick` matches the `Peek` difference, and every changed cell was reported through `Env.Wrote`.
-6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable.
+6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable. A cell may be hardwired, as register 0 of a MIPS register file is: then it must ignore every `Poke`, and some other cell must take them.
 7. Every `Loadable` round-trips through every `memfile` format.
 
 ## Alternatives considered
@@ -624,8 +641,8 @@ These changes are now part of the language spec.
 1. **Lexical structure.** Add `clog2(x)` to the compile-time expressions. The draft already uses it for `ALU` and `RegFile` pin widths but never defines it.
 2. **Built-in chips.** Split the section into the `core` and `mips` libraries, add `ROM` and `RAM`. Each pin table gets a "sampled at the edge" mark.
 3. **Simulation semantics, step 3.** Order chips over combinational pins only, and define E040 as a loop through combinational pins.
-4. **Probes, tracing and memory loading.** Use `--load`, `--dump`, `--set` and `--watch` on any memory path, with views (`:asm`) and the new `--changes`. `--rom`, `--ram`, `--dump-regs` and `--dump-mem` become role shortcuts. Add `--lib`.
-5. **Test specs.** Add `load`, `init` and `expect.state` keyed by path. `rom`, `ram`, `regs` and `mem` become shortcuts.
+4. **Probes, tracing and memory loading.** Use `--load`, `--dump`, `--set` and `--watch` on any memory path, with views (`:asm`) and the new `--changes`. The draft's `--rom`, `--ram`, `--dump-regs` and `--dump-mem` give way to paths. Add `--lib`.
+5. **Test specs.** Add `load`, `init` and `expect.state` keyed by path, in place of the draft's `rom`, `ram`, `regs` and `mem`.
 6. **Running untrusted submissions.** Add a total storage budget (`Env.Reserve`) to the E051 limits, so a huge `DEPTH` cannot exhaust the exam machine.
 7. **Go package layout.** Add `builtin`, `builtin/state`, `builtin/testkit`, `lib/core`, `lib/mips` and `memfile`, and replace the single `builtin` package.
 
@@ -635,3 +652,5 @@ These changes are now part of the language spec.
 - `Reg` and `DFF` are one-cell memories, which is what makes `--set top.pcReg=...` and state checks on registers work.
 - In paths, brackets are cell indices (`top.dmem.w[4]`). In `@` ranges and test-spec keys, numbers are addresses (`0x10010000`). For a register file the two are the same.
 - Each chip has at most one memory. A chip with two arrays, such as a cache with tags and data, would need a later extension.
+- A chip decides which of its accesses `--strict` checks, by whether it reads at all: `RAM` and `DataMem` read only while `re` is 1.
+- Memories are named only by their path. A `Layout` has no role, and there are no shortcuts such as `--rom`.

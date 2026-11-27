@@ -282,16 +282,20 @@ The tool ships 24 built-in chips implemented in Go, in two libraries: 20 generic
 | `DFF` | `N=1` | `d[N]`† | `q[N]` | `q` shows the value `d` had at the last clock edge; starts at 0 |
 | `Reg` | `N=32`, `INIT=0` | `d[N]`†, `we`† | `q[N]` | Loads `d` at the edge when `we` is 1; starts at `INIT` (use it for the PC) |
 | `ROM` | `AW=32`, `DW=32`, `DEPTH=1024`, `BASE=0`, `STRIDE=1` | `addr[AW]` | `rd[DW]` | Read-only to the circuit: `rd` is the cell at `addr`. The contents come from a file or a test |
-| `RAM` | same as `ROM` | `addr[AW]`, `wd[DW]`†, `we`† | `rd[DW]` | Combinational read. A write lands at the clock edge, so a read in the same cycle sees the old value |
+| `RAM` | same as `ROM` | `addr[AW]`, `re`, `wd[DW]`†, `we`† | `rd[DW]` | Combinational read while the read enable `re` is 1; `rd` is 0 while it is 0. A write lands at the clock edge when `we` is 1, so a read in the same cycle sees the old value |
+
+`addr` must reach every cell: the last cell's address, `BASE + (DEPTH - 1) * STRIDE`, must fit in `AW` bits (E050). `RAM<AW = 8, DEPTH = 1024>` is an error, not a memory with 768 cells nobody can read.
 
 **`mips`: course chips**
 
 | Chip | Generics | Inputs | Outputs | Behavior |
 | --- | --- | --- | --- | --- |
 | `InstrMem` | `DEPTH=1024`, `BASE=0` | `addr[32]` | `instr[32]` | A `ROM` of 32-bit words at byte addresses (`STRIDE` 4). Loaded from a program file |
-| `DataMem` | `DEPTH=1024`, `BASE=0` | `addr[32]`, `wd[32]`†, `we`† | `rd[32]` | A `RAM` with the same addressing as `InstrMem`; word access only in v0.1 |
+| `DataMem` | `DEPTH=1024`, `BASE=0` | `addr[32]`, `re`, `wd[32]`†, `we`† | `rd[32]` | A `RAM` with the same addressing as `InstrMem`, read while `re` is 1; word access only in v0.1 |
 | `RegFile` | `N=32`, `NREGS=32` | `ra1`, `ra2`, `wa`† (each `clog2(NREGS)` bits), `wd[N]`†, `we`† | `rd1[N]`, `rd2[N]` | Reads are combinational. A write lands at the clock edge, so a read in the same cycle sees the old value. Register 0 always reads 0 and ignores writes. Registers are named `$zero` to `$ra` |
-| `ALU` | `N=32` | `a[N]`, `b[N]`, `shamt[clog2(N)]`, `op[4]` | `y[N]`, `zero` | See the ALU table; `zero` is 1 when `y == 0` |
+| `ALU` | `N=32` (2 to 64) | `a[N]`, `b[N]`, `shamt[clog2(N)]`, `op[4]` | `y[N]`, `zero` | See the ALU table; `zero` is 1 when `y == 0` |
+
+`InstrMem` and `DataMem` hold words, so their `BASE` must be a multiple of 4, and their last word must fit in 32-bit addresses (E050).
 
 **ALU operation codes.** This table is the `mips` library's encoding; the ALU engine itself is generic. The six codes marked \* match the textbook ALU-control encoding, so existing course material still applies. Shifts operate on `b`, the way MIPS `sll rd, rt, shamt` does.
 
@@ -310,18 +314,20 @@ The tool ships 24 built-in chips implemented in Go, in two libraries: 20 generic
 | `1100`\* | NOR | `~(a \| b)` |
 | others | reserved | 0 |
 
-**Memories.** Every chip that holds state is also a memory the tool can see: an array of cells with a width, a depth, a base address, a stride and a role.
+**Memories.** Every chip that holds state is also a memory the tool can see: an array of cells with a width, a depth, a base address and a stride.
 
-| Chips | Cells | Address of cell `i` | Role |
-| --- | --- | --- | --- |
-| `ROM`, `RAM` | `w[i]`, `DW` bits | `BASE + i * STRIDE` | `rom`, `ram` |
-| `InstrMem`, `DataMem` | `w[i]`, 32 bits | `BASE + 4 * i`, a byte address | `rom`, `ram` |
-| `RegFile` | `r[i]`, `N` bits, named `$zero` to `$ra` | `i`, the register number | `regfile` |
-| `Reg`, `DFF` | one cell of `N` bits | 0 | `reg` |
+| Chips | Cells | Address of cell `i` |
+| --- | --- | --- |
+| `ROM`, `RAM` | `w[i]`, `DW` bits | `BASE + i * STRIDE` |
+| `InstrMem`, `DataMem` | `w[i]`, 32 bits | `BASE + 4 * i`, a byte address |
+| `RegFile` | `r[i]`, `N` bits, named `$zero` to `$ra` | `i`, the register number |
+| `Reg`, `DFF` | one cell of `N` bits | 0 |
 
-- A read or write uses the cell `(addr - BASE) / STRIDE`, so `InstrMem` and `DataMem` ignore the low two address bits. An address outside the memory reads as 0 and a write there is ignored; with `--strict` it is a runtime error instead (exit code 3).
+- A read or write uses the cell `(addr - BASE) / STRIDE`, so `InstrMem` and `DataMem` ignore the low two address bits.
+- An access outside the memory reads as 0, and a write there is ignored. With `--strict`, every access the circuit asks for must be inside the memory, or the run stops with a runtime error (exit code 3): a read of a `ROM`, `InstrMem` or `RegFile`, a read of a `RAM` or `DataMem` while `re` is 1, and a write while `we` is 1.
+- So in the worked example, a `lw` from an address outside `DataMem` stops the run, but the ALU results that reach `dmem.addr` on every other instruction do not count, because `re` is 0. A PC that runs past the program stops it at `InstrMem`. A `RegFile` whose read addresses can name a register it does not have (only when `NREGS` is not a power of two) is a misconfigured circuit, and `--strict` reports it at the first such read.
 - The tool can load, set, dump, watch and check any memory by its path, whatever chip it is (see Probes, tracing and memory loading). A `ROM` is read-only only to the circuit: the tool loads it like any other memory.
-- Roles are used only by shortcuts, such as the `--rom` flag and the test-spec key `regs`, which pick the only memory with that role.
+- A memory is always named by its path, on the command line and in test specs alike: `top.imem`, `top.rf`. There are no shortcuts such as "the only instruction memory", so a test spec fixes the labels of the memories it uses, as it fixes the names of the signals it checks.
 
 **Reference chips written in MHDL** (optional, in `std/`): `std/core.hdl` has `HalfAdder` and `FullAdder`, and `std/mips.hdl` has `ALUControl` and `MipsControl` (decodes `op` and `funct` into the control signals and the 4-bit ALU code). An instructor can leave `MipsControl` out so students write their own.
 
@@ -366,9 +372,7 @@ Any signal can be observed without changing the design, and memories are loaded 
 | `--table` | Text table, one row per cycle, values in hex. Without it, `mhdl run` prints only the last row |
 | `--json` | One JSON document at the end, with the final state and, when `--table` or `--watch` is also given, every sampled row |
 | `--changes` | One line per memory cell the circuit changes, for example `cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f` |
-| `--dump PATH[@ADDR:COUNT][=FILE]` | Final cells of any memory: a table with cell names or, with `=FILE`, a file in any memory format. `@ADDR:COUNT` limits it to `COUNT` cells from address `ADDR` |
-| `--dump-regs` | Shortcut: `--dump` of the only memory with role `regfile` (the `RegFile`, with MIPS register names) |
-| `--dump-mem ADDR:COUNT` | Shortcut: `--dump` of the only memory with role `ram`, for example `0x10010000:16` |
+| `--dump PATH[@ADDR:COUNT][=FILE]` | Final cells of any memory: a table with cell names or, with `=FILE`, a file in any memory format. `@ADDR:COUNT` limits it to `COUNT` cells from address `ADDR`. Dumps come after the run stops, whatever stopped it, a runtime error included |
 
 Samples are taken at step (b) of the cycle (after settling, before the clock edge), so a row shows what the datapath is doing during that instruction.
 
@@ -379,17 +383,29 @@ cycle  pc          inst        aluY        regWrite
 2      0x00400008  0x01095020  0x0000000f  1          # add  $t2, $t0, $t1
 ```
 
+A dump table has one row per cell: its address when addresses are not cell numbers, its label, its name when the memory names its cells, and its value.
+
+```
+top.rf: 32 cells of 32 bits             top.dmem: 6 of 1024 cells of 32 bits
+r[0]   $zero  0x00000000                0x10010000  w[0]  0x00000003
+r[1]   $at    0x00000000                0x10010004  w[1]  0x00000005
+r[2]   $v0    0x0000000c                ...
+```
+
 **Views.** A path in `--watch` or `--dump` can end in a view that sets how values print: `:hex` (the default), `:dec`, `:signed`, or a view from a library, such as `:asm` from `mips`. `--watch top.inst:asm` prints the disassembly, as in the comments of the table above.
 
 **Loading, setting and exporting memory**
 
-- `--load PATH=FILE` loads any memory: `--load top.imem=prog.hex`, `--load top.rf=regs.hex`. `--rom FILE` and `--ram FILE` are shortcuts for the only memory with role `rom` or `ram`.
+- `--load PATH=FILE` loads any memory: `--load top.imem=prog.hex`, `--load top.rf=regs.hex`.
 - `--set NAME=VALUE` sets a top input or a memory cell. An input (`--set digit=0xA`) holds the value for the whole run. A cell (`--set 'top.rf.r[$sp]=0x7fffeffc'`, `--set top.pcReg=0x00400100`) is set after loading and before the first cycle, and the circuit may change it later.
 - `--dump PATH=FILE` exports a memory at the end of the run, in the same formats: `--dump top.rf=final-regs.hex`.
-- The format follows the extension. `.hex` is text with one cell per line, as wide as the memory's cells (32 bits for `InstrMem`, `DataMem` and `RegFile`), with optional `0x`, `_` separators, `//` and `#` comments. A line `@0x00400000` sets the address of the next cell: a byte address for `InstrMem` and `DataMem`, a register number for `RegFile`. `.bin` is raw bytes, each cell in whole bytes, read as `--endian little` (default) or `--endian big`.
-- A file without `@` lines fills the memory from its `BASE`. A cell outside the memory and a value wider than the memory's cells are errors (exit code 4), not silently dropped or cut, and a file with an error changes nothing.
-- A name in `--load`, `--set` or `--dump` that matches nothing is a usage error (exit code 4), and so is a shortcut that matches no memory or several. The message lists the candidates.
-- A MIPS assembler that can dump its output as hex text feeds `--rom` directly.
+- The format follows the extension. `.hex` is text with one cell per line, as wide as the memory's cells (32 bits for `InstrMem`, `DataMem` and `RegFile`), with `_` separators, `//` and `#` comments. Values are always hex, with or without `0x` (MARS writes none), so `10` is sixteen.
+- A line `@ADDR` sets the address of the next cell: a byte address for `InstrMem` and `DataMem` (`@0x10010000`), a register number for `RegFile` (`@28`). `ADDR` is a number as the tool reads it everywhere else: decimal, or hex with `0x`. So `@00400000` is the decimal 400000, which is outside `InstrMem`, an error rather than a silent load.
+- `.bin` is raw bytes, each cell in whole bytes (4 for a 32-bit cell, 1 for a 7-bit one), read as `--endian little` (default) or `--endian big`, on `mhdl run` and `mhdl test`. It has no addresses, so it loads at `BASE`, and its length must be a whole number of cells.
+- A file without `@` lines fills the memory from its `BASE`. A cell outside the memory, an address between two cells, a value wider than the memory's cells, a cell given twice and two values on one line are errors (exit code 4) that name the line, not silently dropped or cut, and a file with an error changes nothing.
+- An export writes values with as many hex digits as a cell needs, an `@` line when it does not start at `BASE`, and each cell's name as a comment (`0x0000000f    # $t0`), so it loads back unchanged.
+- A name in `--load`, `--set` or `--dump` that matches nothing is a usage error (exit code 4). The message lists the memories of the design with their chips: `top.imem (InstrMem), top.rf (RegFile), ...`.
+- A MIPS assembler that can dump its output as hex text feeds `--load top.imem=...` directly.
 
 ## Test specs and command line
 
@@ -402,9 +418,9 @@ The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports
 | `mhdl test [files...] --spec spec.json [--json]` | Run a test spec, with the spec's own `files`, and report results |
 | `mhdl chips [name]` | List built-in chips with their library, generics, pins (marking those sampled at the edge) and memory layout |
 
-All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`.
+All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0.
 
@@ -440,7 +456,6 @@ All files named on the command line form one design, and chip names are global. 
 
 - `load` loads memories by path, like `--load`. `init` sets cells after loading and before the first cycle, like `--set`. `expect.state` checks the final cells of any memory by path.
 - Inside a memory, a key is a cell name (`$v0`) or a number read as an address (`0x10010000`; for a register file, the register number).
-- `rom`, `ram`, `expect.regs` and `expect.mem` remain as shortcuts by role: `"rom": "prog.hex"` loads the only `rom` memory, and `"regs": { "$t2": 15 }` checks the only `regfile`.
 
 **Keys for both kinds.**
 
@@ -476,7 +491,7 @@ Compile errors appear in `errors` as `{ "code", "file", "line", "col", "message"
 | 1 | One or more tests failed |
 | 2 | Compile error: syntax, elaboration or check failed |
 | 3 | Runtime error: cycle ceiling reached, `--strict` memory violation, or timeout |
-| 4 | Usage or I/O error: bad flag, missing file, unknown or ambiguous memory path |
+| 4 | Usage or I/O error: bad flag, missing file, bad memory file, unknown memory path |
 
 **Use from Go.** The command is a thin wrapper over a Go package, so the exam platform can import the same test runner and get the same result structure without starting a process. It can also register its own chip library, for example for a lab-specific device. The module path is `github.com/ideras/mhdl`.
 
@@ -541,8 +556,8 @@ chip Cpu {
              rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
         MipsControl ctl(op <- op, funct <- funct,
                         regDst -> regDst, aluSrc -> aluSrc, memToReg -> memToReg,
-                        regWrite -> regWrite, memWrite -> memWrite, branch -> branch,
-                        aluCtl -> aluCtl);
+                        regWrite -> regWrite, memRead -> memRead, memWrite -> memWrite,
+                        branch -> branch, aluCtl -> aluCtl);
         Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
         RegFile<32, 32> rf(ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
                            rd1 -> rd1, rd2 -> rd2);
@@ -553,7 +568,8 @@ chip Cpu {
         ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
 
         // ---- memory and write-back ----
-        DataMem<1024, 0x10010000> dmem(addr <- aluY, wd <- rd2, we <- memWrite, rd -> memData);
+        DataMem<1024, 0x10010000> dmem(addr <- aluY, re <- memRead, wd <- rd2, we <- memWrite,
+                                       rd -> memData);
         Mux<32>                   wbMux(a <- aluY, b <- memData, sel <- memToReg, y -> wb);
 
         // ---- next PC ----
@@ -567,12 +583,12 @@ chip Cpu {
 }
 ```
 
-`MipsControl` takes `op[6]` and `funct[6]` and returns `regDst`, `aluSrc`, `memToReg`, `regWrite`, `memWrite`, `branch` and the 4-bit `aluCtl`. In class, students write it themselves from `Decoder`, gates and `Mux` chips, and the instructor's `--allow` list keeps the rest of the datapath fixed.
+`MipsControl` takes `op[6]` and `funct[6]` and returns `regDst`, `aluSrc`, `memToReg`, `regWrite`, `memRead`, `memWrite`, `branch` and the 4-bit `aluCtl`, the control signals of the textbook datapath. `memRead` is 1 only for `lw`. In class, students write it themselves from `Decoder`, gates and `Mux` chips, and the instructor's `--allow` list keeps the rest of the datapath fixed.
 
 **Reaching data memory.** The datapath has no `lui`, so a program cannot build a `DataMem` address such as `0x10010000` by itself. Every test presets `$gp` with the base of `DataMem`, and the program addresses data relative to it (`lw $t0, 0($gp)`). A test spec does this with `"init": { "top.rf": { "$gp": "0x10010000" } }`, the command line with `--set 'top.rf.r[$gp]=0x10010000'`, and a register-file image with an `@28` line.
 
 ```
-mhdl run cpu.hdl std/mips.hdl --top Cpu --rom prog.hex --set 'top.rf.r[$gp]=0x10010000' --table --dump-regs
+mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex --set 'top.rf.r[$gp]=0x10010000' --table --dump top.rf
 mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 ```
 
@@ -580,7 +596,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes twenty choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes twenty-three choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -604,6 +620,9 @@ This draft makes twenty choices on your behalf, and each is easy to reverse befo
 - There is no `Split` or `Merge`: a wire list of slices names the fields of a bus, and concatenation joins values. Concatenation and repetition are values only and cannot be driven.
 - A wire is driven in its declaration with an arrow, `wire s <- v;`, never with `=`, which always binds compile-time values.
 - Paths in a spec may use `..` and `-I` directories, but must stay inside the spec's directory, the current directory or an `-I` directory.
+- `RAM` and `DataMem` have a read enable `re`, as in the textbook datapath (MemRead): `rd` is 0 while it is 0, and `--strict` checks only the accesses the circuit asks for. `MipsControl` drives it with `memRead`.
+- In a `.hex` file, values are always hex (`0x` optional, as MARS writes them), but `@` addresses are numbers as everywhere else in the tool: decimal (`@28`) or hex with `0x`.
+- Memories are named only by their path (`--load top.imem=prog.hex`, `"state": { "top.rf": ... }`). There are no shortcuts by kind of memory (`--rom`, `--dump-regs`, `"regs"`): they saved typing, but a spec still had to fix the labels for `init` and the signals it checks.
 
 **Open questions**
 

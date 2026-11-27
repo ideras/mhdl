@@ -8,16 +8,19 @@
 // checks that the spec is well formed; that Eval writes every output, is
 // deterministic, ignores inputs sampled at the edge and changes no state;
 // that Tick reports exactly the changes it makes, through its result and
-// through Env.Wrote; and that Poke and Peek agree.
+// through Env.Wrote; that Poke and Peek agree; and that every memory the tool
+// can load round-trips through every memfile format.
 package testkit
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand"
 	"slices"
 	"testing"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/memfile"
 )
 
 // Check runs the contracts against every chip of every library.
@@ -127,7 +130,7 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 		}
 	}
 
-	for trial := range 25 {
+	for range 25 {
 		in := randomValues(rng, inW)
 		before := peekAll(mem)
 		out1 := run(c, in, len(outW), 0x5555555555555555, outW)
@@ -167,13 +170,80 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 				}
 			}
 		}
-		if l, ok := c.(builtin.Loadable); ok && trial%5 == 0 {
-			layout := l.Layout()
-			i := rng.Intn(layout.Depth)
-			v := rng.Uint64()
-			l.Poke(i, v)
-			if got := l.Peek(i); got != v&builtin.Mask(layout.Width) {
-				return fmt.Errorf("%s: Poke(%d, %#x) then Peek gives %#x", name, i, v, got)
+	}
+	if l, ok := c.(builtin.Loadable); ok {
+		if err := checkPoke(name, l, rng); err != nil {
+			return err
+		}
+		if err := checkRoundTrip(name, l, rng); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPoke checks that Peek returns what Poke stored, masked to the cell
+// width. A cell may be hardwired, as register 0 of a MIPS register file is,
+// but then it must ignore every Poke, and some other cell must take them.
+func checkPoke(name string, l builtin.Loadable, rng *rand.Rand) error {
+	layout := l.Layout()
+	mask := builtin.Mask(layout.Width)
+	took := false
+	for _, i := range []int{0, layout.Depth - 1, rng.Intn(layout.Depth), rng.Intn(layout.Depth)} {
+		before := l.Peek(i)
+		v := rng.Uint64()
+		if v&mask == before {
+			v ^= 1
+		}
+		l.Poke(i, v)
+		switch got := l.Peek(i); got {
+		case v & mask:
+			took = true
+		case before: // a hardwired cell: another value must not change it either
+			if l.Poke(i, ^v); l.Peek(i) != before {
+				return fmt.Errorf("%s: cell %d ignored one Poke but not another", name, i)
+			}
+		default:
+			return fmt.Errorf("%s: Poke(%d, %#x) then Peek gives %#x", name, i, v, got)
+		}
+	}
+	if !took {
+		return fmt.Errorf("%s: Poke changes no cell", name)
+	}
+	return nil
+}
+
+// checkRoundTrip checks that every cell survives an export and an import in
+// every memfile format, in both byte orders.
+func checkRoundTrip(name string, l builtin.Loadable, rng *rand.Rand) error {
+	layout := l.Layout()
+	for i := range layout.Depth {
+		l.Poke(i, rng.Uint64())
+	}
+	want := peekAll(l)
+	img, err := memfile.Snapshot(l, layout.Base, 0)
+	if err != nil {
+		return fmt.Errorf("%s: Snapshot: %v", name, err)
+	}
+	for _, ext := range memfile.Extensions() {
+		f, _ := memfile.ForPath("x" + ext)
+		for _, opt := range []memfile.Options{{}, {BigEndian: true}} {
+			var buf bytes.Buffer
+			if err := f.Encode(&buf, img, layout, opt); err != nil {
+				return fmt.Errorf("%s: %s Encode: %v", name, ext, err)
+			}
+			back, err := f.Decode(&buf, layout, opt)
+			if err != nil {
+				return fmt.Errorf("%s: %s Decode of its own Encode: %v", name, ext, err)
+			}
+			for i := range layout.Depth {
+				l.Poke(i, 0)
+			}
+			if err := memfile.Load(l, back); err != nil {
+				return fmt.Errorf("%s: %s Load: %v", name, ext, err)
+			}
+			if got := peekAll(l); !slices.Equal(got, want) {
+				return fmt.Errorf("%s: the cells changed in a %s round trip", name, ext)
 			}
 		}
 	}
@@ -236,7 +306,7 @@ type Env struct {
 func (e *Env) Path() string { return e.Name }
 func (e *Env) Strict() bool { return true }
 func (e *Env) Reserve(cells int) error {
-	if e.Cells+cells > 1<<22 {
+	if cells < 0 || cells > 1<<22-e.Cells {
 		return fmt.Errorf("memories need more than 4,194,304 cells")
 	}
 	e.Cells += cells

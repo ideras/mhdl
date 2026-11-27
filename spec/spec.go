@@ -13,12 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/elab"
+	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 )
 
@@ -37,12 +37,11 @@ type File struct {
 	AllowCycleLimit bool                       `json:"allowCycleLimit"`
 	Init            map[string]json.RawMessage `json:"init"`
 	Load            map[string]string          `json:"load"`
-	ROM             string                     `json:"rom"`
-	RAM             string                     `json:"ram"`
 	Expect          *Expect                    `json:"expect"`
 
-	Dir      string   `json:"-"` // the spec's directory
-	Includes []string `json:"-"` // the -I directories
+	Dir        string          `json:"-"` // the spec's directory
+	Includes   []string        `json:"-"` // the -I directories
+	MemOptions memfile.Options `json:"-"` // how to read memory files (--endian)
 }
 
 // Vector is one step of a chip test.
@@ -57,8 +56,6 @@ type Vector struct {
 type Expect struct {
 	Signals map[string]Value           `json:"signals"`
 	State   map[string]json.RawMessage `json:"state"`
-	Regs    map[string]Value           `json:"regs"`
-	Mem     map[string]Value           `json:"mem"`
 }
 
 // Value is a number in a spec: a JSON number, or a string in decimal, hex
@@ -196,8 +193,8 @@ func (e *RuntimeError) Error() string { return e.Msg }
 
 // Run runs the spec on a freshly built simulation.
 func Run(f *File, s *sim.Sim) (*Result, error) {
-	if len(f.Load) > 0 || f.ROM != "" || f.RAM != "" {
-		return nil, specErr("\"load\", \"rom\" and \"ram\" are not supported yet (memory files come in step 2)")
+	if err := loadMemories(f, s); err != nil {
+		return nil, err
 	}
 	if err := initState(f, s); err != nil {
 		return nil, err
@@ -285,23 +282,8 @@ func runRun(f *File, s *sim.Sim) ([]Case, error) {
 			return nil, err
 		}
 		merge(&c, sc)
-		state := map[string]json.RawMessage{}
-		for k, v := range f.Expect.State {
-			state[k] = v
-		}
-		for role, vals := range map[string]map[string]Value{"regfile": f.Expect.Regs, "ram": f.Expect.Mem} {
-			if len(vals) == 0 {
-				continue
-			}
-			path, err := byRole(s, role)
-			if err != nil {
-				return nil, err
-			}
-			raw, _ := json.Marshal(valuesToRaw(vals))
-			state[path] = raw
-		}
-		for _, path := range sortedKeys(state) {
-			mc, err := compareMemory(s, path, state[path])
+		for _, path := range sortedKeys(f.Expect.State) {
+			mc, err := compareMemory(s, path, f.Expect.State[path])
 			if err != nil {
 				return nil, err
 			}
@@ -366,15 +348,42 @@ func cellValues(path string, m builtin.Memory, raw json.RawMessage) (map[string]
 }
 
 func memory(s *sim.Sim, path string) (builtin.Memory, error) {
-	m, ok := s.Memory(path)
-	if !ok {
-		paths := strings.Join(s.Memories(), ", ")
-		if paths == "" {
-			paths = "none"
-		}
-		return nil, specErr("'%s' is not a memory of %s (its memories: %s)", path, s.Netlist().Top, paths)
+	m, err := s.FindMemory(path)
+	if err != nil {
+		return nil, specErr("%v", err)
 	}
 	return m, nil
+}
+
+// loadMemories applies "load", before "init". Every file is found with
+// File.Path, so it must be inside the allowed directories.
+func loadMemories(f *File, s *sim.Sim) error {
+	for _, path := range sortedKeys(f.Load) {
+		if err := loadFile(f, s, path, f.Load[path]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadFile(f *File, s *sim.Sim, path, file string) error {
+	what := fmt.Sprintf("load '%s'", path)
+	m, err := memory(s, path)
+	if err != nil {
+		return err
+	}
+	lm, ok := m.(builtin.Loadable)
+	if !ok {
+		return specErr("%s: '%s' cannot be loaded from outside the circuit", what, path)
+	}
+	p, err := f.Path(file)
+	if err != nil {
+		return specErr("%s: %v", what, err)
+	}
+	if err := memfile.Import(lm, p, f.MemOptions); err != nil {
+		return specErr("%s: %v", what, err)
+	}
+	return nil
 }
 
 func compareMemory(s *sim.Sim, path string, raw json.RawMessage) (Case, error) {
@@ -437,28 +446,6 @@ func initState(f *File, s *sim.Sim) error {
 		}
 	}
 	return nil
-}
-
-func byRole(s *sim.Sim, role string) (string, error) {
-	var found []string
-	for _, p := range s.Memories() {
-		m, _ := s.Memory(p)
-		if m.Layout().Role == role {
-			found = append(found, p)
-		}
-	}
-	if len(found) != 1 {
-		return "", specErr("the spec checks the only memory with role %s, but the design has %d", role, len(found))
-	}
-	return found[0], nil
-}
-
-func valuesToRaw(vals map[string]Value) map[string]string {
-	out := map[string]string{}
-	for k, v := range vals {
-		out[k] = strconv.FormatUint(v.V, 10)
-	}
-	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {

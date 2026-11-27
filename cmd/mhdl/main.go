@@ -19,6 +19,7 @@ import (
 	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/lib/core"
 	"github.com/ideras/mhdl/lib/mips"
+	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/parser"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
@@ -61,15 +62,24 @@ Flags for test:
 
 Flags for run:
   --cycles N        the cycle ceiling (default 10000); 0 only settles the logic
-  --set NAME=VALUE  set a top input, or a memory cell, before the first cycle
+  --load PATH=FILE  load the memory at PATH, such as top.imem, from a .hex or
+                    .bin file (can repeat)
+  --set NAME=VALUE  set a top input, or a memory cell, after loading
   --until PATH==V   stop at the first cycle where the signal PATH is V
   --no-halt-on-loop keep running when a cycle changes no state
   --table           print every cycle, not only the last one
   --timeout D       the wall-clock limit (default 10s)
-  --strict          an out-of-range memory access is a runtime error
+  --dump PATH[@ADDR:COUNT][=FILE]
+                    print the final cells of a memory, or COUNT cells from the
+                    address ADDR; with =FILE, write them to a .hex or .bin file
+                    (can repeat)
 
-Not implemented yet: mhdl chips, memory files (--load, --rom, --ram, --dump),
---watch, --trace and --changes.
+Flags for run and test:
+  --strict          an access outside a memory is a runtime error
+  --endian E        the byte order of .bin files: little (default) or big
+
+Not implemented yet: mhdl chips, --watch, --trace, --changes and value views
+such as :asm.
 
 Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 4 usage or I/O error.
@@ -125,6 +135,9 @@ type options struct {
 	cycles                      int
 	timeout                     time.Duration
 	sets                        []string
+	loads                       []memLoad // --load, in order
+	dumps                       []memDump // --dump, in order
+	bigEndian                   bool
 	includes                    []string        // -I directories
 	set                         map[string]bool // the value flags that were given
 	files                       []string
@@ -134,6 +147,7 @@ var (
 	valueFlags = map[string]string{ // flag: the commands it applies to
 		"--top": "check run test", "--lib": "check run test", "--allow": "check run test",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
+		"--load": "run", "--dump": "run", "--endian": "run test",
 	}
 	boolFlags = map[string]string{
 		"--json": "check test", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
@@ -226,6 +240,27 @@ func (o *options) setValue(name, val string) error {
 		o.until = val
 	case "--set":
 		o.sets = append(o.sets, val)
+	case "--load":
+		path, file, ok := strings.Cut(val, "=")
+		if !ok || path == "" || file == "" {
+			return fmt.Errorf("--load needs PATH=FILE, such as --load top.imem=prog.hex; got '%s'", val)
+		}
+		o.loads = append(o.loads, memLoad{flag: "--load " + path, path: path, file: file})
+	case "--dump":
+		d, err := parseDump(val)
+		if err != nil {
+			return err
+		}
+		o.dumps = append(o.dumps, d)
+	case "--endian":
+		switch val {
+		case "little":
+			o.bigEndian = false
+		case "big":
+			o.bigEndian = true
+		default:
+			return fmt.Errorf("--endian is little or big, got '%s'", val)
+		}
 	case "--cycles":
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 0 {
@@ -304,6 +339,18 @@ func (s *session) libraries(lib string, allow []string) ([]*builtin.Library, []s
 		}
 	}
 	return libs, allow, nil
+}
+
+// isBuiltin reports whether a --top such as "ALU<32>" names a built-in chip,
+// which needs no input files.
+func isBuiltin(libs []*builtin.Library, top string) bool {
+	name, _, _ := strings.Cut(top, "<")
+	for _, l := range libs {
+		if l.Lookup(strings.TrimSpace(name)) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func splitList(s string) []string {
@@ -465,12 +512,12 @@ func (s *session) check() int {
 
 // simulate runs the top chip and prints its values.
 func (s *session) simulate() int {
-	if len(s.opts.files) == 0 {
-		return s.usageError("no input files")
-	}
 	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
 	if err != nil {
 		return s.usageError("%v", err)
+	}
+	if len(s.opts.files) == 0 && !isBuiltin(libs, s.opts.top) {
+		return s.usageError("no input files")
 	}
 	if !s.read(s.opts.files) {
 		return exitUsage
@@ -496,9 +543,20 @@ func (s *session) simulate() int {
 		return code
 	}
 
+	opt := memfile.Options{BigEndian: s.opts.bigEndian}
+	for _, ld := range s.opts.loads {
+		if err := load(sm, ld, opt); err != nil {
+			return s.usageError("%v", err)
+		}
+	}
 	for _, kv := range s.opts.sets {
 		if err := setValue(sm, kv); err != nil {
 			return s.usageError("--set %s: %v", kv, err)
+		}
+	}
+	for i := range s.opts.dumps {
+		if err := s.opts.dumps[i].prepare(sm); err != nil {
+			return s.usageError("%v", err)
 		}
 	}
 	var until func() bool
@@ -539,6 +597,7 @@ func (s *session) simulate() int {
 		printRow(s.stdout, header(cols), cols)
 		printRow(s.stdout, last, cols)
 	}
+	code = exitOK
 	switch r.Stop {
 	case sim.Settled:
 		fmt.Fprintf(s.stderr, "mhdl run: settled the logic once (--cycles 0)\n")
@@ -548,15 +607,25 @@ func (s *session) simulate() int {
 		fmt.Fprintf(s.stderr, "mhdl run: stopped at %s after %d cycles\n", s.opts.until, r.Cycles)
 	case sim.CycleLimit:
 		fmt.Fprintf(s.stderr, "mhdl run: runtime error: reached the cycle ceiling of %d\n", r.Cycles)
-		return exitRuntime
+		code = exitRuntime
 	case sim.TimedOut:
 		fmt.Fprintf(s.stderr, "mhdl run: runtime error: timed out after %v (%d cycles)\n", s.opts.timeout, r.Cycles)
-		return exitRuntime
+		code = exitRuntime
 	case sim.Faulted:
 		fmt.Fprintf(s.stderr, "mhdl run: runtime error: %v\n", sm.Fault())
-		return exitRuntime
+		code = exitRuntime
 	}
-	return exitOK
+	// Dumps come whatever stopped the run: a run that did not stop is when
+	// they help the most.
+	for i := range s.opts.dumps {
+		if err := s.opts.dumps[i].write(s.stdout, opt); err != nil {
+			fmt.Fprintf(s.stderr, "mhdl run: %v\n", err)
+			if code == exitOK {
+				code = exitUsage
+			}
+		}
+	}
+	return code
 }
 
 type column struct {
@@ -633,7 +702,7 @@ func setValue(sm *sim.Sim, kv string) error {
 			}
 		}
 	}
-	m, cell, err := findCell(sm, name)
+	m, cell, err := sm.Cell(name)
 	if err != nil {
 		return err
 	}
@@ -646,26 +715,6 @@ func setValue(sm *sim.Sim, kv string) error {
 	}
 	lm.Poke(cell, v)
 	return nil
-}
-
-func findCell(sm *sim.Sim, name string) (builtin.Memory, int, error) {
-	if m, ok := sm.Memory(name); ok {
-		if m.Layout().Depth != 1 {
-			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s.%s[0]", name, m.Layout().Depth, name, m.Layout().Cell)
-		}
-		return m, 0, nil
-	}
-	open := strings.LastIndex(name, "[")
-	if open > 0 && strings.HasSuffix(name, "]") {
-		prefix, key := name[:open], name[open+1:len(name)-1]
-		if dot := strings.LastIndex(prefix, "."); dot > 0 {
-			if m, ok := sm.Memory(prefix[:dot]); ok && m.Layout().Cell == prefix[dot+1:] {
-				i, err := m.Layout().Lookup(key)
-				return m, i, err
-			}
-		}
-	}
-	return nil, 0, fmt.Errorf("'%s' is neither an input of the top chip nor a memory cell", name)
 }
 
 // test runs a JSON test spec.
@@ -681,9 +730,6 @@ func (s *session) test() int {
 	for _, p := range f.Files {
 		path, _ := f.Path(p)
 		files = append(files, path)
-	}
-	if len(files) == 0 {
-		return s.usageError("no input files: name them on the command line or in the spec's \"files\"")
 	}
 	top := f.Top
 	if s.opts.set["--top"] {
@@ -703,6 +749,9 @@ func (s *session) test() int {
 	libs, allow, err := s.libraries(lib, allow)
 	if err != nil {
 		return s.usageError("%v", err)
+	}
+	if len(files) == 0 && !isBuiltin(libs, top) {
+		return s.usageError("no input files: name them on the command line or in the spec's \"files\"")
 	}
 	if !s.read(files) {
 		return exitUsage
@@ -729,6 +778,7 @@ func (s *session) test() int {
 	if !s.opts.json {
 		s.writeText() // warnings
 	}
+	f.MemOptions = memfile.Options{BigEndian: s.opts.bigEndian}
 	r, err := spec.Run(f, sm)
 	if err != nil {
 		var rt *spec.RuntimeError

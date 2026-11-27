@@ -1,5 +1,7 @@
 // Package core is the library of generic built-in chips: gates, selection,
-// arithmetic, and registers. It knows nothing about any instruction set.
+// arithmetic, registers and memories. It knows nothing about any instruction
+// set. It also holds the register-file and ALU engines, which ISA libraries
+// such as mips configure and register.
 package core
 
 import (
@@ -15,7 +17,7 @@ var Library = builtin.NewLibrary("core",
 	Nand, Not, And, Or, Xor, Nor,
 	AndReduce, OrReduce, Eq, Mux, Mux4, Decoder,
 	Add, SignExt, ZeroExt, ShiftL,
-	DFF, Reg,
+	DFF, Reg, ROM, RAM,
 )
 
 // stateless returns a New function for a chip with no state.
@@ -228,7 +230,7 @@ type reg struct {
 }
 
 func newReg(n int, init uint64, hasWE bool, env builtin.Env) (builtin.Component, error) {
-	a, err := state.New(builtin.Layout{Role: "reg", Width: n, Depth: 1, Stride: 1}, env, init)
+	a, err := state.New(builtin.Layout{Width: n, Depth: 1, Stride: 1}, env, init)
 	if err != nil {
 		return nil, err
 	}

@@ -270,3 +270,121 @@ func TestUsageErrors(t *testing.T) {
 		t.Errorf("help: exit %d", code)
 	}
 }
+
+const memories = `
+chip Table { in digit[4]; out seg[7]; impl {
+	ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
+} }
+chip TwoRAMs { in a[4]; out x[8], y[8]; impl {
+	RAM<AW = 4, DW = 8, DEPTH = 16> m1(addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
+	RAM<AW = 4, DW = 8, DEPTH = 16> m2(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+} }
+chip Cell { in a[8]; out y[8]; impl {
+	RAM<AW = 8, DW = 8, DEPTH = 4, BASE = 0x10, STRIDE = 4> m(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+} }`
+
+func TestMemoryFlags(t *testing.T) {
+	dir := t.TempDir()
+	src := write(t, dir, "m.hdl", memories)
+	hex := write(t, dir, "t.hex", "0x3F\n0x06\n@10\n0x77\n")
+	code, out, errOut := mhdl("run", src, "--top", "Table", "--load", "top.table="+hex, "--set", "digit=10",
+		"--cycles", "0", "--dump", "top.table@9:2")
+	want := "cycle   digit  seg\n0       0xa    0x77\n\ntop.table: 2 of 16 cells of 7 bits\nw[9]   0x00\nw[10]  0x77\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d\nstdout:\n%s\nwant:\n%s\nstderr: %s", code, out, want, errOut)
+	}
+	// The address column, for a memory whose addresses are not cell numbers.
+	bin := write(t, dir, "c.bin", "\x01\x02\x03\x04")
+	_, out, _ = mhdl("run", src, "--top", "Cell", "--load", "top.m="+bin, "--cycles", "0", "--dump", "top.m")
+	if !strings.HasSuffix(out, "top.m: 4 cells of 8 bits\n0x00000010  w[0]  0x01\n0x00000014  w[1]  0x02\n0x00000018  w[2]  0x03\n0x0000001c  w[3]  0x04\n") {
+		t.Errorf("dump:\n%s", out)
+	}
+	// --dump PATH=FILE exports, in a form that loads back.
+	exported := filepath.Join(dir, "out.hex")
+	if code, _, errOut := mhdl("run", src, "--top", "Table", "--load", "top.table="+hex, "--cycles", "0", "--dump", "top.table@10:1="+exported); code != 0 {
+		t.Fatalf("export: exit %d %s", code, errOut)
+	}
+	if got, _ := os.ReadFile(exported); string(got) != "@10\n0x77\n" {
+		t.Errorf("exported:\n%s", got)
+	}
+	// --endian big.
+	big := write(t, dir, "big.bin", "\x00\x00\x00\x2a")
+	cpuish := write(t, dir, "w.hdl", `chip W { in a[32]; out y[32]; impl {
+		DataMem<4, 0x100> m(addr <- a, re <- true, wd <- '0, we <- false, rd -> y); } }`)
+	if _, out, _ := mhdl("run", cpuish, "--load", "top.m="+big, "--endian", "big", "--cycles", "0", "--dump", "top.m@0x100:1"); !strings.HasSuffix(out, "0x00000100  w[0]  0x0000002a\n") {
+		t.Errorf("--endian big:\n%s", out)
+	}
+
+	for _, tt := range []struct {
+		args []string
+		msg  string
+	}{
+		{[]string{"--top", "Table", "--load", "top.table=" + write(t, dir, "bad.hex", "0x3F\n0xDB\n")},
+			"--load top.table: " + filepath.Join(dir, "bad.hex") + ":2: '0xDB' does not fit in a cell of 7 bits"},
+		{[]string{"--top", "Table", "--load", "top.nothing=" + hex},
+			"--load top.nothing: 'top.nothing' is not a memory of Table (its memories: top.table (ROM))"},
+		{[]string{"--top", "TwoRAMs", "--dump", "top.m3"},
+			"--dump top.m3: 'top.m3' is not a memory of TwoRAMs (its memories: top.m1 (RAM), top.m2 (RAM))"},
+		{[]string{"--top", "TwoRAMs", "--rom", hex}, "unknown flag '--rom'"},
+		{[]string{"--top", "TwoRAMs", "--dump-regs"}, "unknown flag '--dump-regs'"},
+		{[]string{"--top", "Table", "--dump", "top.table@14:3"}, "3 cells from address 14 go past the end of the memory (0 to 15)"},
+		{[]string{"--top", "Table", "--dump", "top.table=out.txt"}, "unknown memory file format '.txt'"},
+		{[]string{"--top", "Table", "--dump", "top.table:asm"}, "value views such as ':asm' are not implemented yet"},
+		{[]string{"--top", "Table", "--dump", "top.table@3"}, "needs ADDR:COUNT"},
+		{[]string{"--top", "Table", "--dump", "top.table@0:0"}, "COUNT must be a number of cells from 1"},
+		{[]string{"--top", "Table", "--load", "top.table"}, "--load needs PATH=FILE"},
+		{[]string{"--top", "Table", "--load", "top.table=" + filepath.Join(dir, "missing.hex")}, "cannot read"},
+		{[]string{"--top", "Table", "--endian", "middle"}, "--endian is little or big"},
+	} {
+		args := append([]string{"run", src, "--cycles", "0"}, tt.args...)
+		if code, _, errOut := mhdl(args...); code != 4 || !strings.Contains(errOut, tt.msg) {
+			t.Errorf("%v: exit %d, stderr %q; want 4 and %q", tt.args, code, errOut, tt.msg)
+		}
+	}
+}
+
+func TestStrictAndBuiltinTop(t *testing.T) {
+	// A built-in top needs no files; its memory is "top".
+	code, out, errOut := mhdl("run", "--top", "RegFile<8, 24>", "--set", "ra1=3", "--set", "top.r[3]=0x2a", "--cycles", "0")
+	if code != 0 || !strings.Contains(out, "0x2a") {
+		t.Errorf("built-in top: exit %d\n%s%s", code, out, errOut)
+	}
+	// With 24 registers, a 5-bit read address can name a register that does
+	// not exist: 0 without --strict, a runtime error with it.
+	if code, _, _ := mhdl("run", "--top", "RegFile<8, 24>", "--set", "ra1=30", "--cycles", "0"); code != 0 {
+		t.Errorf("without --strict: exit %d", code)
+	}
+	code, _, errOut = mhdl("run", "--top", "RegFile<8, 24>", "--set", "ra1=30", "--cycles", "0", "--strict")
+	if code != 3 || !strings.Contains(errOut, "read of cell 30 is outside top (cells 0 to 23)") {
+		t.Errorf("--strict: exit %d %s", code, errOut)
+	}
+	if code, _, errOut := mhdl("run", "--top", "Missing"); code != 4 || !strings.Contains(errOut, "no input files") {
+		t.Errorf("no files: exit %d %s", code, errOut)
+	}
+}
+
+func TestSpecMemories(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "m.hdl", memories)
+	write(t, dir, "t.hex", "0x3F\n0x06\n")
+	write(t, dir, "bad.hex", "0x3F\n0xDB\n")
+	pass := write(t, dir, "pass.json", `{ "kind": "chip", "top": "Table", "files": ["m.hdl"], "load": { "top.table": "t.hex" },
+		"vectors": [ { "set": { "digit": 1 }, "expect": { "seg": 6 } } ] }`)
+	if code, out, errOut := mhdl("test", "--spec", pass); code != 0 {
+		t.Errorf("rom: exit %d\n%s%s", code, out, errOut)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.hex")
+	os.WriteFile(outside, []byte("0x01\n"), 0o644)
+	for name, tt := range map[string]struct{ spec, msg string }{
+		"bad file":  {`"load": { "top.table": "bad.hex" }`, "load 'top.table': " + filepath.Join(dir, "bad.hex") + ":2: '0xDB' does not fit in a cell of 7 bits"},
+		"no memory": {`"load": { "top.nope": "t.hex" }`, "'top.nope' is not a memory of Table"},
+		"outside":   {`"load": { "top.table": "../` + filepath.Base(filepath.Dir(outside)) + `/secret.hex" }`, "is outside the spec's directory"},
+		"missing":   {`"load": { "top.table": "missing.hex" }`, `load 'top.table': cannot find "missing.hex"`},
+		"old key":   {`"rom": "t.hex"`, `unknown field "rom"`},
+	} {
+		p := write(t, dir, "s.json", `{ "kind": "chip", "top": "Table", "files": ["m.hdl"], `+tt.spec+`, "vectors": [] }`)
+		if code, _, errOut := mhdl("test", "--spec", p); code != 4 || !strings.Contains(errOut, tt.msg) {
+			t.Errorf("%s: exit %d, stderr %q; want 4 and %q", name, code, errOut, tt.msg)
+		}
+	}
+}

@@ -2,13 +2,14 @@
   "kind": "run",
   "top": "Cpu",
   "files": ["cpu.hdl", "../common/control.hdl"],
-  "rom": "programs/arraysum.hex",
-  "ram": "programs/arraysum-data.hex",
+  "load": { "top.imem": "programs/arraysum.hex", "top.dmem": "programs/arraysum-data.hex" },
   "init": { "top.rf": { "$gp": "0x10010000" } },
   "maxCycles": 1000,
   "expect": {
-    "regs": { "$v0": 35, "$t0": 0, "$t1": "0x10010014", "$t2": 11 },
-    "mem":  { "0x10010000": 3, "0x10010010": 11, "0x10010014": 35 },
+    "state": {
+      "top.rf":   { "$v0": 35, "$t0": 0, "$t1": "0x10010014", "$t2": 11 },
+      "top.dmem": { "0x10010000": 3, "0x10010010": 11, "0x10010014": 35 }
+    },
     "signals": { "top.pc": "0x00400028" }
   }
 }
