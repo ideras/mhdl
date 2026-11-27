@@ -40,7 +40,7 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 
 | Element | Rule |
 | --- | --- |
-| Comments | `// to end of line` and `/* block, not nested */` |
+| Comments | `// to end of line` and `/* block, not nested */`. A block of `//` lines directly above `chip`, with no blank line between, is the chip's documentation, and a `//` comment after a port line's `;` documents the pins of that line; `mhdl chips` shows both |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
 | Keywords | `chip in out impl wire const for if else probe true false` (reserved, never usable as names). |
 | Discard name | `_` means "unused output" in a connection |
@@ -329,7 +329,13 @@ The tool ships 24 built-in chips implemented in Go, in two libraries: 20 generic
 - The tool can load, set, dump, watch and check any memory by its path, whatever chip it is (see Probes, tracing and memory loading). A `ROM` is read-only only to the circuit: the tool loads it like any other memory.
 - A memory is always named by its path, on the command line and in test specs alike: `top.imem`, `top.rf`. There are no shortcuts such as "the only instruction memory", so a test spec fixes the labels of the memories it uses, as it fixes the names of the signals it checks.
 
-**Reference chips written in MHDL** (optional, in `std/`): `std/core.hdl` has `HalfAdder` and `FullAdder`, and `std/mips.hdl` has `ALUControl` and `MipsControl` (decodes `op` and `funct` into the control signals and the 4-bit ALU code). An instructor can leave `MipsControl` out so students write their own.
+**Reference chips written in MHDL** (the std folder): `std/core.hdl` has `HalfAdder` and `FullAdder`, and `std/mips.hdl` has `ALUControl` and `MipsControl` (decodes `op` and `funct` into the control signals and the 4-bit ALU code). A design uses them by naming the file, as C names a header with `#include <...>`: `mhdl run cpu.hdl std/mips.hdl ...`, or `"files": ["cpu.hdl", "std/mips.hdl"]` in a test spec.
+
+- A name `std/NAME.hdl` is first looked up as any other file: in the current directory, or for a spec next to it and in the `-I` directories. A local copy wins. Only when there is none is it a file of the std folder.
+- The std folder is found the way gcc finds its standard include folders, relative to the tool itself: the first of `$MHDL_STD`, the folder `std` next to the `mhdl` executable (a built checkout), and `../share/mhdl/std` from it (an installed `bin/mhdl`). Links to the executable are followed. `mhdl chips` shows the folder in use. With none, a std name is a usage error (exit code 4) that says where the tool looked.
+- `--no-std` leaves the std folder out, like gcc's `-nostdinc`.
+- Std chips are ordinary MHDL chips, and a design never gets them without naming their file. A student who writes `MipsControl` does not name `std/mips.hdl`; doing both is E034. A student who forgets their own file gets E010, whose help says that `MipsControl` is in `std/mips.hdl`, instead of passing with the reference.
+- An instructor can leave `MipsControl` out of the std folder so students write their own.
 
 **Restricting chips for an exercise.** `--allow Nand,DFF,Mux` makes any other built-in chip an error (E060), so a gate-level exercise cannot be solved by dropping in a built-in `ALU`. `--lib core` goes further and removes the `mips` library, for labs that come before the datapath.
 
@@ -398,7 +404,24 @@ r[1]   $at    0x00000000                0x10010004  w[1]  0x00000005
 r[2]   $v0    0x0000000c                ...
 ```
 
-**Views.** A path in `--watch` or `--dump` can end in a view that sets how values print: `:hex` (the default), `:dec`, `:signed`, or a view from a library, such as `:asm` from `mips` (step 4 of the build plan). `--watch top.inst:asm` prints the disassembly, as in the comments of the table above. A view changes only text: a column `aluY:signed` sits next to `aluY`, while JSON and traces always carry the bits, and a `--dump` to a file is in the file's own format.
+**Views.** A path in `--watch` or `--dump` can end in a view that adds a column with the value printed another way: `:dec`, `:signed`, or a view that a program prints, given with `--view NAME=COMMAND`. `:hex` is the default and adds nothing. A view changes only text: a column `aluY:signed` sits next to `aluY`, and a dump keeps its hex column, while JSON and traces always carry the bits, and a `--dump` to a file is in the file's own format.
+
+The tool knows no instruction set, so a disassembly is a program: `--view asm=mips-disasm --watch top.inst:asm` prints the comments of the table above, and `--dump top.imem:asm` adds the assembly of each word. `mips-disasm`, the reference MIPS32 disassembler, comes with the tool. An instructor can leave it out, so that students write the disassembler of their own processor, in any language.
+
+- mhdl starts the program before the run (a program it cannot start is exit code 4) and writes one line per value: the value in hex digits, its width in bits and, for a cell of a dump, the cell's address in hex digits, as in `20080005 32 00400000`. The program answers each line with one line of text, at once, so it must flush its output.
+- GTKWave's Translate Filter Process sends the same first word, so a program that reads whole lines and decodes the first word works in both, on the traces mhdl writes. A GTKWave color prefix such as `?red?` is dropped.
+- A value the program already answered is not sent again. An answer that takes more than 5 seconds, or a program that stops, is an error (exit code 4). What the program writes to its standard error is shown after the run.
+- Without the address, `mips-disasm` prints a branch as its offset in instructions (`beq $t0, $zero, 5`); in a dump, as its target (`beq $t0, $zero, 0x00400024`). A value that is not 32 bits wide prints in hex.
+- `mhdl run --json` starts no view program, and `mhdl test` takes no `--view`.
+
+```
+$ mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=arraysum.hex --view asm=mips-disasm --cycles 0 --dump top.imem:asm@0x00400000:4
+top.imem: 4 of 1024 cells of 32 bits
+0x00400000  w[0]  0x20080005  addi $t0, $zero, 5
+0x00400004  w[1]  0x03804820  add  $t1, $gp, $zero
+0x00400008  w[2]  0x00001020  add  $v0, $zero, $zero
+0x0040000c  w[3]  0x11000005  beq  $t0, $zero, 0x00400024
+```
 
 **Changes.** `--changes` prints a line for every cell the circuit writes with a new value, at the edge of the cycle whose instruction wrote it. The cell is shown by its name (`$t2`), else by its address in a memory whose addresses are not cell numbers (`0x10010014`), else by its label (`w[3]`); a one-cell memory needs none, so the PC shows as `cycle 2  top.pcReg  0x00400008 -> 0x0040000c`, once a cycle. Loads, `--set` and `init` are not circuit writes and do not appear.
 
@@ -447,11 +470,24 @@ The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports
 | `mhdl check files... [--top NAME]` | Parse, elaborate, check, and build the chips without simulating them. Without `--top`, every chip whose generics all have defaults is checked with those defaults. Prints errors and warnings |
 | `mhdl run files... --top Cpu [flags]` | Simulate; print traces and dumps |
 | `mhdl test [files...] --spec spec.json [--json] [--trace FILE]` | Run a test spec, with the spec's own `files`, and report results |
-| `mhdl chips [name]` | List built-in chips with their library, generics, pins (marking those sampled at the edge) and memory layout |
+| `mhdl chips [files...] [name]` | List the chips a design can use: the built-ins by library, with their generics and documentation, and the std chips of the std folder. Given files, list their chips; given a name, describe that chip: its generics and their limits, its pins (marking those sampled at the edge, with the pin documentation of an MHDL chip), and for a built-in what it is (`Clocked`, `Memory`, `Loadable`). `--lib` limits the libraries, and `--json` gives the same data to tools such as the VS Code extension |
+
+```
+$ mhdl chips RegFile
+RegFile<N = 32, NREGS = 32>                        library mips
+  two combinational read ports, one write port at the edge; $zero is hardwired
+  where 1 <= N <= 64, 2 <= NREGS <= 1024
+  in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
+  in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
+  out  rd1[N], rd2[N]
+  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
+```
+
+The `is` line describes the instance with the default parameters, where a required parameter takes its smallest value. An unknown name is exit code 4, with "did you mean" or the library that `--lib` leaves out.
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0.
 
@@ -490,7 +526,7 @@ All files named on the command line form one design, and chip names are global. 
 
 **Keys for both kinds.**
 
-- `files` lists `.hdl` files that are added to the files on the command line, so a spec can carry its own design: `"files": ["cpu.hdl", "../common/control.hdl"]`. Every path in a spec (`files`, `load`, `rom`, `ram`) is looked up first next to the spec, then in each `-I DIR` given to `mhdl test`, in order, as `#include "x.h"` is in gcc. `..` is allowed, but the file must be inside the spec's directory, the current directory or an `-I` directory, and absolute paths are rejected.
+- `files` lists `.hdl` files that are added to the files on the command line, so a spec can carry its own design: `"files": ["cpu.hdl", "std/mips.hdl"]`. Every path in a spec (`files`, `load`) is looked up first next to the spec, then in each `-I DIR` given to `mhdl test`, in order, as `#include "x.h"` is in gcc. `..` is allowed, but the file must be inside the spec's directory, the current directory or an `-I` directory, and absolute paths are rejected. A std name in `files` that is found nowhere else is a file of the std folder, which is part of the tool, so these limits do not apply to it.
 - `top`, `lib` and `allow` work like the flags of the same name (`"lib": ["core"]`, `"allow": ["Nand", "DFF"]`). A flag given on the command line overrides them.
 - `load` and `init` apply before the first cycle of a run test and before the first vector of a chip test.
 
@@ -506,8 +542,8 @@ Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with opti
   "errors": [],
   "results": [
     { "name": "carry out", "ok": false,
-      "expected": { "sum": "0x00", "cout": "0x1" },
-      "actual":   { "sum": "0x00", "cout": "0x0" } }
+      "expected": { "sum": "0x00", "cout": "1" },
+      "actual":   { "sum": "0x00", "cout": "0" } }
   ]
 }
 ```
@@ -526,7 +562,7 @@ Compile errors appear in `errors` as `{ "code", "file", "line", "col", "message"
 
 **Use from Go.** The command is a thin wrapper over a Go package, so the exam platform can import the same test runner and get the same result structure without starting a process. It can also register its own chip library, for example for a lab-specific device. The module path is `github.com/ideras/mhdl`.
 
-**Running untrusted submissions.** The tool reads only the files named by flags and the spec. The files a spec names must be inside the spec's directory, the current directory or an `-I` directory, after symbolic links are resolved. A spec names memory files whose contents results can show, so the exam platform runs `mhdl` in the exam folder and passes only the `-I` folders it trusts. It never opens the network or starts a process. The cycle ceiling, wall-clock timeout and elaboration limits (E051, including the total memory size) bound every run.
+**Running untrusted submissions.** The tool reads only the files named by flags and the spec. The files a spec names must be inside the spec's directory, the current directory or an `-I` directory, after symbolic links are resolved. A spec names memory files whose contents results can show, so the exam platform runs `mhdl` in the exam folder and passes only the `-I` folders it trusts. It never opens the network, and it starts a process only for a `--view`, which `mhdl test` does not take. The files of the std folder are part of the tool. The cycle ceiling, wall-clock timeout and elaboration limits (E051, including the total memory size) bound every run.
 
 ## Errors and diagnostics
 
@@ -536,34 +572,36 @@ Every problem is reported with a stable code, a source position and, where a sta
 cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bits, got 16 (signal 'imm')
    14 |     ALU<32> alu(a <- rd1, b <- imm, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
       |                                ^^^
-  help: widen 'imm' with SignExt<16, 32>
+  help: widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>
 ```
 
-| Code | Problem | Example message |
-| --- | --- | --- |
-| E001 | Syntax error | `expected ';' after connection list` |
-| E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` |
-| E011 | Unknown pin | `chip Mux has no pin 'c'` |
-| E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` |
-| E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected` |
-| E014 | Pin connected twice | `pin 'a' of Nand is connected twice` |
-| E020 | Width mismatch | `expected 32 bits, got 16` |
-| E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` |
-| E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` |
-| E023 | Bare integer or parameter used as a signal | `use '8'd0' or ''0'`; `'LIMIT' is a parameter; use '$LIMIT'` |
-| E030 | Bit has two drivers | `bit 3 of 'z' driven by 'u1.y' and 'u2.y'` |
-| E031 | Bit has no driver | `bits 15..8 of 'sum' are never driven` |
-| E032 | Unknown name, or write to an `in` port | `'in' port 'a' cannot be driven inside the chip` |
-| E033 | Duplicate signal or instance name | `'rt' is already declared at line 6` |
-| E034 | Duplicate chip name | `chip 'Add' is defined in a.hdl and b.hdl` |
-| E040 | Combinational loop (through inputs not sampled at the edge) | `loop: alu -> mux1 -> alu` |
-| E050 | Generic argument missing or invalid | `chip Adder needs a value for 'N'` |
-| E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` |
-| E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` |
-| E060 | Chip not allowed by `--allow` | `ALU is not allowed in this exercise` |
-| W001 | Wire or implicit signal never read | `wire 'tmp' is never used` |
-| W002 | Watch path matches nothing | `--watch 'top.alu.carry' not found` |
-| W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` |
+| Code | Problem | Example message | Example help |
+| --- | --- | --- | --- |
+| E001 | Syntax error | `expected ';' after the port list` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'` |
+| E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` | `RegFile is in the mips library, which --lib leaves out`; `MipsControl is in std/mips.hdl: name that file too, ...` |
+| E011 | Unknown pin | `chip Mux<8> has no pin 'c'` | `its pins are a, b, sel and y; 'b' is not connected` |
+| E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` | `an input pin is fed from a signal: a <- signal` |
+| E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected` | `connect it, as in 'sel <- signal', or tie it to a constant, as in 'sel <- false'` |
+| E014 | Pin connected twice | `pin 'a' of Nand is connected twice` | `keep one connection for each pin` |
+| E020 | Width mismatch | `expected 32 bits, got 16` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>` |
+| E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` | `the bits of 'inst' are 15..0` |
+| E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` | `8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300` |
+| E023 | Bare integer or parameter used as a signal | `'0' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `use '$LIMIT' to make a signal from its value` |
+| E030 | Bit has two drivers | `bit 3 of 'z' has two drivers: 'u1.y' and 'u2.y'` | `drive each bit from one place, or choose between the values with a Mux` |
+| E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |
+| E032 | Unknown name, or write to an `in` port | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip` | `did you mean 'b'?` |
+| E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
+| E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
+| E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
+| E050 | Generic argument missing or invalid | `chip Eq needs a value for 'N'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
+| E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
+| E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` | for a repetition count of 0: `... choose the value with an 'if'` |
+| E060 | Chip not allowed by `--allow` | `'And' is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
+| W001 | Wire or implicit signal never read | `wire 'tmp' is never used` | `remove it if the chip does not need it` |
+| W002 | Watch path matches nothing | `--watch 'top.add.carry' not found` | `the pins of top.add are a, b, cin, sum and cout` |
+| W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
+
+Each code has an example in `examples/checks/`, one file per code or case, whose comment names the command that shows it. Next to it, a `.golden` file holds the exact text the tool prints, caret and help line included, and a test compares the two, so the messages stay stable (`go test ./cmd/mhdl -run TestGolden -update` rewrites them after a deliberate change). A misspelled pin (E011) hides the E013 of the input pin it most likely stands for.
 
 Warnings never change the exit code. `-Wnone` hides every warning. `-Wno-CODE` hides one code and can be repeated, for example `-Wno-W003` in a lab where students replace the built-in gates on purpose. Hidden warnings are left out of `--json` output too. The first 20 errors are shown, and checking stops early after a syntax error, since later messages would only be noise.
 
@@ -627,7 +665,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes twenty-six choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes thirty-three choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -657,6 +695,13 @@ This draft makes twenty-six choices on your behalf, and each is easy to reverse 
 - The final `state` of `mhdl run --json` is every memory the circuit can write, without the cells that hold 0, in the shape of `expect.state`, so the exam platform can compare it with a spec.
 - A trace has a cycle every 10 ns and a `clk` added by the tool, and it holds memory cells only when they are watched, even with `--trace-all`.
 - `mhdl test` can write a trace too, so a student sees the waveform of exactly the run that failed.
+- The std chips are files of a std folder that the tool finds as gcc finds its include folders (next to the executable, `../share/mhdl/std`, or `$MHDL_STD`), not files built into the binary. A design names them (`std/mips.hdl`), a local file of that name wins, and `--no-std` leaves the folder out.
+- A std chip is never available without naming its file, so a lab where students write `MipsControl` cannot pass with the reference by accident.
+- Documentation is written as in Go: the `//` block directly above `chip`, and a `//` comment after a port line. `mhdl chips` shows it.
+- `mhdl chips` describes a built-in's memory with the numbers of its instance with the defaults (`r[32] of 32 bits with the defaults`), not with the parameters, so a `Spec` needs no extra text.
+- The tool knows no instruction set. A view other than `:dec` and `:signed` is a program given with `--view`, which speaks the line protocol of GTKWave's filter processes, and the MIPS disassembler is a separate reference program that an instructor can leave out.
+- A view adds a column: a dump keeps its hex values next to the view's text.
+- A misspelled pin (E011) hides the E013 of the input it most likely stands for, since both report one mistake.
 
 **Open questions**
 
@@ -668,7 +713,7 @@ Pipelining needs no new language features: stage registers are `Reg` chips, and 
 
 **Go package layout**
 
-`source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests) and `cmd/mhdl`. The companion document *Mini-HDL Component Model* describes the `builtin` interfaces.
+`source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `cmd/mips-disasm`, a program of its own. The companion document *Mini-HDL Component Model* describes the `builtin` interfaces.
 
 **Build order**
 

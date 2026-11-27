@@ -1,0 +1,3 @@
+warning[W002]: --watch 'top.add.carry' not found
+  help: the pins of top.add are a, b, cin, sum and cout
+mhdl run: settled the logic once (--cycles 0)

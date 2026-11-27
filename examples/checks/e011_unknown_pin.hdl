@@ -1,0 +1,9 @@
+// expect: E011  chip Mux<8> has no pin 'c'
+//   mhdl check examples/checks/e011_unknown_pin.hdl
+chip UnknownPin {
+    in  a[8], b[8], s;
+    out y[8];
+    impl {
+        Mux<8> m(a <- a, c <- b, sel <- s, y -> y);
+    }
+}

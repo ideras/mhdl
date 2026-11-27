@@ -182,14 +182,12 @@ type Func func(in, out []uint64)
 // Eval calls f.
 func (f Func) Eval(in, out []uint64) { f(in, out) }
 
-// Formatter renders a value for people: 0x20080005 -> "addi $t0, $zero, 5".
-type Formatter func(v uint64, width int) string
-
-// Library is a named set of built-in chips plus what comes with them.
+// Library is a named set of built-in chips. Views of values, such as a
+// disassembly, are not part of a library: they are programs given with
+// --view, so the tool stays free of any one instruction set.
 type Library struct {
-	Name       string
-	Specs      []*Spec
-	Formatters map[string]Formatter
+	Name  string
+	Specs []*Spec
 
 	byName map[string]*Spec
 }

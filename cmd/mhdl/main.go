@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/spec"
+	"github.com/ideras/mhdl/stdlib"
 	"github.com/ideras/mhdl/trace"
 )
 
@@ -45,16 +47,24 @@ Commands:
   check files...                parse and check a design
   run files... [--top NAME]     simulate a design
   test [files...] --spec FILE   run a JSON test spec
+  chips [files...] [NAME]       list the chips a design can use: the built-ins
+                                and the std chips; or the chips of the files;
+                                or describe the chip NAME
   help                          show this help
+
+Files named std/NAME.hdl, such as std/mips.hdl, are the reference chips of
+the std folder when there is no such file: the folder next to mhdl, or
+../share/mhdl/std from it, or $MHDL_STD. 'mhdl chips' shows which one.
 
 Flags for every command:
   --top NAME        the chip to check or simulate, such as "RippleAdder<8>"
   --lib LIST        the built-in libraries to use (default core,mips)
   --allow LIST      the only built-in chips the design may use
+  --no-std          do not look in the std folder
   -Wnone            hide every warning
   -Wno-CODE         hide one warning code, such as -Wno-W003 (can repeat)
 
-Flags for check and test:
+Flags for check, test and chips:
   --json            print one JSON document instead of text (run has it too)
 
 Flags for test:
@@ -73,23 +83,26 @@ Flags for run:
   --dump PATH[:VIEW][@ADDR:COUNT][=FILE]
                     print the final cells of a memory, or COUNT cells from the
                     address ADDR; with =FILE, write them to a .hex or .bin file
-                    (can repeat)
+                    (can repeat); a view adds a column next to the hex value
   --changes         print a line for every memory cell the circuit changes
+  --view NAME=CMD   a view of values printed by a program, such as
+                    --view asm=mips-disasm for --watch top.inst:asm; the
+                    program reads a line per value ("20080005 32", plus the
+                    address in a dump) and writes a line of text (can repeat)
   --json            print one JSON document: the final signals and state,
                     and the rows (with --table or --watch) and changes
 
 Flags for run and test:
   --watch PATHS     also show signals, pins or memory cells, such as
                     'top.alu.y,top.rf.r[$t0]', 'top.alu.*' or 'top.rf'; add a
-                    view, :dec or :signed, to print a value in decimal (can
+                    view, :dec, :signed or one of --view, to add a column with
+                    the value in decimal or as the view prints it (can
                     repeat; on test, it adds to the trace)
   --trace FILE      write a VCD trace for GTKWave: the top chip's ports, the
                     probes and the watches, one cycle every 10 ns
   --trace-all       trace every signal and pin of the design
   --strict          an access outside a memory is a runtime error
   --endian E        the byte order of .bin files: little (default) or big
-
-Not implemented yet: mhdl chips and the :asm view.
 
 Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 4 usage or I/O error.
@@ -111,10 +124,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return exitOK
-	case "check", "run", "test":
-	case "chips":
-		fmt.Fprintf(stderr, "mhdl: '%s' is not implemented yet\n", cmd)
-		return exitUsage
+	case "check", "run", "test", "chips":
 	default:
 		fmt.Fprintf(stderr, "mhdl: unknown command '%s'\n\n%s", cmd, usage)
 		return exitUsage
@@ -124,12 +134,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mhdl %s: %v\n", cmd, err)
 		return exitUsage
 	}
-	s := &session{cmd: cmd, opts: opts, stdout: stdout, stderr: stderr, order: map[*source.File]int{}}
+	s := &session{cmd: cmd, opts: opts, stdout: stdout, stderr: stderr, order: map[*source.File]int{}, std: stdlib.Find()}
+	s.std.Off = opts.noStd
 	switch cmd {
 	case "check":
 		return s.check()
 	case "run":
 		return s.simulate()
+	case "chips":
+		return s.chips()
 	default:
 		return s.test()
 	}
@@ -151,20 +164,23 @@ type options struct {
 	watches                     []watchFlag // --watch, in order
 	trace                       string      // --trace FILE
 	traceAll, changes           bool
-	includes                    []string        // -I directories
-	set                         map[string]bool // the value flags that were given
+	noStd                       bool                // --no-std
+	views                       map[string][]string // --view NAME=COMMAND: the words of the command
+	includes                    []string            // -I directories
+	set                         map[string]bool     // the value flags that were given
 	files                       []string
 }
 
 var (
 	valueFlags = map[string]string{ // flag: the commands it applies to
-		"--top": "check run test", "--lib": "check run test", "--allow": "check run test",
+		"--top": "check run test", "--lib": "check run test chips", "--allow": "check run test",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
 		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
+		"--view": "run",
 	}
 	boolFlags = map[string]string{
-		"--json": "check run test", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
-		"--trace-all": "run test", "--changes": "run",
+		"--json": "check run test chips", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
+		"--trace-all": "run test", "--changes": "run", "--no-std": "check run test chips",
 	}
 	warningCode = regexp.MustCompile(`^W[0-9]{3}$`)
 )
@@ -235,6 +251,8 @@ func parseFlags(cmd string, args []string) (*options, error) {
 				o.traceAll = true
 			case "--changes":
 				o.changes = true
+			case "--no-std":
+				o.noStd = true
 			}
 		default:
 			return nil, fmt.Errorf("unknown flag '%s'", a)
@@ -245,6 +263,16 @@ func parseFlags(cmd string, args []string) (*options, error) {
 	}
 	if cmd == "test" && len(o.watches) > 0 && o.trace == "" {
 		return nil, fmt.Errorf("--watch on mhdl test adds to the trace, so it needs --trace FILE")
+	}
+	for _, w := range o.watches {
+		if err := o.checkView(cmd, w.view); err != nil {
+			return nil, fmt.Errorf("--watch '%s:%s': %v", w.path, w.view, err)
+		}
+	}
+	for _, d := range o.dumps {
+		if err := o.checkView(cmd, d.view); err != nil {
+			return nil, fmt.Errorf("%s: %v", d.flag, err)
+		}
 	}
 	return o, nil
 }
@@ -278,12 +306,11 @@ func (o *options) setValue(name, val string) error {
 		o.dumps = append(o.dumps, d)
 	case "--watch":
 		for _, part := range splitList(val) {
-			path, v, err := splitView(part)
-			if err != nil {
-				return fmt.Errorf("--watch %v", err)
-			}
+			path, v := splitView(part)
 			o.watches = append(o.watches, watchFlag{path, v})
 		}
+	case "--view":
+		return o.parseViewFlag(val)
 	case "--trace":
 		o.trace = val
 	case "--endian":
@@ -317,10 +344,12 @@ type session struct {
 	cmd            string
 	opts           *options
 	stdout, stderr io.Writer
+	std            stdlib.Dir // where std/NAME.hdl files are found
 	files          []*source.File
 	order          map[*source.File]int // the position of each file on the command line
 	diags          diag.List
 	onWrite        func(path string, cell int, prev, next uint64) // circuit writes: --changes
+	filters        map[string]*filter                             // the running programs of --view
 }
 
 func (s *session) usageError(format string, args ...any) int {
@@ -328,26 +357,68 @@ func (s *session) usageError(format string, args ...any) int {
 	return exitUsage
 }
 
-// read reads every file. A missing file is a usage error, and nothing is
-// checked.
-func (s *session) read(names []string) bool {
+// input is a design file to read: the name diagnostics show, and the file.
+type input struct{ name, path string }
+
+// inputs finds the files named on the command line. A std name, such as
+// std/mips.hdl, with no file of that name on disk is a file of the std
+// folder.
+func (s *session) inputs(names []string) ([]input, bool) {
+	var in []input
 	ok := true
 	for _, name := range names {
-		src, err := os.ReadFile(name)
-		if err != nil {
-			var pe *os.PathError
-			if errors.As(err, &pe) {
-				err = pe.Err
+		if _, err := os.Stat(name); err != nil && stdlib.IsStd(name) && !s.std.Off {
+			path, err := s.std.Resolve(name)
+			if err != nil {
+				fmt.Fprintf(s.stderr, "mhdl %s: cannot read '%s': %v\n", s.cmd, name, err)
+				ok = false
+				continue
 			}
-			fmt.Fprintf(s.stderr, "mhdl %s: cannot read '%s': %v\n", s.cmd, name, err)
+			in = append(in, input{filepath.ToSlash(filepath.Clean(name)), path})
+			continue
+		}
+		in = append(in, input{name, name})
+	}
+	return in, ok
+}
+
+// read reads every file. A missing file is a usage error, and nothing is
+// checked.
+func (s *session) read(files []input) bool {
+	ok := true
+	for _, in := range files {
+		f, read := s.load(in)
+		if !read {
 			ok = false
 			continue
 		}
-		f := source.NewFile(name, src)
 		s.order[f] = len(s.files)
 		s.files = append(s.files, f)
 	}
 	return ok
+}
+
+// load reads one file, or says why it cannot.
+func (s *session) load(in input) (*source.File, bool) {
+	src, err := os.ReadFile(in.path)
+	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		if s.std.Off && stdlib.IsStd(in.name) {
+			err = fmt.Errorf("%v (--no-std leaves out the std folder)", err)
+		}
+		fmt.Fprintf(s.stderr, "mhdl %s: cannot read '%s': %v\n", s.cmd, in.name, err)
+		return nil, false
+	}
+	return source.NewFile(in.name, src), true
+}
+
+// readNamed finds and reads the files named on the command line.
+func (s *session) readNamed() bool {
+	in, ok := s.inputs(s.opts.files)
+	return s.read(in) && ok
 }
 
 // libraries returns the libraries and the allow list the flags (or a spec)
@@ -414,7 +485,40 @@ func (s *session) compile(libs []*builtin.Library, allow []string) *elab.Design 
 	if syntax {
 		return nil
 	}
-	return elab.New(asts, elab.Options{Libraries: libs, Allow: allow})
+	return elab.New(asts, elab.Options{Libraries: libs, Allow: allow, Elsewhere: s.elsewhere(libs)})
+}
+
+// elsewhere says where the chips are that the design cannot use, for the
+// help of E010: in a library that --lib leaves out, or in a std file that
+// is not named.
+func (s *session) elsewhere(libs []*builtin.Library) map[string]string {
+	where := map[string]string{}
+	if s.std.Usable() {
+		names, _ := s.std.Files()
+		in, _ := s.inputs(names)
+		for _, i := range in {
+			src, err := os.ReadFile(i.path)
+			if err != nil {
+				continue
+			}
+			f, _ := parser.ParseFile(source.NewFile(i.name, src))
+			for _, c := range f.Chips {
+				where[c.Name.Name] = fmt.Sprintf("%s: name that file too, on the command line or in a spec's \"files\"", i.name)
+			}
+		}
+	}
+	used := map[*builtin.Library]bool{}
+	for _, l := range libs {
+		used[l] = true
+	}
+	for _, name := range sortedKeys(map[string]string{"core": "", "mips": ""}) {
+		if l := libraries[name]; !used[l] {
+			for _, n := range l.Names() {
+				where[n] = fmt.Sprintf("the %s library, which --lib leaves out", name)
+			}
+		}
+	}
+	return where
 }
 
 // netlist elaborates one top chip and builds its simulation. It returns an
@@ -506,6 +610,7 @@ func (s *session) split() (errs, warnings []diag.Record) {
 func writeJSON(w io.Writer, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false) // "Mux<32>" and "sel <- x" as written
 	enc.Encode(v)
 }
 
@@ -518,7 +623,7 @@ func (s *session) check() int {
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	if !s.read(s.opts.files) {
+	if !s.readNamed() {
 		return exitUsage
 	}
 	d := s.compile(libs, allow)
@@ -559,7 +664,7 @@ func (s *session) simulate() int {
 	if len(s.opts.files) == 0 && !isBuiltin(libs, s.opts.top) {
 		return s.usageError("no input files")
 	}
-	if !s.read(s.opts.files) {
+	if !s.readNamed() {
 		return exitUsage
 	}
 	d := s.compile(libs, allow)
@@ -578,6 +683,13 @@ func (s *session) simulate() int {
 	}
 	nl, sm, code := s.netlist(d, top)
 	var watched []column
+	if code == exitOK && !s.opts.json {
+		if err := s.startViews(); err != nil {
+			s.closeViews()
+			return s.usageError("%v", err)
+		}
+		defer s.closeViews() // after an early return; the end of the run closes them first
+	}
 	if code == exitOK {
 		watched = s.watchedColumns(sm)
 	}
@@ -730,9 +842,12 @@ func (s *session) simulate() int {
 			doc.Dumps[d.path] = memoryJSON(d.mem, d.first, d.size, false)
 			continue
 		}
-		if err := d.write(s.stdout, opt); err != nil {
+		if err := d.write(s.stdout, opt, s.view(d.view)); err != nil {
 			problem(err)
 		}
+	}
+	if err := s.closeViews(); err != nil {
+		problem(err)
 	}
 	if s.opts.json {
 		doc.OK, doc.Stop, doc.Cycles = code == exitOK, stopNames[r.Stop], r.Cycles
@@ -788,14 +903,17 @@ func (s *session) test() int {
 	if s.opts.spec == "" {
 		return s.usageError("--spec is required")
 	}
-	f, err := spec.Load(s.opts.spec, s.opts.includes)
+	f, err := spec.Load(s.opts.spec, s.opts.includes, s.std)
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	files := append([]string{}, s.opts.files...)
+	files, ok := s.inputs(s.opts.files)
+	if !ok {
+		return exitUsage
+	}
 	for _, p := range f.Files {
-		path, _ := f.Path(p)
-		files = append(files, path)
+		name, path, _ := f.Design(p)
+		files = append(files, input{name, path})
 	}
 	top := f.Top
 	if s.opts.set["--top"] {

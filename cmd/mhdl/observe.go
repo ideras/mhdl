@@ -1,9 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -15,56 +15,10 @@ import (
 	"github.com/ideras/mhdl/trace"
 )
 
-// view sets how a value prints in a table: hex (the default), dec or signed.
-// JSON and traces always carry the bits.
-type view string
-
-const views = ":hex, :dec and :signed"
-
-// splitView splits PATH:VIEW.
-func splitView(s string) (string, view, error) {
-	i := strings.LastIndex(s, ":")
-	if i < 0 {
-		return s, "", nil
-	}
-	switch name := s[i+1:]; name {
-	case "hex":
-		return s[:i], "", nil
-	case "dec", "signed":
-		return s[:i], view(name), nil
-	case "asm":
-		return "", "", fmt.Errorf("'%s': the :asm view is not implemented yet; the views are %s", s, views)
-	default:
-		return "", "", fmt.Errorf("'%s': unknown view ':%s'; the views are %s", s, name, views)
-	}
-}
-
-func (v view) format(x uint64, width int) string {
-	switch v {
-	case "dec":
-		return strconv.FormatUint(x, 10)
-	case "signed":
-		shift := 64 - width
-		return strconv.FormatInt(int64(x<<shift)>>shift, 10)
-	}
-	return sim.Format(x, width)
-}
-
-// widest is the length of the longest text a value of width bits prints as.
-func (v view) widest(width int) int {
-	switch v {
-	case "dec":
-		return len(strconv.FormatUint(builtin.Mask(width), 10))
-	case "signed":
-		return len(strconv.FormatInt(math.MinInt64>>(64-width), 10))
-	}
-	return len(sim.Format(0, width))
-}
-
 // watchFlag is one entry of --watch: a path or pattern, and a view.
 type watchFlag struct {
 	path string
-	view view
+	view string // the name of a view, "" for hex
 }
 
 // column is one column of a table: the top chip's ports, the probes, then
@@ -77,10 +31,7 @@ type column struct {
 }
 
 func newColumn(w sim.Watch, v view) column {
-	name := w.Name()
-	if v != "" {
-		name += ":" + string(v)
-	}
+	name := w.Name() + v.suffix()
 	return column{name: name, w: w, view: v, width: max(len(name), v.widest(w.Width))}
 }
 
@@ -89,10 +40,10 @@ func defaultColumns(sm *sim.Sim) []column {
 	nl := sm.Netlist()
 	var cols []column
 	for _, i := range append(append([]int{}, nl.Inputs...), nl.Outputs...) {
-		cols = append(cols, newColumn(sm.SignalWatch(i), ""))
+		cols = append(cols, newColumn(sm.SignalWatch(i), view{}))
 	}
 	for _, p := range nl.Probes {
-		cols = append(cols, newColumn(sim.Watch{Path: "top." + p.Name, Width: p.Op.Width, Op: p.Op}, ""))
+		cols = append(cols, newColumn(sim.Watch{Path: "top." + p.Name, Width: p.Op.Width, Op: p.Op}, view{}))
 	}
 	return cols
 }
@@ -104,11 +55,16 @@ func (s *session) watchedColumns(sm *sim.Sim) []column {
 	for _, wf := range s.opts.watches {
 		ws, err := sm.Resolve(wf.path)
 		if err != nil {
-			s.diags = append(s.diags, diag.Warningf("W002", source.Span{}, "--watch %v", err))
+			d := diag.Warningf("W002", source.Span{}, "--watch %v", err)
+			var pe *sim.PathError
+			if errors.As(err, &pe) && pe.Help != "" {
+				d.WithHelp("%s", pe.Help)
+			}
+			s.diags = append(s.diags, d)
 			continue
 		}
 		for _, w := range ws {
-			cols = append(cols, newColumn(w, wf.view))
+			cols = append(cols, newColumn(w, s.view(wf.view)))
 		}
 	}
 	return cols
@@ -138,7 +94,7 @@ func header(cols []column) []string {
 func row(sm *sim.Sim, cols []column, cycle int) []string {
 	r := []string{strconv.Itoa(cycle)}
 	for _, c := range cols {
-		r = append(r, c.view.format(sm.Value(c.w), c.w.Width))
+		r = append(r, c.view.format(sm.Value(c.w), c.w.Width, ""))
 	}
 	return r
 }

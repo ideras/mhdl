@@ -1,0 +1,4 @@
+examples/checks/e022_value_too_big.hdl:8:31: error[E022]: '$LIMIT' is 300, which does not fit in 8 bits
+    8 |         Eq<8> eq(a <- x, b <- $LIMIT, y -> hit);
+      |                               ^^^^^^
+  help: 8 bits hold 0 to 255; 300 needs 9 bits

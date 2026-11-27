@@ -1,0 +1,9 @@
+// expect: E022  '8'd300' does not fit in 8 bits
+//   mhdl check examples/checks/e022_literal_too_big.hdl
+chip LiteralTooBig {
+    in  x[8];
+    out hit;
+    impl {
+        Eq<8> e(a <- x, b <- 8'd300, y -> hit);
+    }
+}

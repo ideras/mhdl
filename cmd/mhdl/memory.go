@@ -20,7 +20,7 @@ type memLoad struct {
 type memDump struct {
 	flag        string // for messages
 	path        string
-	view        view
+	view        string // the name of a view, "" for hex
 	from        uint64 // with ranged, COUNT cells from the address from
 	count       int
 	ranged      bool
@@ -38,10 +38,7 @@ func parseDump(val string) (memDump, error) {
 	}
 	d.file = file
 	path, rng, ranged := strings.Cut(spec, "@")
-	path, v, err := splitView(path)
-	if err != nil {
-		return d, fmt.Errorf("--dump %v", err)
-	}
+	path, v := splitView(path)
 	if v != "" && file != "" {
 		return d, fmt.Errorf("--dump %s: a view sets how a table prints, but =FILE writes the file's own format", val)
 	}
@@ -121,7 +118,7 @@ func (d *memDump) prepare(sm *sim.Sim) error {
 }
 
 // write prints the dump as a table, or exports it to its file.
-func (d *memDump) write(w io.Writer, opt memfile.Options) error {
+func (d *memDump) write(w io.Writer, opt memfile.Options, v view) error {
 	l := d.mem.Layout()
 	if d.file != "" {
 		if err := memfile.Export(d.mem, d.file, l.Addr(d.first), d.size, opt); err != nil {
@@ -130,21 +127,30 @@ func (d *memDump) write(w io.Writer, opt memfile.Options) error {
 		return nil
 	}
 	fmt.Fprintln(w)
-	writeTable(w, d.path, d.mem, d.first, d.size, d.view)
+	writeTable(w, d.path, d.mem, d.first, d.size, v)
 	return nil
 }
 
 // writeTable prints size cells of a memory from cell first: one row per
 // cell, with its address when addresses are not cell numbers, its label
-// (w[4]), its name when the memory names its cells, and its value.
+// (w[4]), its name when the memory names its cells, and its value. A view
+// adds a column, so the value is always there in hex too.
 //
-//	top.dmem: 2 of 1024 cells of 32 bits
-//	0x10010000  w[0]  0x00000003
-//	0x10010004  w[1]  0x00000005
+//	top.imem: 2 of 1024 cells of 32 bits
+//	0x00400000  w[0]  0x20080005  addi $t0, $zero, 5
+//	0x00400004  w[1]  0x2009000a  addi $t1, $zero, 10
 func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v view) {
 	l := m.Layout()
+	cell := func(i int) []string {
+		x := m.Peek(i)
+		r := []string{sim.Format(x, l.Width)}
+		if v.name != "" {
+			r = append(r, v.format(x, l.Width, fmt.Sprintf("%08x", l.Addr(i))))
+		}
+		return r
+	}
 	if l.Depth == 1 {
-		fmt.Fprintf(w, "%s: %s\n", path, v.format(m.Peek(0), l.Width))
+		fmt.Fprintf(w, "%s: %s\n", path, strings.Join(cell(0), "  "))
 		return
 	}
 	if size == l.Depth {
@@ -166,7 +172,7 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v v
 			}
 			r = append(r, name)
 		}
-		rows = append(rows, append(r, v.format(m.Peek(i), l.Width)))
+		rows = append(rows, append(r, cell(i)...))
 	}
 	widths := make([]int, len(rows[0]))
 	for _, r := range rows {

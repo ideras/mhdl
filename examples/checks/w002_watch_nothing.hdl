@@ -1,0 +1,10 @@
+// expect: W002  --watch 'top.add.carry' not found
+// A --watch path that matches nothing is a warning, and the run goes on.
+//   mhdl run examples/checks/w002_watch_nothing.hdl --cycles 0 --watch top.add.carry
+chip WatchNothing {
+    in  a[4], b[4];
+    out sum[4];
+    impl {
+        Add<4> add(a <- a, b <- b, cin <- false, sum -> sum, cout -> _);
+    }
+}

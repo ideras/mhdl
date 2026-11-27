@@ -1,0 +1,4 @@
+examples/checks/w001_unused_wire.hdl:8:14: warning[W001]: wire 'spare' is never used
+    8 |         wire spare;
+      |              ^^^^^
+  help: remove it if the chip does not need it

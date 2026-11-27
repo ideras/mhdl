@@ -1,0 +1,27 @@
+// Reference chips for the core library, written in MHDL from gates. A design
+// names this file to use them:
+//
+//   mhdl check adder4.hdl std/core.hdl
+
+// A half adder: adds two bits.
+chip HalfAdder {
+    in  a, b;
+    out sum;    // a xor b
+    out carry;  // a and b
+    impl {
+        Xor x(a <- a, b <- b, y -> sum);
+        And c(a <- a, b <- b, y -> carry);
+    }
+}
+
+// A full adder: adds two bits and a carry in, with two half adders.
+chip FullAdder {
+    in  a, b, cin;
+    out sum;   // a xor b xor cin
+    out cout;  // 1 when at least two of a, b and cin are 1
+    impl {
+        HalfAdder h1(a <- a, b <- b, sum -> s1, carry -> c1);
+        HalfAdder h2(a <- s1, b <- cin, sum -> sum, carry -> c2);
+        Or        o(a <- c1, b <- c2, y -> cout);
+    }
+}

@@ -68,7 +68,11 @@ func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
 				if _, ok := err.(budgetError); ok {
 					code = "E051"
 				}
-				return nil, diag.List{diag.Errorf(code, n.Span, "%v", err)}
+				d := diag.Errorf(code, n.Span, "%v", err)
+				if code == "E051" {
+					d.WithHelp("the memories of a design may hold %s cells in all; give this one a smaller DEPTH", thousands(s.opts.MaxCells))
+				}
+				return nil, diag.List{d}
 			}
 			nd.comp = c
 			if clk, ok := c.(builtin.Clocked); ok {

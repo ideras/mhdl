@@ -1,0 +1,4 @@
+examples/checks/e020_width.hdl:8:34: error[E020]: width mismatch on pin 'b' of Add<32>: expected 32 bits, got 16 (signal 'imm')
+    8 |         Add<32> add(a <- x, b <- imm, cin <- false, sum -> y, cout -> _);
+      |                                  ^^^
+  help: widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>

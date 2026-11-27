@@ -23,7 +23,7 @@ Each built-in chip becomes a plain Go type that implements a few small interface
 | `top.rf.r[8]`, `top.dmem.w[4]` | Paths special-cased per chip | A cell label in the `Layout`; works for any memory |
 | Halt when "no register, memory word or PC" changes | The tool knows which chips hold state | `Tick` reports whether anything changed |
 | ALU operation codes | The textbook encoding | One ALU engine; the library supplies the op table |
-| Disassembly comments in `--table` | A MIPS decoder inside the tracer | An `asm` value view registered by the `mips` library |
+| Disassembly comments in `--table` | A MIPS decoder inside the tracer | A view printed by a program, `--view asm=mips-disasm`; the tool knows no instruction set |
 
 ## Two kinds of "read-only"
 
@@ -163,28 +163,29 @@ type Func func(in, out []uint64)
 
 func (f Func) Eval(in, out []uint64) { f(in, out) }
 
-// Library is a named set of chips plus what comes with them.
+// Library is a named set of chips.
 type Library struct {
-	Name       string
-	Specs      []*Spec
-	Formatters map[string]Formatter // value views for dumps and traces: "asm" in mips
+	Name  string
+	Specs []*Spec
 }
-
-// Formatter renders a value for people: 0x20080005 -> "addi $t0, $zero, 5".
-type Formatter func(v uint64, width int) string
 ```
 
-`mhdl chips` is generated from the `Spec`, plus one default instance to see which interfaces the chip implements:
+A library brings chips only. Views of values, such as a disassembly, are not Go code in a library but programs given with `--view NAME=COMMAND` (see Views in the language spec), so that a course with another processor, or students writing their own disassembler, need no change to the tool. `mips-disasm`, the reference MIPS32 disassembler, is a program of its own in `cmd/mips-disasm`.
+
+`mhdl chips` is generated from the `Spec`, plus one instance with the default parameters (a required parameter takes its smallest value) to see which interfaces the chip implements. The memory line gives that instance's numbers, and says so:
 
 ```
 $ mhdl chips RegFile
 RegFile<N = 32, NREGS = 32>                        library mips
   two combinational read ports, one write port at the edge; $zero is hardwired
+  where 1 <= N <= 64, 2 <= NREGS <= 1024
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
-  is   Clocked; Memory r[NREGS] of N bits, named; Loadable
+  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
 ```
+
+A chip written in MHDL, such as a std chip, shows its documentation instead: the `//` block above `chip`, and the comment after each port line.
 
 ### Pin timing
 
@@ -461,7 +462,9 @@ The conformance suite then covers it automatically. The exam platform can regist
 | Library | Chips | Also brings |
 | --- | --- | --- |
 | `core` | `Nand` `Not` `And` `Or` `Xor` `Nor` `AndReduce` `OrReduce` `Eq` `Mux` `Mux4` `Decoder` `Add` `SignExt` `ZeroExt` `ShiftL` `DFF` `Reg` `ROM` `RAM` | `std/core.hdl`: `HalfAdder`, `FullAdder` |
-| `mips` | `InstrMem` `DataMem` `RegFile` `ALU` | Register names, the `asm` value view, `std/mips.hdl`: `ALUControl`, `MipsControl` |
+| `mips` | `InstrMem` `DataMem` `RegFile` `ALU` | Register names; `std/mips.hdl`: `ALUControl`, `MipsControl` |
+
+- The std files are MHDL, not Go: files of the std folder, which a design names (`std/mips.hdl`). They come with the tool but are not built into it. The reference disassembler, `mips-disasm`, is a separate program for `--view`.
 
 - `--lib core,mips` is the default, so the course sees the same chip names as in the draft. A gate-level lab can use `--lib core`.
 - The register-file and ALU engines live in `core`'s Go package, but only ISA libraries register them. Their port shape, the register 0 rule and the op encoding are ISA choices. A later RISC-V library would register its own `RegFile` (ABI names, `x0` hardwired) and `ALU` over the same engines.
@@ -580,14 +583,14 @@ Each form works on any memory, by its path. The draft's shortcuts for "the only 
 | `--load PATH=FILE` | `--load top.imem=prog.hex` |
 | `--dump PATH[@ADDR:COUNT][=FILE]` | `--dump top.rf`, `--dump top.dmem@0x10010000:16` |
 | `--set PATH=V`, `--set 'PATH.r[$sp]=V'` | `--set top.pcReg=0x00400100` |
-| `--watch PATH[:VIEW]` | `--watch top.inst:asm` |
+| `--watch PATH[:VIEW]` | `--watch top.inst:asm`, with `--view asm=mips-disasm` |
 
-A path that matches no memory is a usage error (exit code 4) that lists the memories with their chips, for example: `'top.nothing' is not a memory of Cpu (its memories: top.pcReg (Reg), top.imem (InstrMem), top.rf (RegFile), top.dmem (DataMem))`. Without `=FILE`, `--dump` prints a table with cell names, and a view such as `--dump top.imem:asm` adds disassembly.
+A path that matches no memory is a usage error (exit code 4) that lists the memories with their chips, for example: `'top.nothing' is not a memory of Cpu (its memories: top.pcReg (Reg), top.imem (InstrMem), top.rf (RegFile), top.dmem (DataMem))`. Without `=FILE`, `--dump` prints a table with cell names, and a view such as `--dump top.imem:asm` adds a column with the disassembly next to the hex values.
 
 ```
 mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex \
     --load top.rf=init-regs.hex --dump top.rf=final-regs.hex \
-    --dump top.dmem@0x10010000:16 --watch top.inst:asm --table
+    --dump top.dmem@0x10010000:16 --view asm=mips-disasm --watch top.inst:asm --table
 ```
 
 In a test spec, `load`, `init` and `expect.state` are keyed by path too. `init` makes it possible to test a student's function with arguments in registers:
@@ -641,7 +644,7 @@ These changes are now part of the language spec.
 1. **Lexical structure.** Add `clog2(x)` to the compile-time expressions. The draft already uses it for `ALU` and `RegFile` pin widths but never defines it.
 2. **Built-in chips.** Split the section into the `core` and `mips` libraries, add `ROM` and `RAM`. Each pin table gets a "sampled at the edge" mark.
 3. **Simulation semantics, step 3.** Order chips over combinational pins only, and define E040 as a loop through combinational pins.
-4. **Probes, tracing and memory loading.** Use `--load`, `--dump`, `--set` and `--watch` on any memory path, with views (`:asm`) and the new `--changes`. The draft's `--rom`, `--ram`, `--dump-regs` and `--dump-mem` give way to paths. Add `--lib`.
+4. **Probes, tracing and memory loading.** Use `--load`, `--dump`, `--set` and `--watch` on any memory path, with views (`:dec`, `:signed`, and programs given with `--view`, such as `asm`) and the new `--changes`. The draft's `--rom`, `--ram`, `--dump-regs` and `--dump-mem` give way to paths. Add `--lib`.
 5. **Test specs.** Add `load`, `init` and `expect.state` keyed by path, in place of the draft's `rom`, `ram`, `regs` and `mem`.
 6. **Running untrusted submissions.** Add a total storage budget (`Env.Reserve`) to the E051 limits, so a huge `DEPTH` cannot exhaust the exam machine.
 7. **Go package layout.** Add `builtin`, `builtin/state`, `builtin/testkit`, `lib/core`, `lib/mips` and `memfile`, and replace the single `builtin` package.

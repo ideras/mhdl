@@ -1,0 +1,4 @@
+examples/checks/e014_connected_twice.hdl:7:24: error[E014]: pin 'a' of Nand is connected twice
+    7 |         Nand g(a <- p, a <- q, b <- q, y -> y);
+      |                        ^
+  help: keep one connection for each pin

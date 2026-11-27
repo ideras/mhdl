@@ -1,0 +1,4 @@
+examples/checks/e013_unconnected_pin.hdl:7:9: error[E013]: pin 'sel' of Mux<32> is not connected
+    7 |         Mux<32> m(a <- a, b <- b, y -> y);
+      |         ^^^
+  help: connect it, as in 'sel <- signal', or tie it to a constant, as in 'sel <- false'

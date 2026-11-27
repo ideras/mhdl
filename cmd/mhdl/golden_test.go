@@ -1,0 +1,59 @@
+package main
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite the .golden files of examples/checks")
+
+// commandLine is the command a check file documents, run from the
+// repository root: "//   mhdl check examples/checks/e060_not_allowed.hdl --allow Nand".
+var commandLine = regexp.MustCompile(`(?m)^//   mhdl (.+)$`)
+
+// TestGolden runs the command of every file in examples/checks and compares
+// what it prints on stderr, diagnostics with their source line, caret and
+// help line, with the file's .golden file. A file that prints nothing has no
+// .golden file. go test ./cmd/mhdl -run TestGolden -update rewrites them.
+func TestGolden(t *testing.T) {
+	t.Chdir("../..")
+	files, _ := filepath.Glob("examples/checks/*.hdl")
+	if len(files) < 20 {
+		t.Fatalf("found %d check files", len(files))
+	}
+	for _, name := range files {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"check", name}
+		if m := commandLine.FindStringSubmatch(string(src)); m != nil {
+			args = strings.Fields(m[1])
+		}
+		if !strings.Contains(strings.Join(args, " "), name) {
+			t.Errorf("%s: its command does not name it: mhdl %s", name, strings.Join(args, " "))
+			continue
+		}
+		_, _, errOut := mhdl(args...)
+		golden := strings.TrimSuffix(name, ".hdl") + ".golden"
+		if *update {
+			if errOut == "" {
+				os.Remove(golden)
+			} else if err := os.WriteFile(golden, []byte(errOut), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		want, err := os.ReadFile(golden)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if errOut != string(want) {
+			t.Errorf("mhdl %s:\n%s\nwant (%s):\n%s", strings.Join(args, " "), errOut, golden, want)
+		}
+	}
+}

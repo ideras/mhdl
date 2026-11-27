@@ -1,0 +1,10 @@
+// expect: E032  'in' port 'a' cannot be driven inside the chip
+//   mhdl check examples/checks/e032_drive_input.hdl
+chip DriveInput {
+    in  a, b;
+    out y;
+    impl {
+        a <- b;
+        y <- a;
+    }
+}

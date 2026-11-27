@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"math/bits"
 	"unicode/utf8"
 
 	"github.com/ideras/mhdl/diag"
@@ -132,8 +133,10 @@ func (l *Lexer) illegal(start int, msg, help string) Token {
 	return t
 }
 
-func (l *Lexer) problem(t Token, format string, args ...any) {
-	l.diags = append(l.diags, diag.Errorf("E022", t.Span, format, args...))
+func (l *Lexer) problem(t Token, format string, args ...any) *diag.Diagnostic {
+	d := diag.Errorf("E022", t.Span, format, args...)
+	l.diags = append(l.diags, d)
+	return d
 }
 
 func (l *Lexer) skipWord() {
@@ -232,7 +235,11 @@ func (l *Lexer) sized(start int, widthText string) Token {
 		l.problem(t, "'%s' is %s bits wide, but a signal has 1 to 64 bits", text, widthText)
 	case p == overflow || (width < 64 && v>>width != 0):
 		t.Width = int(width)
-		l.problem(t, "'%s' does not fit in %d bits", text, width)
+		d := l.problem(t, "'%s' does not fit in %d bits", text, width)
+		if p != overflow {
+			need := 64 - bits.LeadingZeros64(v)
+			d.WithHelp("%d bits hold 0 to %d; %s needs %d bits, as in %d'%s", width, uint64(1)<<width-1, rest[1:], need, need, rest)
+		}
 	default:
 		t.Width = int(width)
 	}

@@ -1,9 +1,10 @@
 # MHDL examples
 
-These circuits exercise the `core` and `mips` libraries of the language spec, and double as the acceptance tests of the implementation. Each example has a folder with its `.hdl` files, its test specs and its data. Each `.hdl` file starts with the command that runs it, and each test spec lists its own design files (`files`). `run_examples.sh` runs everything and checks the exit codes and diagnostic codes:
+These circuits exercise the `core` and `mips` libraries of the language spec, and double as the acceptance tests of the implementation. Each example has a folder with its `.hdl` files, its test specs and its data. Each `.hdl` file starts with the command that runs it, and each test spec lists its own design files (`files`). The MIPS examples use the reference chips of the std folder, `std/mips.hdl`, at the root of the repository. `run_examples.sh` runs everything and checks the exit codes, the diagnostic codes and some of the text:
 
 ```
 go build -o mhdl ./cmd/mhdl
+go build -o mips-disasm ./cmd/mips-disasm   # for the --view checks
 MHDL=./mhdl examples/run_examples.sh
 ```
 
@@ -20,11 +21,11 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `core/shiftreg/` | A chain of `DFF`s |
 | `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
 | `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
-| `mips/common/` | `ALUControl` and `MipsControl`, shared by `control/` and `cpu/` as `../common/control.hdl` |
-| `mips/control/` | The control unit's 18 vectors, `memRead` included |
+| `../std/` | The reference chips: `std/core.hdl` (`HalfAdder`, `FullAdder`) and `std/mips.hdl` (`ALUControl`, `MipsControl`), named by `control/` and `cpu/` as `std/mips.hdl` |
+| `mips/control/` | The control unit's 18 vectors, `memRead` included, run against `std/mips.hdl` |
 | `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper |
 | `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp` |
-| `checks/` | One file per diagnostic (`// expect: E040`, `// expect: W003`), plus `ok_*` files the checker must accept |
+| `checks/` | One file per diagnostic code or case (`// expect: E040`, `// expect: W003`), with the command that shows it (`//   mhdl check ...`) and the exact output in a `.golden` file next to it, plus `ok_*` files the checker must accept |
 
 ## Where each spec rule is tested
 
@@ -37,7 +38,13 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | Concatenation and repetition; their parts need a width of their own (E020); a count must be at least 1 (E052) | `parts/`, `gates/` (`NandMux`), `checks/e020_concat_part.hdl`, `checks/e052_repeat_count.hdl` |
 | A wire can be driven in its declaration | `gates/` (`NandMux`) |
 | A `const` inside an `if` body is local to it | `OrTree` in `adders/` |
-| A spec may name files outside its folder with `..`, inside the current directory | `mips/control/control.json`, `mips/cpu/*.json` |
+| A spec may name files outside its folder with `..`, inside the current directory | `TestPaths` in `spec/spec_test.go` |
+| `std/mips.hdl` is the file of the std folder from any directory; a local file wins; `--no-std` leaves the folder out | `run_examples.sh` ("the std folder"), `TestStd` in `cmd/mhdl`, `TestStdFiles` in `spec` |
+| A design that uses a std chip without naming its file is E010, with a help that names the file; writing it and naming the file too is E034 | `checks/e010_std_chip.hdl`, `checks/e034_std_chip.hdl` |
+| `mhdl chips` lists the built-ins and std chips, `--lib` limits it, a name describes one chip, an unknown name suggests one | `run_examples.sh` ("mhdl chips") |
+| A `//` block above `chip` and a comment after a port line are documentation | `std/*.hdl`, through `mhdl chips MipsControl` |
+| `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `cmd/mips-disasm` tests |
+| Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `cmd/mhdl` |
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |

@@ -1,6 +1,6 @@
 // The single-cycle MIPS32 datapath from the worked example of the language
 // spec, unchanged. It uses every chip of the mips library (InstrMem, DataMem,
-// RegFile, ALU) and the MipsControl of ../common/control.hdl.
+// RegFile, ALU) and the MipsControl of std/mips.hdl.
 //
 //   mhdl test --spec examples/mips/cpu/sum.json
 //

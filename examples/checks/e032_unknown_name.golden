@@ -1,0 +1,4 @@
+examples/checks/e032_unknown_name.hdl:7:33: error[E032]: unknown name 'bb'
+    7 |         Add<4> add(a <- a, b <- bb, cin <- false, sum -> sum, cout -> _);
+      |                                 ^^
+  help: did you mean 'b'?

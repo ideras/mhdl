@@ -1,0 +1,4 @@
+examples/checks/e012_arrow.hdl:7:16: error[E012]: pin 'a' of Nand is an input; use '<-'
+    7 |         Nand n(a -> p, b <- q, y -> y);
+      |                ^
+  help: an input pin is fed from a signal: a <- signal

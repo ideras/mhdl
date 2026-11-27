@@ -1,5 +1,6 @@
 # Build output
 /mhdl
+/mips-disasm
 /bin/
 *.test
 *.out

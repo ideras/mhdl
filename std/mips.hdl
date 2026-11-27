@@ -1,15 +1,17 @@
-// Reference control unit for the single-cycle CPU, written in MHDL from core
-// chips only (Eq, OrReduce, Mux4). These are the candidates for std/mips.hdl.
+// Reference chips for the single-cycle MIPS32 CPU, written in MHDL from core
+// chips only (Eq, OrReduce, Mux4). A design names this file to use them:
 //
-// Shared by the control and cpu examples, which name it "../common/control.hdl".
+//   mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex
 //
-//   mhdl test --spec examples/mips/control/control.json
+// An instructor can leave MipsControl out so that students write their own.
 
-// The textbook two-level ALU decode.
-//   aluOp 00: ADD (lw, sw, addi)   01: SUB (beq)   10: from funct (R-type)
+// The second level of the textbook ALU decode. aluOp, from MipsControl, and
+// the funct field of an R-type instruction give the op code of the ALU. The
+// funct of and (0x24), and any funct not listed below, gives 0000: the AND.
 chip ALUControl {
-    in  aluOp[2], funct[6];
-    out aluCtl[4];
+    in  aluOp[2];   // 00: add (lw, sw, addi), 01: sub (beq), 10: from funct (R-type)
+    in  funct[6];   // bits 5..0 of the instruction
+    out aluCtl[4];  // the op code of the mips ALU
     impl {
         Eq<6> fAdd(a <- funct, b <- 6'h20, y -> isAdd);
         Eq<6> fAddu(a <- funct, b <- 6'h21, y -> isAddu);
@@ -23,7 +25,6 @@ chip ALUControl {
         Eq<6> fSll(a <- funct, b <- 6'h00, y -> isSll);
         Eq<6> fSrl(a <- funct, b <- 6'h02, y -> isSrl);
         Eq<6> fSra(a <- funct, b <- 6'h03, y -> isSra);
-        // and (0x24), and any funct not listed, gives 0000: the ALU's AND.
 
         // Each bit of the ALU code is the OR of the functions that set it:
         //   and 0000  or 0001  add 0010  xor 0011  sll 0100  srl 0101
@@ -45,14 +46,22 @@ chip ALUControl {
     }
 }
 
-// Decodes op and funct for add, addu, sub, subu, and, or, xor, nor, slt,
-// sltu, sll, srl, sra, addi, lw, sw and beq. Any other op, including lui
-// (an exercise), leaves every control signal at 0, so the instruction does
-// nothing but advance the PC. memRead is the read enable of DataMem: only lw
-// reads data memory.
+// The main control unit of the single-cycle CPU. It decodes op and funct
+// into the control signals of the datapath, and knows add, addu, sub, subu,
+// and, or, xor, nor, slt, sltu, sll, srl, sra, addi, lw, sw and beq. Any
+// other op, including lui (an exercise), leaves every control signal at 0,
+// so the instruction does nothing but advance the PC.
 chip MipsControl {
-    in  op[6], funct[6];
-    out regDst, aluSrc, memToReg, regWrite, memRead, memWrite, branch, aluCtl[4];
+    in  op[6];      // bits 31..26 of the instruction
+    in  funct[6];   // bits 5..0 of the instruction
+    out regDst;     // 1: the register written is rd (R-type); 0: rt
+    out aluSrc;     // 1: the ALU's b is the sign-extended immediate (addi, lw, sw)
+    out memToReg;   // 1: the value written back is the word read from DataMem (lw)
+    out regWrite;   // 1: the register file is written at the edge
+    out memRead;    // the read enable of DataMem: 1 for lw only
+    out memWrite;   // 1: DataMem is written at the edge (sw)
+    out branch;     // 1 for beq: the branch is taken when the ALU's zero is 1
+    out aluCtl[4];  // the op code of the mips ALU, from ALUControl
     impl {
         Eq<6> dR(a <- op, b <- 6'h00, y -> isR);
         Eq<6> dAddi(a <- op, b <- 6'h08, y -> isAddi);

@@ -1,0 +1,4 @@
+examples/checks/w003_shadow.hdl:6:6: warning[W003]: chip 'Not' in w003_shadow.hdl replaces the built-in Not
+    6 | chip Not {
+      |      ^^^
+  help: rename it to keep the built-in, or hide this warning with -Wno-W003

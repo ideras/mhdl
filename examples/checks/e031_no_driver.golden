@@ -1,0 +1,4 @@
+examples/checks/e031_no_driver.hdl:5:9: error[E031]: bits 15..0 of 'r' are never driven
+    5 |     out r[32];
+      |         ^
+  help: drive them too, as in 'r[15..0] <- ...;'

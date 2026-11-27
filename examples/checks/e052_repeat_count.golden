@@ -1,0 +1,4 @@
+examples/checks/e052_repeat_count.hdl:8:15: error[E052]: the repetition count '$N' is 0
+    8 |         y <- {$N{a}};
+      |               ^^
+  help: a repetition needs a count of at least 1; when the count can be 0, choose the value with an 'if'

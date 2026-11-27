@@ -1,0 +1,4 @@
+examples/checks/e040_gate_loop.hdl:8:13: error[E040]: combinational loop: a -> b -> a
+    8 |         Not a(x <- y, y -> p);
+      |             ^
+  help: every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge

@@ -1,0 +1,4 @@
+examples/checks/e032_drive_input.hdl:7:9: error[E032]: 'in' port 'a' cannot be driven inside the chip
+    7 |         a <- b;
+      |         ^
+  help: the chip that uses this one drives 'a'; drive a wire or an 'out' port instead

@@ -1,0 +1,4 @@
+examples/checks/e010_std_chip.hdl:8:9: error[E010]: no chip named 'MipsControl'
+    8 |         MipsControl ctl(op <- inst[31..26], funct <- inst[5..0], regDst -> _, aluSrc -> _,
+      |         ^^^^^^^^^^^
+  help: MipsControl is in std/mips.hdl: name that file too, on the command line or in a spec's "files"

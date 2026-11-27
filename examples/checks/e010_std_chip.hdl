@@ -1,0 +1,12 @@
+// expect: E010  no chip named 'MipsControl'
+// MipsControl is a std chip: the design must name std/mips.hdl to use it.
+//   mhdl check examples/checks/e010_std_chip.hdl
+chip StdChip {
+    in  inst[32];
+    out regWrite;
+    impl {
+        MipsControl ctl(op <- inst[31..26], funct <- inst[5..0], regDst -> _, aluSrc -> _,
+                        memToReg -> _, regWrite -> regWrite, memRead -> _, memWrite -> _,
+                        branch -> _, aluCtl -> _);
+    }
+}

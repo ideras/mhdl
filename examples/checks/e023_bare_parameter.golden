@@ -1,0 +1,4 @@
+examples/checks/e023_bare_parameter.hdl:7:31: error[E023]: 'LIMIT' is a parameter, not a signal
+    7 |         Eq<8> eq(a <- x, b <- LIMIT, y -> hit);
+      |                               ^^^^^
+  help: use '$LIMIT' to make a signal from its value

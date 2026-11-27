@@ -1,0 +1,4 @@
+examples/checks/e051_memory_budget.hdl:8:48: error[E051]: memories need more than 4,194,304 cells
+    8 |         RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
+      |                                                ^^^
+  help: the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH

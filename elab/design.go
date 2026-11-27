@@ -21,6 +21,7 @@ import (
 	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/parser"
 	"github.com/ideras/mhdl/source"
+	"github.com/ideras/mhdl/stdlib"
 )
 
 // Limits from the language spec.
@@ -33,6 +34,9 @@ const (
 type Options struct {
 	Libraries []*builtin.Library // in order; the first library with a name wins
 	Allow     []string           // when not nil, the only built-in chips allowed (--allow)
+	// Elsewhere says where a chip the design cannot use is, for the help of
+	// E010: "the mips library, which --lib leaves out", or "std/mips.hdl".
+	Elsewhere map[string]string
 }
 
 // Design holds the chips of every source file of one design.
@@ -77,14 +81,28 @@ func New(files []*ast.File, opts Options) *Design {
 				if prev.Name.At.File != c.Name.At.File {
 					where = prev.Name.At.Position().String()
 				}
-				d.errorf("E034", c.Name.At, "chip '%s' is already defined at %s", name, where)
+				prevStd, std := stdlib.IsStd(prev.Name.At.File.Name), stdlib.IsStd(c.Name.At.File.Name)
+				if prevStd == std {
+					d.errorf("E034", c.Name.At, "chip '%s' is already defined at %s", name, where).
+						WithHelp("rename one of them, or leave one of the files out")
+					continue
+				}
+				// One is a std chip: the error goes to the one the student wrote.
+				own, stdChip := prev, c
+				if prevStd {
+					own, stdChip = c, prev
+				}
+				stdFile := stdChip.Name.At.File.Name
+				d.errorf("E034", own.Name.At, "chip '%s' is also defined in %s", name, stdFile).
+					WithHelp("leave %s out to use your own %s, or rename yours", stdFile, name)
 				continue
 			}
 			d.chips[name] = c
 			d.order = append(d.order, c)
 			if _, ok := d.builtins[name]; ok {
 				d.warnf("W003", c.Name.At, "chip '%s' in %s replaces the built-in %s",
-					name, filepath.Base(c.Name.At.File.Name), name)
+					name, filepath.Base(c.Name.At.File.Name), name).
+					WithHelp("rename it to keep the built-in, or hide this warning with -Wno-W003")
 			}
 		}
 	}
@@ -149,7 +167,8 @@ func (d *Design) Netlist(top string) (*Netlist, error) {
 	}
 	if spec, ok := d.builtins[name.Name]; ok {
 		if d.allow != nil && !d.allow[spec.Name] {
-			d.errorf("E060", name.At, "'%s' is not allowed in this exercise", spec.Name)
+			d.errorf("E060", name.At, "'%s' is not allowed in this exercise", spec.Name).
+				WithHelp("the built-in chips allowed here are: %s", d.allowList())
 			return nil, nil
 		}
 		params, ok := d.bindBuiltin(spec, args, nil, name.At, d.errorf)
@@ -164,7 +183,7 @@ func (d *Design) Netlist(top string) (*Netlist, error) {
 		return builtinNetlist(top, spec, params, widths, name.At), nil
 	}
 	msg := fmt.Sprintf("no chip named '%s'", name.Name)
-	if s := suggest(name.Name, d.allNames()); s != "" {
+	if s := Suggest(name.Name, d.allNames()); s != "" {
 		msg += fmt.Sprintf("; did you mean '%s'?", s)
 	}
 	return nil, &UsageError{msg}
@@ -280,6 +299,34 @@ func (d *Design) bindUser(chip *ast.Chip, args []*ast.GenericArg, sc *scope, at 
 	return d.bind(chip.Name.Name, userParams(chip), args, sc, at, report)
 }
 
+// signature writes a chip with its parameters, as mhdl chips does:
+// "Mux<N = 1>", "RippleAdder<N = 32>".
+func signature(chip string, params []param) string {
+	if len(params) == 0 {
+		return chip
+	}
+	var ps []string
+	for _, p := range params {
+		switch {
+		case p.defExpr != nil:
+			ps = append(ps, p.name+" = "+ast.ExprString(p.defExpr))
+		case p.required:
+			ps = append(ps, p.name)
+		default:
+			ps = append(ps, fmt.Sprintf("%s = %d", p.name, p.def))
+		}
+	}
+	return chip + "<" + strings.Join(ps, ", ") + ">"
+}
+
+// genericsHelp is the help of E050: the chip's parameters.
+func genericsHelp(chip string, params []param) string {
+	if len(params) == 0 {
+		return fmt.Sprintf("%s has no generic parameters", chip)
+	}
+	return "the chip is " + signature(chip, params)
+}
+
 func (d *Design) bindBuiltin(spec *builtin.Spec, args []*ast.GenericArg, sc *scope, at source.Span, report reportFunc) (builtin.Params, bool) {
 	vals, ok := d.bind(spec.Name, builtinParams(spec), args, sc, at, report)
 	if !ok {
@@ -314,20 +361,22 @@ func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *s
 		if a.Name != nil {
 			name = a.Name.Name
 			if !hasParam(params, name) {
-				report("E050", a.Name.At, "chip %s has no parameter '%s'", chip, name)
+				report("E050", a.Name.At, "chip %s has no parameter '%s'", chip, name).WithHelp("%s", genericsHelp(chip, params))
 				ok = false
 				continue
 			}
 		} else {
 			if pos >= len(params) {
-				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, plural(len(params), "generic argument"), len(args))
+				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, plural(len(params), "generic argument"), len(args)).
+					WithHelp("%s", genericsHelp(chip, params))
 				return nil, false
 			}
 			name = params[pos].name
 			pos++
 		}
 		if _, dup := given[name]; dup {
-			report("E050", a.Span(), "parameter '%s' of chip %s is given twice", name, chip)
+			report("E050", a.Span(), "parameter '%s' of chip %s is given twice", name, chip).
+				WithHelp("give each parameter once; %s", genericsHelp(chip, params))
 			ok = false
 			continue
 		}
@@ -351,7 +400,8 @@ func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *s
 		case !p.required:
 			v = p.def
 		default:
-			report("E050", at, "chip %s needs a value for '%s'", chip, p.name)
+			report("E050", at, "chip %s needs a value for '%s'", chip, p.name).
+				WithHelp("%s; give '%s' a value, such as %s<%s = 8>", genericsHelp(chip, params), p.name, chip, p.name)
 			return nil, false
 		}
 		if p.check != nil {
@@ -360,7 +410,7 @@ func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *s
 				if !isArg {
 					span = at
 				}
-				report("E050", span, "%s: %v", chip, err)
+				report("E050", span, "%s: %v", chip, err).WithHelp("%s", genericsHelp(chip, params))
 				return nil, false
 			}
 		}
@@ -394,9 +444,9 @@ func thousands(n int) string {
 	return s
 }
 
-// suggest returns the candidate closest to name, if it is close enough to
+// Suggest returns the candidate closest to name, if it is close enough to
 // be a typo, or "".
-func suggest(name string, candidates []string) string {
+func Suggest(name string, candidates []string) string {
 	candidates = slices.Sorted(slices.Values(candidates)) // ties go to the first name, whatever the map order
 	best, bestD := "", 3
 	for _, c := range candidates {
@@ -448,6 +498,17 @@ type scope struct {
 
 func (s *scope) child() *scope {
 	return &scope{parent: s, vals: map[string]uint64{}, kinds: map[string]string{}}
+}
+
+// names returns every compile-time name in scope.
+func (s *scope) names() []string {
+	var names []string
+	for ; s != nil; s = s.parent {
+		for n := range s.vals {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 func (s *scope) lookup(name string) (uint64, bool) {

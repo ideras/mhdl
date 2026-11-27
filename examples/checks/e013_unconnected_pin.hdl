@@ -1,0 +1,9 @@
+// expect: E013  pin 'sel' of Mux<32> is not connected
+//   mhdl check examples/checks/e013_unconnected_pin.hdl
+chip Unconnected {
+    in  a[32], b[32];
+    out y[32];
+    impl {
+        Mux<32> m(a <- a, b <- b, y -> y);
+    }
+}

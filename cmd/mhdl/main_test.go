@@ -1,13 +1,55 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestMain points MHDL_STD at the repository's std folder: the test binary
+// is not next to it.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("MHDL_TEST_FILTER"); mode != "" {
+		testFilter(mode)
+		return
+	}
+	std, err := filepath.Abs(filepath.Join("..", "..", "std"))
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("MHDL_STD", std)
+	os.Exit(m.Run())
+}
+
+// testFilter makes the test binary a --view program: "echo" answers each
+// line with its words, "color" adds a GTKWave color, "die" stops at the
+// first line, "hang" never answers.
+func testFilter(mode string) {
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		w := append(strings.Fields(sc.Text()), "-", "-", "-")
+		switch mode {
+		case "die":
+			fmt.Fprintln(os.Stderr, "oops")
+			os.Exit(1)
+		case "hang":
+			continue
+		case "color":
+			fmt.Printf("?red?x%s\n", w[0])
+		default:
+			fmt.Printf("v=%s w=%s a=%s\n", w[0], w[1], w[2])
+		}
+	}
+	if mode == "echo" {
+		fmt.Fprintln(os.Stderr, "echo: done")
+	}
+	os.Exit(0)
+}
 
 func write(t *testing.T, dir, name, src string) string {
 	t.Helper()
@@ -257,7 +299,8 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"check", a, "--top"}, "'--top' needs a value"},
 		{[]string{"run", a, "--cycles", "-1"}, "--cycles needs a number"},
 		{[]string{"test", a}, "--spec is required"},
-		{[]string{"chips"}, "'chips' is not implemented yet"},
+		{[]string{"chips", "Mux", "Not"}, "give at most one chip name"},
+		{[]string{"chips", "--top", "X"}, "'--top' does not apply to mhdl chips"},
 		{[]string{"frob"}, "unknown command 'frob'"},
 	}
 	for _, tt := range tests {
@@ -329,7 +372,7 @@ func TestMemoryFlags(t *testing.T) {
 		{[]string{"--top", "TwoRAMs", "--dump-regs"}, "unknown flag '--dump-regs'"},
 		{[]string{"--top", "Table", "--dump", "top.table@14:3"}, "3 cells from address 14 go past the end of the memory (0 to 15)"},
 		{[]string{"--top", "Table", "--dump", "top.table=out.txt"}, "unknown memory file format '.txt'"},
-		{[]string{"--top", "Table", "--dump", "top.table:asm"}, "the :asm view is not implemented yet; the views are :hex, :dec and :signed"},
+		{[]string{"--top", "Table", "--dump", "top.table:asm"}, "unknown view ':asm'; the views are :hex, :dec and :signed, and those of a program"},
 		{[]string{"--top", "Table", "--dump", "top.table@3"}, "needs ADDR:COUNT"},
 		{[]string{"--top", "Table", "--dump", "top.table@0:0"}, "COUNT must be a number of cells from 1"},
 		{[]string{"--top", "Table", "--load", "top.table"}, "--load needs PATH=FILE"},
@@ -413,7 +456,7 @@ func TestWatch(t *testing.T) {
 		args []string
 		msg  string
 	}{
-		{[]string{"run", a, "--top", "CountTo", "--watch", "count:asm"}, "the :asm view is not implemented yet"},
+		{[]string{"run", a, "--top", "CountTo", "--watch", "count:asm"}, "unknown view ':asm'"},
 		{[]string{"run", a, "--top", "CountTo", "--watch", "count:oct"}, "unknown view ':oct'"},
 		{[]string{"run", a, "--top", "CountTo", "--trace-all"}, "--trace-all needs --trace FILE"},
 		{[]string{"test", "--spec", "x.json", "--watch", "count"}, "--watch on mhdl test adds to the trace"},
@@ -549,10 +592,210 @@ func TestDumpViews(t *testing.T) {
 	src := write(t, dir, "m.hdl", memories)
 	hex := write(t, dir, "t.hex", "0x3F\n0x46\n")
 	_, out, _ := mhdl("run", src, "--top", "Table", "--load", "top.table="+hex, "--cycles", "0", "--dump", "top.table:signed@0:2")
-	if !strings.HasSuffix(out, "w[0]  63\nw[1]  -58\n") {
+	if !strings.HasSuffix(out, "w[0]  0x3f  63\nw[1]  0x46  -58\n") {
 		t.Errorf("dump:\n%s", out)
 	}
 	if code, _, errOut := mhdl("run", src, "--top", "Table", "--dump", "top.table:dec=x.hex"); code != 4 || !strings.Contains(errOut, "a view sets how a table prints") {
 		t.Errorf("exit %d %s", code, errOut)
+	}
+}
+
+// std/NAME.hdl comes from the std folder when there is no such file on
+// disk, from any directory; a file on disk wins, and --no-std leaves the
+// folder out.
+func TestStd(t *testing.T) {
+	cpu, _ := filepath.Abs("../../examples/mips/cpu/cpu.hdl")
+	spec, _ := filepath.Abs("../../examples/mips/cpu/sum.json")
+	t.Chdir(t.TempDir())
+	if code, _, errOut := mhdl("check", cpu, "std/mips.hdl"); code != 0 {
+		t.Errorf("check with std/mips.hdl: exit %d\n%s", code, errOut)
+	}
+	if code, out, errOut := mhdl("test", "--spec", spec); code != 0 || !strings.Contains(out, "1 passed") {
+		t.Errorf("spec with std/mips.hdl: exit %d\n%s%s", code, out, errOut)
+	}
+	if code, _, errOut := mhdl("check", cpu, "std/mips.hdl", "--no-std"); code != 4 ||
+		!strings.Contains(errOut, "cannot read 'std/mips.hdl': no such file or directory (--no-std leaves out the std folder)") {
+		t.Errorf("--no-std: exit %d %s", code, errOut)
+	}
+	if code, _, errOut := mhdl("test", "--spec", spec, "--no-std"); code != 4 || !strings.Contains(errOut, "--no-std") {
+		t.Errorf("spec with --no-std: exit %d %s", code, errOut)
+	}
+	if code, _, errOut := mhdl("check", cpu, "std/riscv.hdl"); code != 4 || !strings.Contains(errOut, "has no file 'riscv.hdl'; its files are std/core.hdl and std/mips.hdl") {
+		t.Errorf("unknown std file: exit %d %s", code, errOut)
+	}
+
+	// A std/mips.hdl of the current directory wins over the std folder.
+	os.Mkdir("std", 0o755)
+	write(t, "std", "mips.hdl", "chip MipsControl { in op[6], funct[6]; out x; impl { x <- '0; } }")
+	if code, _, errOut := mhdl("check", cpu, "std/mips.hdl"); code != 2 || !strings.Contains(errOut, "its pins are op, funct and x") {
+		t.Errorf("local std/mips.hdl: exit %d %s", code, errOut)
+	}
+
+	t.Setenv("MHDL_STD", filepath.Join(t.TempDir(), "nothing"))
+	os.RemoveAll("std")
+	if code, _, errOut := mhdl("check", cpu, "std/mips.hdl"); code != 4 || !strings.Contains(errOut, "MHDL_STD is '") {
+		t.Errorf("MHDL_STD not a folder: exit %d %s", code, errOut)
+	}
+}
+
+func TestChips(t *testing.T) {
+	code, out, errOut := mhdl("chips")
+	for _, want := range []string{"library core\n  Nand<N = 1>", "library mips\n", "  RegFile<N = 32, NREGS = 32>  two combinational",
+		"std folder ", "  std/mips.hdl\n    ALUControl", "    MipsControl                The main control unit of the single-cycle CPU.\n",
+		"  ROM<AW = 32, DW = 32, DEPTH = 1024, BASE = 0, STRIDE = 1>\n                               rd is"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("chips: exit %d, want %q in\n%s%s", code, want, out, errOut)
+		}
+	}
+	if _, out, _ := mhdl("chips", "--lib", "core"); strings.Contains(out, "library mips") || !strings.Contains(out, "std/core.hdl") {
+		t.Errorf("--lib core:\n%s", out)
+	}
+	if _, out, _ := mhdl("chips", "--no-std"); !strings.HasSuffix(out, "std folder: left out by --no-std\n") {
+		t.Errorf("--no-std:\n%s", out)
+	}
+
+	want := `RegFile<N = 32, NREGS = 32>                        library mips
+  two combinational read ports, one write port at the edge; $zero is hardwired
+  where 1 <= N <= 64, 2 <= NREGS <= 1024
+  in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
+  in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
+  out  rd1[N], rd2[N]
+  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
+`
+	if _, out, _ := mhdl("chips", "RegFile"); out != want {
+		t.Errorf("chips RegFile:\n%s\nwant:\n%s", out, want)
+	}
+	details := map[string]string{
+		"DataMem":     "  is   Clocked; Memory w[1024] of 32 bits with the defaults, at 0x00000000 to 0x00000ffc; Loadable\n",
+		"Reg":         "  is   Clocked; Memory: one cell of 32 bits with the defaults; Loadable\n",
+		"Mux":         "  in   a[N], b[N], sel\n  out  y[N]\n  is   combinational\n",
+		"MipsControl": "  out  memRead                                     the read enable of DataMem: 1 for lw only\n",
+	}
+	for name, want := range details {
+		if _, out, _ := mhdl("chips", name); !strings.Contains(out, want) {
+			t.Errorf("chips %s:\n%s\nwant %q", name, out, want)
+		}
+	}
+	errs := map[string][]string{
+		"no chip named 'Regfile'; did you mean 'RegFile'?":         {"chips", "Regfile"},
+		"'RegFile' is in the mips library, which --lib leaves out": {"chips", "RegFile", "--lib", "core"},
+		"no chip named 'Frobnicator'; 'mhdl chips' lists them":     {"chips", "Frobnicator"},
+	}
+	for msg, args := range errs {
+		if code, _, errOut := mhdl(args...); code != 4 || !strings.Contains(errOut, msg) {
+			t.Errorf("mhdl %v: exit %d %s; want %q", args, code, errOut, msg)
+		}
+	}
+
+	_, out, _ = mhdl("chips", "--json")
+	var doc struct {
+		Libraries []struct {
+			Library string
+			Chips   []struct {
+				Name   string
+				Memory *struct{ Depth, Width int }
+			}
+		}
+		Std struct {
+			Folder string
+			Files  []struct{ File string }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc.Libraries) != 2 || len(doc.Std.Files) != 2 || doc.Std.Folder == "" {
+		t.Fatalf("chips --json: %v\n%s", err, out)
+	}
+	for _, c := range doc.Libraries[1].Chips {
+		if c.Name == "RegFile" && (c.Memory == nil || c.Memory.Depth != 32 || c.Memory.Width != 32) {
+			t.Errorf("RegFile memory: %+v", c.Memory)
+		}
+	}
+
+	// The chips of a file, with their doc comments.
+	dir := t.TempDir()
+	f := write(t, dir, "my.hdl", `// Adds one. Wraps around.
+chip Inc<N = 8> {
+    in  x[N];  // the value
+    out y[N];
+    impl { Add<N> a(a <- x, b <- $N, cin <- false, sum -> y, cout -> _); }
+}`)
+	if _, out, _ := mhdl("chips", f); out != f+"\n  Inc<N = 8>  Adds one.\n" {
+		t.Errorf("chips my.hdl:\n%s", out)
+	}
+	if _, out, _ := mhdl("chips", f, "Inc"); !strings.Contains(out, "  Adds one. Wraps around.\n  in   x[N]                                        the value\n  out  y[N]\n") {
+		t.Errorf("chips my.hdl Inc:\n%s", out)
+	}
+	if code, _, errOut := mhdl("chips", write(t, dir, "bad.hdl", "chip {")); code != 2 || !strings.Contains(errOut, "E001") {
+		t.Errorf("syntax error: exit %d %s", code, errOut)
+	}
+}
+
+// --view NAME=COMMAND: a program prints the values of a column or a dump.
+func TestView(t *testing.T) {
+	dir := t.TempDir()
+	c := write(t, dir, "c.hdl", counter)
+	m := write(t, dir, "m.hdl", memories)
+	hex := write(t, dir, "t.hex", "0x3F\n0x46\n")
+	prog := "'" + os.Args[0] + "'"
+
+	t.Setenv("MHDL_TEST_FILTER", "echo")
+	code, out, errOut := mhdl("run", c, "--top", "CountTo", "--view", "v="+prog, "--watch", "count:v", "--table")
+	if code != 0 || !strings.Contains(out, "count:v") || !strings.Contains(out, "v=03 w=8 a=-") {
+		t.Errorf("watch: exit %d\n%s%s", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "the program of --view v wrote:\necho: done\n") {
+		t.Errorf("the program's stderr is not shown:\n%s", errOut)
+	}
+	_, out, _ = mhdl("run", m, "--top", "Table", "--load", "top.table="+hex, "--cycles", "0", "--view", "v="+prog, "--dump", "top.table:v@0:2")
+	if !strings.HasSuffix(out, "w[0]  0x3f  v=3f w=7 a=00000000\nw[1]  0x46  v=46 w=7 a=00000001\n") {
+		t.Errorf("dump:\n%s", out)
+	}
+	// --json prints bits, so it starts no program.
+	if code, _, errOut := mhdl("run", c, "--top", "CountTo", "--view", "v=/nonexistent/prog", "--watch", "count:v", "--json"); code != 0 {
+		t.Errorf("--json: exit %d %s", code, errOut)
+	}
+
+	t.Setenv("MHDL_TEST_FILTER", "color")
+	if _, out, _ := mhdl("run", c, "--top", "CountTo", "--view", "v="+prog, "--watch", "count:v"); !strings.Contains(out, "x03") || strings.Contains(out, "?red?") {
+		t.Errorf("color prefix:\n%s", out)
+	}
+
+	viewTimeout = 200 * time.Millisecond
+	defer func() { viewTimeout = 5 * time.Second }()
+	fails := map[string]string{
+		"die":  "--view v: the program stopped before it answered '00 8'",
+		"hang": "--view v: the program gave no answer to '00 8' in 200ms",
+	}
+	for mode, msg := range fails {
+		t.Setenv("MHDL_TEST_FILTER", mode)
+		code, _, errOut := mhdl("run", c, "--top", "CountTo", "--view", "v="+prog, "--watch", "count:v")
+		if code != 4 || !strings.Contains(errOut, msg) {
+			t.Errorf("%s: exit %d %s; want 4 and %q", mode, code, errOut, msg)
+		}
+		if mode == "die" && !strings.Contains(errOut, "wrote:\noops\n") {
+			t.Errorf("die: stderr not shown: %s", errOut)
+		}
+	}
+
+	errs := map[string][]string{
+		"--view v: cannot start '/nonexistent/prog'": {"--view", "v=/nonexistent/prog", "--watch", "count:v"},
+		"':dec' is a view of mhdl":                   {"--view", "dec=x", "--watch", "count"},
+		"a view name has letters":                    {"--view", "1v=x", "--watch", "count"},
+		"--view v: no command after '='":             {"--view", "v=", "--watch", "count"},
+		"--view v: a ' is not closed":                {"--view", "v='x y", "--watch", "count"},
+		"--view v is given twice":                    {"--view", "v=x", "--view", "v=y"},
+		"--view needs NAME=COMMAND":                  {"--view", "v"},
+	}
+	for msg, args := range errs {
+		args = append([]string{"run", c, "--top", "CountTo"}, args...)
+		if code, _, errOut := mhdl(args...); code != 4 || !strings.Contains(errOut, msg) {
+			t.Errorf("mhdl %v: exit %d %s; want %q", args, code, errOut, msg)
+		}
+	}
+	if code, _, errOut := mhdl("test", "--spec", "x.json", "--watch", "count:v", "--trace", "t.vcd"); code != 4 ||
+		!strings.Contains(errOut, "unknown view ':v'; the views are :hex, :dec and :signed\n") {
+		t.Errorf("a view on test: exit %d %s", code, errOut)
+	}
+	if got, _ := splitCommand(`python3 "my disasm.py" -x C:\tools\a.exe`); strings.Join(got, "|") != `python3|my disasm.py|-x|C:\tools\a.exe` {
+		t.Errorf("splitCommand: %q", got)
 	}
 }

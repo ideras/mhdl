@@ -1,0 +1,61 @@
+# Every instruction mips-disasm knows, assembled by MARS 4.5 from the source
+# in the third column (java -jar Mars4_5.jar a nc dump .text HexText out.hex all.asm).
+# Columns: address, word, [label:] source. Branches and jumps name labels.
+00400000  01095020  start: add $t2, $t0, $t1
+00400004  02328021  addu $s0, $s1, $s2
+00400008  00851022  sub $v0, $a0, $a1
+0040000c  00c71823  subu $v1, $a2, $a3
+00400010  018d5824  and $t3, $t4, $t5
+00400014  01f87025  or $t6, $t7, $t8
+00400018  035bc826  xor $t9, $k0, $k1
+0040001c  03bee027  nor $gp, $sp, $fp
+00400020  0020f82a  slt $ra, $at, $zero
+00400024  012a402b  sltu $t0, $t1, $t2
+00400028  00085100  sll $t2, $t0, 4
+0040002c  00095f02  srl $t3, $t1, 28
+00400030  00096043  sra $t4, $t1, 1
+00400034  01494004  sllv $t0, $t1, $t2
+00400038  02518006  srlv $s0, $s1, $s2
+0040003c  00c52007  srav $a0, $a1, $a2
+00400040  03e00008  jr $ra
+00400044  0100f809  jalr $t0
+00400048  01208009  jalr $s0, $t1
+0040004c  01090018  mult $t0, $t1
+00400050  02110019  multu $s0, $s1
+00400054  014b001a  div $t2, $t3
+00400058  0085001b  divu $a0, $a1
+0040005c  00001010  mfhi $v0
+00400060  00001812  mflo $v1
+00400064  01000011  mthi $t0
+00400068  01200013  mtlo $t1
+0040006c  0000000c  syscall
+00400070  0000000d  break
+00400074  00000000  nop
+00400078  20080005  addi $t0, $zero, 5
+0040007c  2129ffff  addi $t1, $t1, -1
+00400080  27bdffe0  addiu $sp, $sp, -32
+00400084  312800ff  andi $t0, $t1, 0xff
+00400088  34218000  ori $at, $at, 0x8000
+0040008c  396a0001  xori $t2, $t3, 0x1
+00400090  3c011001  lui $at, 0x1001
+00400094  2888ff9c  slti $t0, $a0, -100
+00400098  2ca90007  sltiu $t1, $a1, 7
+0040009c  8d2a0000  lw $t2, 0($t1)
+004000a0  afa2fffc  sw $v0, -4($sp)
+004000a4  83880003  lb $t0, 3($gp)
+004000a8  9109ffff  lbu $t1, -1($t0)
+004000ac  860a0002  lh $t2, 2($s0)
+004000b0  962b7ffe  lhu $t3, 32766($s1)
+004000b4  a08c0001  sb $t4, 1($a0)
+004000b8  a4ad8000  sh $t5, -32768($a1)
+004000bc  11000009  back: beq $t0, $zero, fwd
+004000c0  152afffe  bne $t1, $t2, back
+004000c4  18800007  blez $a0, fwd
+004000c8  1ca0fffc  bgtz $a1, back
+004000cc  04c00005  bltz $a2, fwd
+004000d0  04e1fffa  bgez $a3, back
+004000d4  05100003  bltzal $t0, fwd
+004000d8  0531fff8  bgezal $t1, back
+004000dc  08100000  j start
+004000e0  0c100039  jal fwd
+004000e4  1000ffff  fwd: beq $zero, $zero, fwd

@@ -34,6 +34,26 @@ expect() {
     fi
 }
 
+# shows EXIT TEXT -- MHDL_ARGS...
+# The output must contain TEXT; with !TEXT, it must not.
+shows() {
+    local want=$1 text=$2 out got seen=1
+    shift 3
+    out=$("$MHDL" "$@" 2>&1)
+    got=$?
+    if [[ $text == !* ]]; then
+        [[ $out != *"${text#!}"* ]] || seen=0
+    else
+        [[ $out == *"$text"* ]] || seen=0
+    fi
+    if [[ $got -eq $want && $seen -eq 1 ]]; then
+        pass=$((pass + 1)); echo "PASS  mhdl $*"
+    else
+        fail=$((fail + 1)); echo "FAIL  mhdl $*  (exit $got, want $want; want ${text/#!/no } in the output)"
+        echo "$out" | sed 's/^/      /' | head -20
+    fi
+}
+
 # vcd FILE: GTKWave reads the trace (checked only when vcd2fst is installed).
 vcd() {
     if ! command -v vcd2fst >/dev/null; then
@@ -47,7 +67,7 @@ vcd() {
 
 C=examples/core
 M=examples/mips
-CPU="$M/cpu/cpu.hdl $M/common/control.hdl"
+CPU="$M/cpu/cpu.hdl std/mips.hdl"
 SEG=$C/sevenseg
 
 echo "== core"
@@ -81,6 +101,28 @@ expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.d
 expect 3      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
 expect 2 E010 -- check $CPU --lib core
 
+echo "== the std folder"
+# From another directory, std/mips.hdl is the file of the std folder next to
+# mhdl (or in $MHDL_STD); --no-std leaves the folder out.
+ROOT=$PWD
+SAVED=$MHDL
+MHDL=$(realpath "$(command -v "$MHDL")")
+pushd "$TMP" >/dev/null
+expect 0      -- check "$ROOT/$M/cpu/cpu.hdl" std/mips.hdl
+expect 0      -- test --spec "$ROOT/$M/cpu/sum.json"
+expect 4      -- check "$ROOT/$M/cpu/cpu.hdl" std/mips.hdl --no-std
+popd >/dev/null
+MHDL=$SAVED
+
+echo "== mhdl chips"
+shows 0 'std/mips.hdl'                -- chips
+shows 0 '!library mips'               -- chips --lib core
+shows 0 'sampled at the clock edge'   -- chips RegFile
+shows 0 'the read enable of DataMem'  -- chips MipsControl
+shows 4 "did you mean 'RegFile'?"     -- chips Regfile
+shows 4 'which --lib leaves out'      -- chips RegFile --lib core
+shows 0 'RippleAdder<N = 32>'         -- chips $C/adders/adders.hdl
+
 echo "== observing a run"
 # --watch adds signals, pins and cells, with views; a path that matches nothing is W002
 expect 0      -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --table --watch 'aluY:signed,top.alu.*,top.rf.r[$t*]'
@@ -98,13 +140,30 @@ vcd "$TMP/sum.vcd"
 expect 0      -- test --spec $M/regfile/regfile.json --trace "$TMP/regfile.vcd" --watch top
 vcd "$TMP/regfile.vcd"
 
+# --view: a program prints the values of a column or a dump; mips-disasm is
+# the reference MIPS disassembler (go build -o mips-disasm ./cmd/mips-disasm)
+DISASM=${DISASM:-./mips-disasm}
+if [[ -x $DISASM ]]; then
+    shows 0 'beq  $t0, $zero, 5'          -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                                              --set 'top.rf.r[$gp]=0x10010000' --view asm=$DISASM --watch inst:asm --table
+    shows 0 '0x1000fffa  beq  $zero, $zero, 0x0040000c' -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex \
+                                              --view asm=$DISASM --cycles 0 --dump top.imem:asm@0x00400000:11
+    shows 4 'unknown view' -- run $CPU --top Cpu --load top.imem=$P/sum.hex --watch inst:asm
+else
+    echo "SKIP  --view asm=$DISASM (build it with: go build -o mips-disasm ./cmd/mips-disasm)"
+fi
+
 echo "== checks"
+# Each file runs the command it documents ("//   mhdl check FILE --allow Nand"),
+# or "check FILE"; cmd/mhdl's TestGolden compares the full text of each.
 for f in examples/checks/*.hdl; do
     want=$(sed -n 's|^// expect: \([A-Za-z0-9]*\).*|\1|p' "$f" | head -1)
+    read -r -a cmd <<< "$(sed -n 's|^//   mhdl \(.*\)|\1|p' "$f" | head -1)"
+    [[ ${#cmd[@]} -gt 0 ]] || cmd=(check "$f")
     case $want in
-        ok) expect 0 -- check "$f" ;;
-        W*) expect 0 "$want" -- check "$f" ;;
-        *)  expect 2 "$want" -- check "$f" ;;
+        ok) expect 0 -- "${cmd[@]}" ;;
+        W*) expect 0 "$want" -- "${cmd[@]}" ;;
+        *)  expect 2 "$want" -- "${cmd[@]}" ;;
     esac
 done
 expect 0      -- run examples/checks/ok_regfile_feedback.hdl --top RegFeedback --until 'top.t0==4'

@@ -1,0 +1,4 @@
+examples/checks/e050_missing_generic.hdl:7:9: error[E050]: chip Eq needs a value for 'N'
+    7 |         Eq e(a <- a, b <- b, y -> same);
+      |         ^^
+  help: the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>

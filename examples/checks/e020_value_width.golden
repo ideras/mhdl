@@ -1,0 +1,4 @@
+examples/checks/e020_value_width.hdl:9:31: error[E020]: width mismatch on pin 'b' of Eq<8>: expected 8 bits, got 4 ('${LIMIT:4}')
+    9 |         Eq<8> eq(a <- x, b <- ${LIMIT:4}, y -> hit);
+      |                               ^^^^^^^^^^
+  help: write ${LIMIT:8}, or $LIMIT, which takes the width of the pin

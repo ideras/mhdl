@@ -43,7 +43,10 @@ func checkFiles(t *testing.T, names ...string) diag.List {
 	return append(all, d.Diagnostics()...)
 }
 
-var expectLine = regexp.MustCompile(`(?m)^// expect: (\S+)`)
+var (
+	expectLine  = regexp.MustCompile(`(?m)^// expect: (\S+)`)
+	commandLine = regexp.MustCompile(`(?m)^//   mhdl (.+)$`)
+)
 
 // Each file in examples/checks reports the code its first line expects, and
 // the ok_ files report no errors.
@@ -57,6 +60,11 @@ func TestCheckExamples(t *testing.T) {
 		m := expectLine.FindStringSubmatch(string(src))
 		if m == nil {
 			t.Errorf("%s: no expect line", name)
+			continue
+		}
+		if m := commandLine.FindStringSubmatch(string(src)); m != nil && len(strings.Fields(m[1])) != 2 {
+			// A command with flags or more files, such as --allow or
+			// std/mips.hdl: TestGolden in cmd/mhdl runs it.
 			continue
 		}
 		if strings.Contains(string(src), "memories need more than") {
@@ -88,10 +96,11 @@ func TestExamples(t *testing.T) {
 		{"../examples/core/parts/parts.hdl"},
 		{"../examples/core/counter/counter.hdl"},
 		{"../examples/core/shiftreg/shiftreg.hdl"},
-		{"../examples/mips/common/control.hdl"},
+		{"../std/core.hdl"},
+		{"../std/mips.hdl"},
 		{"../examples/core/sevenseg/sevenseg.hdl"},
 		{"../examples/core/memincrement/memincrement.hdl"},
-		{"../examples/mips/cpu/cpu.hdl", "../examples/mips/common/control.hdl"},
+		{"../examples/mips/cpu/cpu.hdl", "../std/mips.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

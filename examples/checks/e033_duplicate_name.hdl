@@ -1,0 +1,13 @@
+// expect: E033  'rt' is already declared at line 7
+//   mhdl check examples/checks/e033_duplicate_name.hdl
+chip DuplicateName {
+    in  inst[32];
+    out x[10];
+    impl {
+        wire rs[5], rt[5];
+        wire rt[5];
+        rs <- inst[25..21];
+        rt <- inst[20..16];
+        x <- {rs, rt};
+    }
+}

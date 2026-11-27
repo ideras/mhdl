@@ -1,0 +1,9 @@
+// expect: E010  no chip named 'Alu'; did you mean 'ALU'?
+//   mhdl check examples/checks/e010_unknown_chip.hdl
+chip UnknownChip {
+    in  a[32], b[32];
+    out y[32];
+    impl {
+        Alu<32> alu(a <- a, b <- b, shamt <- '0, op <- 4'b0010, y -> y, zero -> _);
+    }
+}

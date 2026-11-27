@@ -1,0 +1,10 @@
+// expect: E060  'And' is not allowed in this exercise
+// An exercise that builds the gates from Nand allows only Nand.
+//   mhdl check examples/checks/e060_not_allowed.hdl --lib core --allow Nand
+chip AndFromNand {
+    in  a, b;
+    out y;
+    impl {
+        And g(a <- a, b <- b, y -> y);
+    }
+}

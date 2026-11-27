@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ideras/mhdl/stdlib"
 )
 
 func write(t *testing.T, path, src string) string {
@@ -32,7 +34,7 @@ func TestPaths(t *testing.T) {
 	spec := write(t, filepath.Join(root, "mips/cpu/sum.json"), `{ "kind": "run", "top": "Cpu" }`)
 	t.Chdir(root)
 
-	f, err := Load(spec, nil)
+	f, err := Load(spec, nil, stdlib.Dir{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +63,12 @@ func TestPaths(t *testing.T) {
 
 	// From another directory, "../common" leaves every allowed directory...
 	t.Chdir(filepath.Join(root, "mips/cpu"))
-	f, _ = Load(spec, nil)
+	f, _ = Load(spec, nil, stdlib.Dir{})
 	if _, err := f.Path("../common/control.hdl"); err == nil || !strings.Contains(err.Error(), "is outside") {
 		t.Errorf("../common from mips/cpu: %v", err)
 	}
 	// ... unless -I allows it; -I is also searched for plain names.
-	f, _ = Load(spec, []string{filepath.Join(root, "mips/common")})
+	f, _ = Load(spec, []string{filepath.Join(root, "mips/common")}, stdlib.Dir{})
 	if _, err := f.Path("../common/control.hdl"); err != nil {
 		t.Errorf("../common with -I: %v", err)
 	}
@@ -75,8 +77,51 @@ func TestPaths(t *testing.T) {
 	}
 	// "files" are checked when the spec is loaded.
 	bad2 := write(t, filepath.Join(root, "mips/cpu/bad.json"), `{ "kind": "run", "top": "Cpu", "files": ["nope.hdl"] }`)
-	if _, err := Load(bad2, nil); err == nil || !strings.Contains(err.Error(), `cannot find "nope.hdl"`) {
+	if _, err := Load(bad2, nil, stdlib.Dir{}); err == nil || !strings.Contains(err.Error(), `cannot find "nope.hdl"`) {
 		t.Errorf("Load: %v", err)
+	}
+}
+
+// A std name in "files" is found next to the spec first, then in the std
+// folder, which the limits of Path do not cover.
+func TestStdFiles(t *testing.T) {
+	root := t.TempDir()
+	stdDir := filepath.Join(t.TempDir(), "std") // outside every allowed directory
+	write(t, filepath.Join(stdDir, "mips.hdl"), "")
+	write(t, filepath.Join(stdDir, "core.hdl"), "")
+	spec := write(t, filepath.Join(root, "cpu/sum.json"), `{ "kind": "run", "top": "Cpu", "files": ["std/mips.hdl"] }`)
+	t.Chdir(root)
+	std := stdlib.Dir{Path: stdDir}
+
+	f, err := Load(spec, nil, std)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, path, err := f.Design("std/mips.hdl")
+	if err != nil || name != "std/mips.hdl" || path != filepath.Join(stdDir, "mips.hdl") {
+		t.Errorf("Design = %q, %q, %v", name, path, err)
+	}
+	if _, err := f.Path("std/mips.hdl"); err == nil {
+		t.Errorf("Path found a std file: only design files come from the std folder")
+	}
+	if _, _, err := f.Design("std/riscv.hdl"); err == nil || !strings.Contains(err.Error(), "its files are std/core.hdl and std/mips.hdl") {
+		t.Errorf("unknown std file: %v", err)
+	}
+
+	// A file next to the spec wins.
+	write(t, filepath.Join(root, "cpu/std/mips.hdl"), "")
+	if name, _, err := f.Design("std/mips.hdl"); err != nil || !strings.HasSuffix(name, filepath.Join("cpu", "std", "mips.hdl")) {
+		t.Errorf("local std/mips.hdl: %q %v", name, err)
+	}
+	os.RemoveAll(filepath.Join(root, "cpu/std"))
+
+	// No std folder, or --no-std: the spec does not load.
+	if _, err := Load(spec, nil, stdlib.Dir{Tried: []string{"/opt/mhdl/std"}}); err == nil ||
+		!strings.Contains(err.Error(), "no std folder (looked in /opt/mhdl/std); set MHDL_STD") {
+		t.Errorf("no std folder: %v", err)
+	}
+	if _, err := Load(spec, nil, stdlib.Dir{Path: stdDir, Off: true}); err == nil || !strings.Contains(err.Error(), "--no-std") {
+		t.Errorf("--no-std: %v", err)
 	}
 }
 
@@ -84,7 +129,7 @@ func TestValues(t *testing.T) {
 	dir := t.TempDir()
 	p := write(t, filepath.Join(dir, "v.json"), `{ "kind": "chip", "top": "X", "vectors": [
 		{ "set": { "a": 10, "b": "0x0A", "c": "0b1010", "d": "1_0", "e": "0x_A" } } ] }`)
-	f, err := Load(p, nil)
+	f, err := Load(p, nil, stdlib.Dir{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +140,7 @@ func TestValues(t *testing.T) {
 	}
 	for _, src := range []string{`-1`, `1.5`, `"ten"`, `true`} {
 		p := write(t, filepath.Join(dir, "bad.json"), `{ "kind": "chip", "top": "X", "vectors": [ { "set": { "a": `+src+` } } ] }`)
-		if _, err := Load(p, nil); err == nil {
+		if _, err := Load(p, nil, stdlib.Dir{}); err == nil {
 			t.Errorf("%s accepted", src)
 		}
 	}

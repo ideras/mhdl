@@ -20,4 +20,4 @@ installed, VS Code may pick it for `.hdl` files; use `.mhdl` to avoid the clash.
 
 ## Install
 
-Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.3.0.vsix`.
+Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.3.1.vsix`.

@@ -1,0 +1,13 @@
+// expect: E034  chip 'MipsControl' is also defined in std/mips.hdl
+// A student who writes a MipsControl must not also name std/mips.hdl.
+//   mhdl check examples/checks/e034_std_chip.hdl std/mips.hdl
+chip MipsControl {
+    in  op[6], funct[6];
+    out regDst, aluSrc, memToReg, regWrite, memRead, memWrite, branch, aluCtl[4];
+    impl {
+        Eq<6> r(a <- op, b <- 6'h00, y -> regDst);
+        regWrite <- regDst;
+        aluSrc <- false; memToReg <- false; memRead <- false; memWrite <- false; branch <- false;
+        aluCtl <- 4'b0010;
+    }
+}

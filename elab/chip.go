@@ -225,11 +225,21 @@ func (c *ctx) eval(e ast.Expr, sc *scope) (uint64, bool) {
 			name := err.Span.Text()
 			if _, isSig := c.t.byName[name]; isSig {
 				d.WithHelp("'%s' is a signal; compile-time expressions use parameters, consts and loop variables", name)
+			} else {
+				c.nearCT(d, name, sc)
 			}
 		}
 		return 0, false
 	}
 	return v, true
+}
+
+// nearCT adds "did you mean" to an unknown compile-time name, from the
+// parameters, consts and loop variables in scope.
+func (c *ctx) nearCT(d *diag.Diagnostic, name string, sc *scope) {
+	if near := Suggest(name, sc.names()); near != "" {
+		d.WithHelp("did you mean '%s'?", near)
+	}
 }
 
 func (c *ctx) declare(name *ast.Ident, width ast.Expr, kind sigKind, sc *scope) *signal {
@@ -255,11 +265,13 @@ func (c *ctx) declare(name *ast.Ident, width ast.Expr, kind sigKind, sc *scope) 
 
 func (c *ctx) addSignal(name string, width int, kind sigKind, at source.Span) *signal {
 	if prev, ok := c.t.byName[name]; ok {
-		c.errorf("E033", at, "'%s' is already declared at line %d", name, prev.decl.Position().Line)
+		c.errorf("E033", at, "'%s' is already declared at line %d", name, prev.decl.Position().Line).
+			WithHelp("each signal of a chip needs a name of its own: rename one of them")
 		return nil
 	}
 	if k, ok := c.ctNames[name]; ok {
-		c.errorf("E033", at, "'%s' is already declared as a %s", name, k)
+		c.errorf("E033", at, "'%s' is already declared as a %s", name, k).
+			WithHelp("signals, parameters, consts and loop variables share one set of names: rename one of them")
 		return nil
 	}
 	s := &signal{name: name, width: width, kind: kind, decl: at}
@@ -271,11 +283,13 @@ func (c *ctx) addSignal(name string, width int, kind sigKind, at source.Span) *s
 // defineCT declares a const or a loop variable in sc.
 func (c *ctx) defineCT(sc *scope, name *ast.Ident, v uint64, kind string) bool {
 	if k, ok := sc.kind(name.Name); ok {
-		c.errorf("E033", name.At, "'%s' is already declared as a %s", name.Name, k)
+		c.errorf("E033", name.At, "'%s' is already declared as a %s", name.Name, k).
+			WithHelp("rename one of them")
 		return false
 	}
 	if _, ok := c.t.byName[name.Name]; ok {
-		c.errorf("E033", name.At, "'%s' is already declared as a signal", name.Name)
+		c.errorf("E033", name.At, "'%s' is already declared as a signal", name.Name).
+			WithHelp("signals, parameters, consts and loop variables share one set of names: rename one of them")
 		return false
 	}
 	sc.vals[name.Name], sc.kinds[name.Name], c.ctNames[name.Name] = v, kind, kind
@@ -313,7 +327,8 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 				continue
 			}
 			if to >= from && to-from >= MaxInstances {
-				c.errorf("E051", s.At, "this loop runs %d times; the limit is %s", to-from+1, thousands(MaxInstances))
+				c.errorf("E051", s.At, "this loop runs %d times; the limit is %s", to-from+1, thousands(MaxInstances)).
+					WithHelp("check the bounds: 'for i = 0 .. N-1' runs N times")
 				continue
 			}
 			for i := from; i <= to; i++ {
@@ -398,6 +413,8 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 			d := c.errorf("E032", v.Name.At, "unknown name '%s'", v.Name.Name)
 			if _, isSig := c.t.byName[v.Name.Name]; isSig {
 				d.WithHelp("'%s' is a signal; '$' takes a parameter, a const or a loop variable", v.Name.Name)
+			} else {
+				c.nearCT(d, v.Name.Name, sc)
 			}
 			return rv
 		}
@@ -411,7 +428,8 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 				c.errorf("E052", v.Width.Span(), "the width of '%s' is %d, but a signal has 1 to 64 bits", rv.text, w)
 				rv.kind = vBad
 			case !builtin.Fits(val, int(w)):
-				c.errorf("E022", v.At, "'%s' is %d, which does not fit in %d bits", rv.text, val, w)
+				c.errorf("E022", v.At, "'%s' is %d, which does not fit in %d bits", rv.text, val, w).
+					WithHelp("%d needs %d bits: write ${%s:%d}", val, bitsFor(val), v.Name.Name, bitsFor(val))
 				rv.kind = vBad
 			default:
 				rv.width = int(w)
@@ -457,14 +475,15 @@ func (c *ctx) count(v ast.Value, sc *scope) (uint64, bool) {
 	case *ast.CompValue:
 		val, ok := sc.lookup(v.Name.Name)
 		if !ok {
-			c.errorf("E032", v.Name.At, "unknown name '%s'", v.Name.Name)
+			c.nearCT(c.errorf("E032", v.Name.At, "unknown name '%s'", v.Name.Name), v.Name.Name, sc)
 			return 0, false
 		}
 		n = val
 	}
 	switch {
 	case n == 0:
-		c.errorf("E052", v.Span(), "the repetition count '%s' is 0", v.Span().Text())
+		c.errorf("E052", v.Span(), "the repetition count '%s' is 0", v.Span().Text()).
+			WithHelp("a repetition needs a count of at least 1; when the count can be 0, choose the value with an 'if'")
 		return 0, false
 	case n > 64:
 		c.errorf("E052", v.Span(), "the repetition count '%s' is %d, but a signal has at most 64 bits", v.Span().Text(), n)
@@ -497,6 +516,8 @@ func (c *ctx) label(s *ast.InstanceStmt, sc *scope, inLoop bool) (string, bool) 
 		d := c.errorf("E033", s.Label.At, "instance '%s' is already declared at line %d", name, prev.Position().Line)
 		if inLoop && s.Label.Index == nil {
 			d.WithHelp("index the label with the loop variable, as in %s[i]", name)
+		} else {
+			d.WithHelp("each instance needs a label of its own: rename one of them")
 		}
 		return name, false
 	}
@@ -556,10 +577,17 @@ func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
 		}
 	} else {
 		msg := fmt.Sprintf("no chip named '%s'", name)
-		if s := suggest(name, c.d.allNames()); s != "" {
-			msg += fmt.Sprintf("; did you mean '%s'?", s)
+		near := Suggest(name, c.d.allNames())
+		if near != "" {
+			msg += fmt.Sprintf("; did you mean '%s'?", near)
 		}
-		c.errorf("E010", s.Chip.At, "%s", msg)
+		d := c.errorf("E010", s.Chip.At, "%s", msg)
+		switch where, ok := c.d.opts.Elsewhere[name]; {
+		case ok:
+			d.WithHelp("%s is in %s", name, where)
+		case near == "":
+			d.WithHelp("'mhdl chips' lists the chips you can use")
+		}
 		pi.bad = true
 	}
 	for _, cn := range s.Conns {
@@ -608,7 +636,8 @@ func (c *ctx) implicit() {
 	}
 	for _, pa := range c.assigns {
 		if s := c.t.byName[pa.target.name]; pa.declare && s != nil {
-			c.errorf("E033", pa.target.span, "'%s' is already declared at line %d", pa.target.name, s.decl.Position().Line)
+			c.errorf("E033", pa.target.span, "'%s' is already declared at line %d", pa.target.name, s.decl.Position().Line).
+				WithHelp("each signal of a chip needs a name of its own: rename one of them")
 			pa.skip = true
 		}
 	}
@@ -686,7 +715,8 @@ func (c *ctx) build() {
 	for label, at := range c.labels {
 		base, _, _ := strings.Cut(label, "[")
 		if s := c.t.byName[base]; s != nil {
-			c.errorf("E033", at, "'%s' names both an instance and a signal (declared at line %d)", base, s.decl.Position().Line)
+			c.errorf("E033", at, "'%s' names both an instance and a signal (declared at line %d)", base, s.decl.Position().Line).
+				WithHelp("a path such as top.%s must name one thing: rename the instance or the signal", base)
 		}
 	}
 }
@@ -740,10 +770,11 @@ func (c *ctx) buildInst(pi *pendInst) {
 	}
 	in, out := make([]operand, nIn), make([]operand, nOut)
 	set := map[string]bool{}
+	var unknown []*diag.Diagnostic
 	for _, cn := range pi.conns {
 		pin, ok := pi.pin(cn.pin.Name)
 		if !ok {
-			c.unknownPin(pi.display, cn.pin, pi.pins)
+			unknown = append(unknown, c.unknownPin(pi.display, cn.pin, pi.pins))
 			if cn.out {
 				c.skipTarget(cn.val)
 			} else {
@@ -752,7 +783,8 @@ func (c *ctx) buildInst(pi *pendInst) {
 			continue
 		}
 		if set[pin.name] {
-			c.errorf("E014", cn.pin.At, "pin '%s' of %s is connected twice", pin.name, pi.display)
+			c.errorf("E014", cn.pin.At, "pin '%s' of %s is connected twice", pin.name, pi.display).
+				WithHelp("keep one connection for each pin")
 			continue
 		}
 		set[pin.name] = true
@@ -778,9 +810,26 @@ func (c *ctx) buildInst(pi *pendInst) {
 			in[slot[pin.name]] = op
 		}
 	}
+	var open []string
 	for _, p := range pi.pins {
 		if !p.out && !set[p.name] {
-			c.errorf("E013", pi.stmt.Chip.At, "pin '%s' of %s is not connected", p.name, pi.display)
+			open = append(open, p.name)
+			if len(unknown) > 0 {
+				continue // the unknown pin is most likely this one, misspelled
+			}
+			tie := "false"
+			if p.width > 1 {
+				tie = "'0"
+			}
+			c.errorf("E013", pi.stmt.Chip.At, "pin '%s' of %s is not connected", p.name, pi.display).
+				WithHelp("connect it, as in '%s <- signal', or tie it to a constant, as in '%s <- %s'", p.name, p.name, tie)
+		}
+	}
+	if len(open) > 0 {
+		for _, d := range unknown {
+			if d.Help != "" && !strings.HasPrefix(d.Help, "did you mean") {
+				d.Help += fmt.Sprintf("; %s not connected", isAre(open))
+			}
 		}
 	}
 	at := pi.stmt.Chip.At
@@ -791,17 +840,40 @@ func (c *ctx) buildInst(pi *pendInst) {
 		child: pi.child, inputs: in, outputs: out})
 }
 
-func (c *ctx) unknownPin(chip string, pin *ast.Ident, pins []pinInfo) {
+func (c *ctx) unknownPin(chip string, pin *ast.Ident, pins []pinInfo) *diag.Diagnostic {
 	var names []string
 	for _, p := range pins {
 		names = append(names, p.name)
 	}
 	d := c.errorf("E011", pin.At, "chip %s has no pin '%s'", chip, pin.Name)
-	if s := suggest(pin.Name, names); s != "" {
+	if s := Suggest(pin.Name, names); s != "" {
 		d.WithHelp("did you mean '%s'?", s)
 	} else if len(names) > 0 {
 		d.WithHelp("its pins are %s", joinAnd(names))
 	}
+	return d
+}
+
+// isAre writes "'b' is" or "'a' and 'b' are".
+func isAre(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = "'" + n + "'"
+	}
+	if len(names) == 1 {
+		return quoted[0] + " is"
+	}
+	return joinAnd(quoted) + " are"
+}
+
+// bitsFor returns the number of bits v needs, at least 1.
+func bitsFor(v uint64) int {
+	n := 1
+	for v > 1 {
+		v >>= 1
+		n++
+	}
+	return n
 }
 
 func (c *ctx) wrongArrow(chip string, pin pinInfo, cn rConn) {
@@ -833,7 +905,7 @@ func (c *ctx) read(r rRef) (operand, bool) {
 			return operand{}, false
 		}
 		d := c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name)
-		if near := suggest(r.name, c.signalNames()); near != "" {
+		if near := Suggest(r.name, c.signalNames()); near != "" {
 			d.WithHelp("did you mean '%s'?", near)
 		}
 		return operand{}, false
@@ -865,7 +937,12 @@ func (c *ctx) bits(s *signal, r rRef) (lo, width int, ok bool) {
 		if s.width == 1 {
 			bits = "bit"
 		}
-		c.errorf("E021", r.span, "'%s' used but '%s' has %d %s", r.text, r.name, s.width, bits)
+		d := c.errorf("E021", r.span, "'%s' used but '%s' has %d %s", r.text, r.name, s.width, bits)
+		if s.width == 1 {
+			d.WithHelp("'%s' is a single bit: use it without an index", r.name)
+		} else {
+			d.WithHelp("the bits of '%s' are %d..0", r.name, s.width-1)
+		}
 		return 0, 0, false
 	}
 	return int(r.lo), int(r.hi - r.lo + 1), true
@@ -904,11 +981,15 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 	case vComp:
 		if v.width == 0 {
 			if !builtin.Fits(v.value, w) {
-				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w)
+				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w).
+					WithHelp("%d bits hold 0 to %d; %d needs %d bits", w, builtin.Mask(w), v.value, bitsFor(v.value))
 				return operand{width: w}, false
 			}
 		} else if v.width != w {
-			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, v.width, v.text)
+			name := strings.TrimPrefix(strings.TrimPrefix(v.text, "${"), "$")
+			name, _, _ = strings.Cut(name, ":")
+			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, v.width, v.text).
+				WithHelp("write ${%s:%d}, or $%s, which takes the width of the pin", name, w, name)
 			return operand{width: w}, false
 		}
 		return operand{width: w, value: v.value}, true
@@ -918,7 +999,12 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 			return operand{width: w}, false
 		}
 		if op.width != w {
-			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, op.width, v.text)
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, op.width, v.text)
+			if op.width < w {
+				d.WithHelp("its parts add up to %d bits; add %d more, such as %d'd0 in front", op.width, w-op.width, w-op.width)
+			} else {
+				d.WithHelp("its parts add up to %d bits, %d too many", op.width, op.width-w)
+			}
 			return operand{width: w}, false
 		}
 		return op, true
@@ -1018,11 +1104,14 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 		d := c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name)
 		if r.index {
 			d.WithHelp("declare it first, as in 'wire %s[%d];', to drive it bit by bit", r.name, r.hi+1)
+		} else if near := Suggest(r.name, c.signalNames()); near != "" {
+			d.WithHelp("did you mean '%s'?", near)
 		}
 		return operand{}, false
 	}
 	if s.kind == sigIn {
-		c.errorf("E032", r.span, "'in' port '%s' cannot be driven inside the chip", r.name)
+		c.errorf("E032", r.span, "'in' port '%s' cannot be driven inside the chip", r.name).
+			WithHelp("the chip that uses this one drives '%s'; drive a wire or an 'out' port instead", r.name)
 		return operand{}, false
 	}
 	lo, width, ok := c.bits(s, r)
@@ -1100,7 +1189,8 @@ func (c *ctx) checkDrivers() {
 				p := s.drivers[prev]
 				lo, hi := max(p.lo, dr.lo), min(p.lo+p.width, dr.lo+dr.width)-1
 				c.errorf("E030", dr.span, "%s of '%s' %s two drivers: %s and %s",
-					bitRange(lo, hi), s.name, verb(lo, hi, "has", "have"), p.desc, dr.desc)
+					bitRange(lo, hi), s.name, verb(lo, hi, "has", "have"), p.desc, dr.desc).
+					WithHelp("drive each bit from one place, or choose between the values with a Mux")
 			}
 		}
 		var undriven []string
@@ -1117,23 +1207,25 @@ func (c *ctx) checkDrivers() {
 		}
 		switch {
 		case len(s.drivers) == 0 && !s.used && s.kind == sigWire:
-			c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name)
+			c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name).
+				WithHelp("remove it if the chip does not need it")
 		case len(undriven) == 1 && len(s.drivers) == 0:
-			d := c.errorf("E031", s.decl, "'%s' is never driven", s.name)
-			if s.kind == sigOut {
-				d.WithHelp("connect an instance output to it, as in 'y -> %s', or assign it: '%s <- ...;'", s.name, s.name)
-			}
+			c.errorf("E031", s.decl, "'%s' is never driven", s.name).
+				WithHelp("connect an instance output to it, as in 'y -> %s', or assign it: '%s <- ...;'", s.name, s.name)
 		case len(undriven) == 1 && !strings.Contains(undriven[0], ".."):
-			c.errorf("E031", s.decl, "bit %s of '%s' is never driven", undriven[0], s.name)
+			c.errorf("E031", s.decl, "bit %s of '%s' is never driven", undriven[0], s.name).
+				WithHelp("drive it too, as in '%s[%s] <- ...;'", s.name, undriven[0])
 		case len(undriven) > 0:
-			c.errorf("E031", s.decl, "bits %s of '%s' are never driven", joinAnd(undriven), s.name)
+			c.errorf("E031", s.decl, "bits %s of '%s' are never driven", joinAnd(undriven), s.name).
+				WithHelp("drive them too, as in '%s[%s] <- ...;'", s.name, undriven[0])
 		case !s.used && s.kind != sigOut:
 			switch s.kind {
 			case sigImplicit:
 				c.d.warnf("W001", s.decl, "'%s' is never used", s.name).
 					WithHelp("discard an output you do not need with 'pin -> _'")
 			default:
-				c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name)
+				c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name).
+					WithHelp("remove it if the chip does not need it")
 			}
 		}
 	}

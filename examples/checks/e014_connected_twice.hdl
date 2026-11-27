@@ -1,0 +1,9 @@
+// expect: E014  pin 'a' of Nand is connected twice
+//   mhdl check examples/checks/e014_connected_twice.hdl
+chip ConnectedTwice {
+    in  p, q;
+    out y;
+    impl {
+        Nand g(a <- p, a <- q, b <- q, y -> y);
+    }
+}

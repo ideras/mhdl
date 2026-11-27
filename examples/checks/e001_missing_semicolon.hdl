@@ -1,0 +1,11 @@
+// expect: E001  expected ';' after the port list
+// A syntax error stops the checking of its file: later messages would only
+// be noise.
+//   mhdl check examples/checks/e001_missing_semicolon.hdl
+chip MissingSemicolon {
+    in  a, b
+    out y;
+    impl {
+        And g(a <- a, b <- b, y -> y);
+    }
+}

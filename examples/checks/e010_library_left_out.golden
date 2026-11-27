@@ -1,0 +1,4 @@
+examples/checks/e010_library_left_out.hdl:8:9: error[E010]: no chip named 'RegFile'
+    8 |         RegFile rf(ra1 <- ra, ra2 <- ra, wa <- ra, wd <- '0, we <- false, rd1 -> rd, rd2 -> _);
+      |         ^^^^^^^
+  help: RegFile is in the mips library, which --lib leaves out

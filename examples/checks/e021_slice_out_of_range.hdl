@@ -1,0 +1,9 @@
+// expect: E021  'inst[31..26]' used but 'inst' has 16 bits
+//   mhdl check examples/checks/e021_slice_out_of_range.hdl
+chip SliceOutOfRange {
+    in  inst[16];
+    out op[6];
+    impl {
+        op <- inst[31..26];
+    }
+}

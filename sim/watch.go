@@ -128,7 +128,52 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 		}
 		return []Watch{{Path: path, Width: m.Layout().Width, Mem: m, MemAt: mp, Cell: i}}, nil
 	}
-	return nil, fmt.Errorf("'%s' not found", path)
+	return nil, &PathError{Msg: fmt.Sprintf("'%s' not found", path), Help: s.near(path)}
+}
+
+// PathError is a watch path that names nothing, with a hint for the help
+// line of W002.
+type PathError struct{ Msg, Help string }
+
+func (e *PathError) Error() string { return e.Msg }
+
+// near helps with a path that names nothing: the pins of the built-in
+// instance the path goes into, or the closest path.
+func (s *Sim) near(path string) string {
+	parent := path[:max(strings.LastIndex(path, "."), 0)]
+	var pins []string
+	for _, p := range s.builtinPins() {
+		if strings.HasPrefix(p.path, parent+".") && !strings.Contains(p.path[len(parent)+1:], ".") {
+			pins = append(pins, p.path[len(parent)+1:])
+		}
+	}
+	if len(pins) > 0 {
+		if near := elab.Suggest(path[len(parent)+1:], pins); near != "" {
+			return fmt.Sprintf("did you mean '%s.%s'?", parent, near)
+		}
+		return fmt.Sprintf("the pins of %s are %s", parent, joinAnd(pins))
+	}
+	var all []string
+	for _, sig := range s.nl.Signals {
+		if !sig.Hidden {
+			all = append(all, sig.Path)
+		}
+	}
+	for _, p := range s.builtinPins() {
+		all = append(all, p.path)
+	}
+	all = append(all, s.memPaths...)
+	if near := elab.Suggest(path, all); near != "" {
+		return fmt.Sprintf("did you mean '%s'?", near)
+	}
+	return "a pattern such as 'top.*' shows what there is to watch"
+}
+
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
 // cells returns the watches of n cells of a memory from cell first, named
@@ -188,7 +233,11 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("'%s' matches nothing", pattern)
+		help := "'*' matches within one part of a path: top.alu.* is the pins of top.alu"
+		if strings.Contains(pat[len(pat)-1], "[") {
+			help = "memory cells match a pattern of cells, such as top.rf.r[*] or top.rf.r[$t*]"
+		}
+		return nil, &PathError{Msg: fmt.Sprintf("'%s' matches nothing", pattern), Help: help}
 	}
 	return out, nil
 }

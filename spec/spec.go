@@ -20,6 +20,7 @@ import (
 	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
+	"github.com/ideras/mhdl/stdlib"
 )
 
 // DefaultMaxCycles is the cycle ceiling of a run test without maxCycles.
@@ -39,8 +40,9 @@ type File struct {
 	Load            map[string]string          `json:"load"`
 	Expect          *Expect                    `json:"expect"`
 
-	Dir      string   `json:"-"` // the spec's directory
-	Includes []string `json:"-"` // the -I directories
+	Dir      string     `json:"-"` // the spec's directory
+	Includes []string   `json:"-"` // the -I directories
+	Std      stdlib.Dir `json:"-"` // where "std/NAME.hdl" in "files" is found
 }
 
 // Options configure Run.
@@ -96,15 +98,17 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 }
 
 // Load reads a spec. includes are the -I directories: where the files it
-// names are also looked for, and where they may be.
-func Load(path string, includes []string) (*File, error) {
+// names are also looked for, and where they may be. std is where a design
+// file named "std/NAME.hdl" is found when the spec's folder and the -I
+// directories have none.
+func Load(path string, includes []string, std stdlib.Dir) (*File, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	f := &File{Dir: filepath.Dir(path), Includes: includes}
+	f := &File{Dir: filepath.Dir(path), Includes: includes, Std: std}
 	if err := dec.Decode(f); err != nil {
 		return nil, fmt.Errorf("%s: %v", path, err)
 	}
@@ -116,7 +120,7 @@ func Load(path string, includes []string) (*File, error) {
 		return nil, fmt.Errorf("%s: unknown kind %q: use \"chip\" or \"run\"", path, f.Kind)
 	}
 	for _, p := range f.Files {
-		if _, err := f.Path(p); err != nil {
+		if _, _, err := f.Design(p); err != nil {
 			return nil, fmt.Errorf("%s: %v", path, err)
 		}
 	}
@@ -130,8 +134,42 @@ func Load(path string, includes []string) (*File, error) {
 // contents the results can show, so this keeps a spec from an untrusted
 // source from reading other files of the grading machine.
 func (f *File) Path(p string) (string, error) {
+	path, found, err := f.lookup(p)
+	if err != nil || found {
+		return path, err
+	}
+	return "", f.notFound(p)
+}
+
+// Design finds a design file of "files", as Path does, except that a std
+// name, such as "std/mips.hdl", that Path does not find is looked up in the
+// std folder. Files of the std folder are part of the tool, so the limits of
+// Path do not apply to them. name is what diagnostics show: the std name for
+// a std file, else the path.
+func (f *File) Design(p string) (name, path string, err error) {
+	path, found, err := f.lookup(p)
+	switch {
+	case err != nil:
+		return "", "", err
+	case found:
+		return path, path, nil
+	case !stdlib.IsStd(p):
+		return "", "", f.notFound(p)
+	case f.Std.Off:
+		return "", "", fmt.Errorf("%v (--no-std leaves out the std folder)", f.notFound(p))
+	}
+	path, err = f.Std.Resolve(p)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot find %q: %v", p, err)
+	}
+	return filepath.ToSlash(filepath.Clean(p)), path, nil
+}
+
+// lookup looks for p next to the spec, then in the -I directories. found is
+// false when no candidate exists.
+func (f *File) lookup(p string) (path string, found bool, err error) {
 	if filepath.IsAbs(p) {
-		return "", fmt.Errorf("%q is an absolute path; paths in a spec are relative", p)
+		return "", false, fmt.Errorf("%q is an absolute path; paths in a spec are relative", p)
 	}
 	for _, dir := range append([]string{f.Dir}, f.Includes...) {
 		candidate := filepath.Join(dir, p)
@@ -139,14 +177,18 @@ func (f *File) Path(p string) (string, error) {
 			continue
 		}
 		if !f.allowed(candidate) {
-			return "", fmt.Errorf("%q is outside the spec's directory, the current directory and the -I directories", p)
+			return "", true, fmt.Errorf("%q is outside the spec's directory, the current directory and the -I directories", p)
 		}
-		return candidate, nil
+		return candidate, true, nil
 	}
+	return "", false, nil
+}
+
+func (f *File) notFound(p string) error {
 	if len(f.Includes) == 0 {
-		return "", fmt.Errorf("cannot find %q next to the spec", p)
+		return fmt.Errorf("cannot find %q next to the spec", p)
 	}
-	return "", fmt.Errorf("cannot find %q next to the spec or in the -I directories", p)
+	return fmt.Errorf("cannot find %q next to the spec or in the -I directories", p)
 }
 
 func (f *File) allowed(path string) bool {

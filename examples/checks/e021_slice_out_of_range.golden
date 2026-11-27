@@ -1,0 +1,4 @@
+examples/checks/e021_slice_out_of_range.hdl:7:15: error[E021]: 'inst[31..26]' used but 'inst' has 16 bits
+    7 |         op <- inst[31..26];
+      |               ^^^^^^^^^^^^
+  help: the bits of 'inst' are 15..0

@@ -1,0 +1,9 @@
+// expect: E050  chip Eq needs a value for 'N'
+//   mhdl check examples/checks/e050_missing_generic.hdl
+chip MissingGeneric {
+    in  a[8], b[8];
+    out same;
+    impl {
+        Eq e(a <- a, b <- b, y -> same);
+    }
+}

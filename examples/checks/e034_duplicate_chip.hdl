@@ -1,0 +1,13 @@
+// expect: E034  chip 'Half' is already defined at line 4
+//   mhdl check examples/checks/e034_duplicate_chip.hdl
+chip Half {
+    in  a, b;
+    out s;
+    impl { Xor x(a <- a, b <- b, y -> s); }
+}
+
+chip Half {
+    in  a, b;
+    out c;
+    impl { And g(a <- a, b <- b, y -> c); }
+}

@@ -1,0 +1,4 @@
+examples/checks/e034_duplicate_chip.hdl:9:6: error[E034]: chip 'Half' is already defined at line 3
+    9 | chip Half {
+      |      ^^^^
+  help: rename one of them, or leave one of the files out

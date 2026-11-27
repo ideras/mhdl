@@ -1,0 +1,4 @@
+examples/checks/e030_two_drivers.hdl:9:9: error[E030]: bits 20..16 of 'r' have two drivers: 'r[31..16] <- a' and 'r[20..0] <- b'
+    9 |         r[20..0]  <- b;
+      |         ^^^^^^^^
+  help: drive each bit from one place, or choose between the values with a Mux

@@ -1,0 +1,4 @@
+examples/checks/e060_not_allowed.hdl:8:9: error[E060]: 'And' is not allowed in this exercise
+    8 |         And g(a <- a, b <- b, y -> y);
+      |         ^^^
+  help: the built-in chips allowed here are: Nand

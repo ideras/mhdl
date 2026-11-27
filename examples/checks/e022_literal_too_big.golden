@@ -1,0 +1,4 @@
+examples/checks/e022_literal_too_big.hdl:7:30: error[E022]: '8'd300' does not fit in 8 bits
+    7 |         Eq<8> e(a <- x, b <- 8'd300, y -> hit);
+      |                              ^^^^^^
+  help: 8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300

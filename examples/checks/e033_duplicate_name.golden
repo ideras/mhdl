@@ -1,0 +1,4 @@
+examples/checks/e033_duplicate_name.hdl:8:14: error[E033]: 'rt' is already declared at line 7
+    8 |         wire rt[5];
+      |              ^^
+  help: each signal of a chip needs a name of its own: rename one of them

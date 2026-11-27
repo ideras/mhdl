@@ -1,0 +1,3 @@
+examples/checks/e001_missing_semicolon.hdl:6:13: error[E001]: expected ';' after the port list
+    6 |     in  a, b
+      |             ^

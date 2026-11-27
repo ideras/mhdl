@@ -1,0 +1,4 @@
+examples/checks/e034_std_chip.hdl:4:6: error[E034]: chip 'MipsControl' is also defined in std/mips.hdl
+    4 | chip MipsControl {
+      |      ^^^^^^^^^^^
+  help: leave std/mips.hdl out to use your own MipsControl, or rename yours

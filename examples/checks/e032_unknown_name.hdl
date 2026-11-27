@@ -1,0 +1,9 @@
+// expect: E032  unknown name 'bb'
+//   mhdl check examples/checks/e032_unknown_name.hdl
+chip UnknownName {
+    in  a[4], b[4];
+    out sum[4];
+    impl {
+        Add<4> add(a <- a, b <- bb, cin <- false, sum -> sum, cout -> _);
+    }
+}

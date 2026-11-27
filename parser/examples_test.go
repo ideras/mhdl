@@ -10,13 +10,19 @@ import (
 	"github.com/ideras/mhdl/source"
 )
 
-// Every example file in the repository parses. The only diagnostic allowed is
-// the E023 that checks/e023_bare_integer.hdl exists to produce; every other
-// expected error in examples/checks needs name lookup, so the checker reports
-// it later. Printing a file and parsing the result gives the same text again.
+// Every example file in the repository parses, and so do the std files. The
+// only diagnostics allowed are those of the check files that exist to produce
+// them (parseErrors); every other expected error in examples/checks needs
+// name lookup, so the checker reports it later. Printing a file and parsing
+// the result gives the same text again.
 func TestExamplesParse(t *testing.T) {
 	var files []string
-	for _, root := range []string{"../examples", "../vscode-extension"} {
+	parseErrors := map[string]string{
+		"e001_missing_semicolon.hdl": "E001",
+		"e022_literal_too_big.hdl":   "E022",
+		"e023_bare_integer.hdl":      "E023",
+	}
+	for _, root := range []string{"../examples", "../std", "../vscode-extension"} {
 		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".hdl") {
 				files = append(files, path)
@@ -33,13 +39,13 @@ func TestExamplesParse(t *testing.T) {
 			t.Fatal(err)
 		}
 		f, diags := ParseFile(source.NewFile(name, src))
-		want := ""
-		if filepath.Base(name) == "e023_bare_integer.hdl" {
-			want = "E023"
-		}
+		want := parseErrors[filepath.Base(name)]
 		if got := codesOf(diags); got != want {
 			t.Errorf("%s: diagnostics %q, want %q: %v", name, got, want, diags)
 			continue
+		}
+		if want == "E001" {
+			continue // parsing stopped: there is no tree to print
 		}
 		if len(f.Chips) == 0 {
 			t.Errorf("%s: no chips", name)

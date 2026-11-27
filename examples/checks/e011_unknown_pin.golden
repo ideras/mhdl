@@ -1,0 +1,4 @@
+examples/checks/e011_unknown_pin.hdl:7:26: error[E011]: chip Mux<8> has no pin 'c'
+    7 |         Mux<8> m(a <- a, c <- b, sel <- s, y -> y);
+      |                          ^
+  help: its pins are a, b, sel and y; 'b' is not connected
