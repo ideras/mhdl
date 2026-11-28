@@ -1,0 +1,9 @@
+// expect: W004  every value of 'sel' has an arm, so '_' is never taken
+//   mhdl check examples/checks/w004_unreachable_default.hdl
+chip Mux2 {
+    in  sel, a[8], b[8];
+    out y[8];
+    impl {
+        y <- select sel { 1: b, 0: a, _: '0 };
+    }
+}

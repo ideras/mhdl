@@ -1,0 +1,10 @@
+// expect: E001  '<<' is not an operator on signals
+// A shift by a constant moves wires, so it is written as a concatenation.
+//   mhdl check examples/checks/e001_shift_operator.hdl
+chip Double {
+    in  a[8];
+    out y[8];
+    impl {
+        y <- a << 1;
+    }
+}

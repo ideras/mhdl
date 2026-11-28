@@ -1,0 +1,10 @@
+// expect: E060  '&' is an And, which is not allowed in this exercise
+// An operator counts as the chips it stands for, so --allow Nand rules out '&'.
+//   mhdl check examples/checks/e060_operator_not_allowed.hdl --lib core --allow Nand
+chip AndFromNand {
+    in  a, b;
+    out y;
+    impl {
+        y <- a & b;
+    }
+}

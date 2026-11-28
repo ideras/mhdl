@@ -39,6 +39,9 @@ func TestTokens(t *testing.T) {
 		{"_x x_ _", "name name '_' end of file"},
 		{"\xEF\xBB\xBFchip", "'chip' end of file"},
 		{"a<-b", "name '<-' name end of file"}, // longest match, no spaces needed
+		{"~a & b | c ^ d && e || f", "'~' name '&' name '|' name '^' name '&&' name '||' name end of file"},
+		{"'d1 'h3F 'b101 'D9 '0 '1", "unsized literal unsized literal unsized literal unsized literal fill literal fill literal end of file"},
+		{"select", "'select' end of file"},
 	}
 	for _, tt := range tests {
 		toks, msgs := lex(t, tt.src)
@@ -72,6 +75,10 @@ func TestLiteralValues(t *testing.T) {
 		{"64'hFFFF_FFFF_FFFF_FFFF", Sized, 1<<64 - 1, 64},
 		{"'1", Fill, 1, 0},
 		{"'0", Fill, 0, 0},
+		{"'d1", Unsized, 1, 0},
+		{"'h3F", Unsized, 0x3F, 0},
+		{"'b1010_0101", Unsized, 0xA5, 0},
+		{"'hFFFF_FFFF_FFFF_FFFF", Unsized, 1<<64 - 1, 0},
 	}
 	for _, tt := range tests {
 		toks, msgs := lex(t, tt.src)
@@ -91,6 +98,7 @@ func TestLiteralsThatDoNotFit(t *testing.T) {
 		{"65'd0 x", "E022 '65'd0' is 65 bits wide, but a signal has 1 to 64 bits"},
 		{"0'd0 x", "E022 '0'd0' is 0 bits wide, but a signal has 1 to 64 bits"},
 		{"18446744073709551616 x", "E022 '18446744073709551616' does not fit in 64 bits"},
+		{"'h1_0000_0000_0000_0000 x", "E022 ''h1_0000_0000_0000_0000' does not fit in 64 bits"},
 	}
 	for _, tt := range tests {
 		toks, msgs := lex(t, tt.src)
@@ -115,16 +123,16 @@ func TestIllegal(t *testing.T) {
 		{"8'h", "'8'h' has no digits after its base", ""},
 		{"8'", "'8'' needs a base and digits after the quote", ""},
 		{"0x8'd1", "the width of '0x8'd1' must be a decimal number", ""},
-		{"'d4", "expected '0 or '1 after the quote", "starts with its width: 8'd4"},
-		{"'01", "expected '0 or '1 after the quote", ""},
-		{"'(1)", "expected '0 or '1 after the quote", ""},
+		{"'q4", "expected '0, '1 or a base after the quote", "an unsized literal such as 'd4"},
+		{"'01", "expected '0, '1 or a base after the quote", "for the number 01, write 'd01"},
+		{"'(1)", "expected '0, '1 or a base after the quote", ""},
+		{"'h", "''h' has no digits after its base", "'hFF"},
+		{"'b102", "invalid digit '2' in binary literal ''b102'", ""},
 		{"$ LIMIT", "expected a name or '{' after '$'", "no space after '$'"},
 		{"$1", "expected a name or '{' after '$'", ""},
 		{"$_", "'_' is not a name", ""},
 		{"top.alu", "unexpected '.'", "x[7..4]"},
-		{"a & b", "unexpected '&'", "And chip"},
-		{"a | b", "unexpected '|'", "Or chip"},
-		{"!a", "unexpected '!'", "'== 0'"},
+		{"!a", "unexpected '!'", "the NOT of a signal is '~'"},
 		{"# comment", "unexpected '#'", "'//'"},
 		{`"text"`, "unexpected '\"'", "no strings"},
 		{"@", "unexpected character '@'", ""},

@@ -21,8 +21,9 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `core/shiftreg/` | A chain of `DFF`s |
 | `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
 | `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
+| `core/behavioral/` | Behavioral shorthand: `SevenSegTable` (the seven-segment ROM as a `select` table, with no file), `Demux4` (one `select` per output) and `MinMax<N>` (comparisons, `select` on one bit, `-`). The structural versions stay as the exercises |
 | `../std/` | The reference chips: `std/core.hdl` (`HalfAdder`, `FullAdder`) and `std/mips.hdl` (`ALUControl`, `MipsControl`), named by `control/` and `cpu/` as `std/mips.hdl` |
-| `mips/control/` | The control unit's 18 vectors, `memRead` included, run against `std/mips.hdl` |
+| `mips/control/` | The control unit's 18 vectors, `memRead` included, run against `std/mips.hdl`; and `alucontrol.hdl`, the `ALUControl` of `std/mips.hdl` written as a nested `select`, with every `aluOp` and `funct` case |
 | `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper |
 | `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp` |
 | `checks/` | One file per diagnostic code or case (`// expect: E040`, `// expect: W003`), with the command that shows it (`//   mhdl check ...`) and the exact output in a `.golden` file next to it, plus `ok_*` files the checker must accept |
@@ -46,6 +47,13 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `src/cmd/mips-disasm` tests |
 | Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `src/cmd/mhdl` (`make golden` rewrites them) |
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
+| Operators and `select` give what Go's arithmetic gives, at widths 1 to 64 | `TestOperators` and `TestSelect` in `src/sim` |
+| Operands have one width (E020); an unsized literal takes the other operand's width and must fit (E022); a bare integer next to an operand is E023, whose help names that operand | `checks/e020_operand_widths.hdl`, `checks/e022_unsized_too_big.hdl`, `checks/e023_bare_operand.hdl`, `checks/ok_expressions.hdl` |
+| `&`, `\|` and `^` need parentheses next to each other, comparisons and arithmetic; signals have no shifts; an expression before `->` goes in parentheses (E001) | `checks/e001_mixed_operators.hdl`, `checks/e001_shift_operator.hdl`, `checks/e001_expression_arrow.hdl` |
+| A `select` covers every value (E024), gives each label once (E035), and warns about a `_` nothing reaches (W004) | `checks/e024_select_not_covered.hdl`, `checks/e035_label_twice.hdl`, `checks/w004_unreachable_default.hdl` |
+| `'1` as an operand of `+`, `-` or a comparison is W005 | `checks/w005_ones_as_number.hdl` |
+| A construct counts as the chips it stands for under `--allow` (E060) | `checks/e060_operator_not_allowed.hdl`, `run_examples.sh` (`behavioral.hdl` with `--allow Nand`) |
+| The `select` version of `ALUControl` matches the structural one | `mips/control/alucontrol.json` (the same 17 vectors pass on `std/mips.hdl`) |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |
 | In `.hex`, values are always hex; `@` addresses are decimal or `0x` | `sevenseg/seg7.hex`, `cpu/programs/regs.hex` (`@28`), `cpu/programs/arraysum-data.hex` (`@0x10010000`) |

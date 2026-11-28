@@ -1,9 +1,10 @@
 // Package ast declares the syntax tree of Mini-HDL source files.
 //
-// The tree keeps two kinds of operand apart. A Value is a signal or a literal
-// that drives one (a, x[7..4], 8'hFF, '0, $LIMIT). An Expr is a compile-time
-// integer expression (N-1, clog2(NREGS)), used for widths, bounds, generic
-// arguments and conditions.
+// The tree keeps two kinds of operand apart. A Value is a signal, a literal
+// or an expression on signals that drives one (a, x[7..4], 8'hFF, '0, $LIMIT,
+// a & b, select op { ... }). An Expr is a compile-time integer expression
+// (N-1, clog2(NREGS)), used for widths, bounds, generic arguments and
+// conditions.
 package ast
 
 import "github.com/ideras/mhdl/source"
@@ -222,10 +223,104 @@ type Repeat struct {
 	Parts []Value
 }
 
-// Discard is "_" as the target of an output pin.
+// Discard is "_" as the target of an output pin, and the label "any other
+// value" of a select arm.
 type Discard struct {
 	At source.Span
 }
+
+// UnsizedLit is a number with a base and no width, such as 'd1, 'h3F or
+// 'b101. It takes the width of the other operand, or of what it connects to.
+type UnsizedLit struct {
+	At    source.Span
+	Text  string
+	Value uint64
+}
+
+// Not is the bitwise NOT of a signal: ~x.
+type Not struct {
+	At source.Span // from '~' to the end of X
+	X  Value
+}
+
+// Operation is a binary operator on signals: a & b, count + 'd1, x == y.
+type Operation struct {
+	Op   SigOp
+	OpAt source.Span
+	X, Y Value
+}
+
+// ParenValue is a value in parentheses: (a & b).
+type ParenValue struct {
+	At source.Span
+	X  Value
+}
+
+// Select is a multiplexer written as a table: select sel { 0: a, 1: b, _: c }.
+// Selector is a *Ref, a *Concat or a *ParenValue.
+type Select struct {
+	At       source.Span
+	Selector Value
+	Arms     []*Arm
+}
+
+// Arm is one arm of a select: its labels and its value. A label is an
+// *IntValue, a *SizedLit, a *CompValue or a *Discard ("_", any other value).
+type Arm struct {
+	At     source.Span
+	Labels []Value
+	Value  Value
+}
+
+// SigOp is a binary operator on signals.
+type SigOp uint8
+
+const (
+	SigAdd SigOp = iota + 1
+	SigSub
+	SigLt
+	SigLe
+	SigGt
+	SigGe
+	SigEq
+	SigNe
+	SigAnd
+	SigXor
+	SigOr
+)
+
+var sigOpText = [...]string{
+	SigAdd: "+", SigSub: "-", SigLt: "<", SigLe: "<=", SigGt: ">", SigGe: ">=",
+	SigEq: "==", SigNe: "!=", SigAnd: "&", SigXor: "^", SigOr: "|",
+}
+
+func (op SigOp) String() string { return sigOpText[op] }
+
+// Precedence returns how tightly op binds; higher binds tighter: + -, then
+// < <= > >=, then == !=, then &, then ^, then |. ~ binds tighter than all.
+func (op SigOp) Precedence() int {
+	switch op {
+	case SigAdd, SigSub:
+		return 6
+	case SigLt, SigLe, SigGt, SigGe:
+		return 5
+	case SigEq, SigNe:
+		return 4
+	case SigAnd:
+		return 3
+	case SigXor:
+		return 2
+	case SigOr:
+		return 1
+	}
+	return 0
+}
+
+// Bitwise reports whether op is &, | or ^.
+func (op SigOp) Bitwise() bool { return op == SigAnd || op == SigOr || op == SigXor }
+
+// Compare reports whether op is a comparison, whose result is one bit.
+func (op SigOp) Compare() bool { return op >= SigLt && op <= SigNe }
 
 // Expr is a compile-time integer expression.
 type Expr interface {
@@ -331,6 +426,12 @@ func (x *BoolLit) Span() source.Span      { return x.At }
 func (x *CompValue) Span() source.Span    { return x.At }
 func (x *IntValue) Span() source.Span     { return x.At }
 func (x *Discard) Span() source.Span      { return x.At }
+func (x *UnsizedLit) Span() source.Span   { return x.At }
+func (x *Not) Span() source.Span          { return x.At }
+func (x *Operation) Span() source.Span    { return x.X.Span().To(x.Y.Span()) }
+func (x *ParenValue) Span() source.Span   { return x.At }
+func (x *Select) Span() source.Span       { return x.At }
+func (x *Arm) Span() source.Span          { return x.At }
 func (x *Concat) Span() source.Span       { return x.At }
 func (x *Repeat) Span() source.Span       { return x.At }
 func (x *IntLit) Span() source.Span       { return x.At }
@@ -362,15 +463,20 @@ func (*ForStmt) stmtNode()      {}
 func (*IfStmt) stmtNode()       {}
 func (*ProbeStmt) stmtNode()    {}
 
-func (*Ref) valueNode()       {}
-func (*SizedLit) valueNode()  {}
-func (*FillLit) valueNode()   {}
-func (*BoolLit) valueNode()   {}
-func (*CompValue) valueNode() {}
-func (*IntValue) valueNode()  {}
-func (*Discard) valueNode()   {}
-func (*Concat) valueNode()    {}
-func (*Repeat) valueNode()    {}
+func (*Ref) valueNode()        {}
+func (*SizedLit) valueNode()   {}
+func (*FillLit) valueNode()    {}
+func (*BoolLit) valueNode()    {}
+func (*CompValue) valueNode()  {}
+func (*IntValue) valueNode()   {}
+func (*Discard) valueNode()    {}
+func (*Concat) valueNode()     {}
+func (*Repeat) valueNode()     {}
+func (*UnsizedLit) valueNode() {}
+func (*Not) valueNode()        {}
+func (*Operation) valueNode()  {}
+func (*ParenValue) valueNode() {}
+func (*Select) valueNode()     {}
 
 func (*Ident) exprNode()  {}
 func (*IntLit) exprNode() {}

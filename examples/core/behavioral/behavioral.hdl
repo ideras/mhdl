@@ -1,0 +1,50 @@
+// Behavioral shorthand: operators on signals and select. Each line is
+// shorthand for built-in chips (a & b is an And, select is a Mux), so the
+// structural versions of these chips are still the exercises.
+//
+//   mhdl test --spec examples/core/behavioral/sevenseg_table.json
+//   mhdl test --spec examples/core/behavioral/demux.json
+//   mhdl test --spec examples/core/behavioral/minmax.json
+//   mhdl run  examples/core/behavioral/behavioral.hdl --top MinMax --set a=9 --set b=4 --cycles 0
+
+// Hex digit to seven-segment pattern (bits g f e d c b a, active high): the
+// ROM of examples/core/sevenseg as a table in the design, with no file.
+chip SevenSegTable {
+    in  digit[4];
+    out seg[7];
+    impl {
+        seg <- select digit {
+             0: 7'h3F,  1: 7'h06,  2: 7'h5B,  3: 7'h4F,
+             4: 7'h66,  5: 7'h6D,  6: 7'h7D,  7: 7'h07,
+             8: 7'h7F,  9: 7'h6F, 10: 7'h77, 11: 7'h7C,
+            12: 7'h39, 13: 7'h5E, 14: 7'h79, 15: 7'h71
+        };
+    }
+}
+
+// A demultiplexer is one multiplexer per output: x goes to the output that
+// sel names, and the others are 0. '0 takes the width of x.
+chip Demux4 {
+    in  x[4], sel[2];
+    out y0[4], y1[4], y2[4], y3[4];
+    impl {
+        y0 <- select sel { 0: x, _: '0 };
+        y1 <- select sel { 1: x, _: '0 };
+        y2 <- select sel { 2: x, _: '0 };
+        y3 <- select sel { 3: x, _: '0 };
+    }
+}
+
+// The smaller and the larger of two unsigned numbers, their distance, and
+// whether they are equal.
+chip MinMax<N = 8> {
+    in  a[N], b[N];
+    out min[N], max[N], dist[N], same;
+    impl {
+        wire aFirst <- a < b;               // 1 bit: a comparison
+        min  <- select aFirst { 1: a, 0: b };
+        max  <- select aFirst { 1: b, 0: a };
+        dist <- max - min;                  // an out port can be read
+        same <- a == b;
+    }
+}

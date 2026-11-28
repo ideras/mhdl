@@ -7,8 +7,9 @@ from Nand gates up to a single-cycle MIPS32 processor.
 ## Features
 
 - Highlighting for chips, generics, `in` / `out` / `wire` / `const`, `for` / `if`,
-  sized and fill literals, compile-time values (`$LIMIT`, `${LIMIT}`,
-  `${LIMIT:N}`), and the `<-` / `->` connection arrows
+  `select`, sized, unsized (`'d1`, `'h3F`) and fill literals, compile-time values
+  (`$LIMIT`, `${LIMIT}`, `${LIMIT:N}`), the operators on signals (`~ & | ^ + - ==`
+  ...), and the `<-` / `->` connection arrows
 - Built-in chips of the `core` and `mips` libraries (`Mux`, `ROM`, `RAM`, `RegFile`,
   `ALU`, ...) highlighted as classes; `clog2` as a function
 - Line and block comments, bracket matching, auto-closing pairs, auto-indent

@@ -55,6 +55,7 @@ type parser struct {
 	prevEnd  int         // where the previous token ended
 	diags    diag.List
 	fatal    *diag.Diagnostic
+	bare     map[*ast.IntValue]*diag.Diagnostic // the E023 of each bare integer value
 }
 
 // bailout unwinds the parser after the first syntax error.
@@ -62,7 +63,7 @@ type bailout struct{}
 
 func newParser(f *source.File) *parser {
 	toks, lexDiags := lexer.Tokenize(f)
-	return &parser{file: f, toks: toks, lexDiags: lexDiags, tok: toks[0]}
+	return &parser{file: f, toks: toks, lexDiags: lexDiags, tok: toks[0], bare: map[*ast.IntValue]*diag.Diagnostic{}}
 }
 
 func (p *parser) run(body func()) {
@@ -235,8 +236,11 @@ func (p *parser) closeGeneric(context string) {
 		return
 	}
 	d := p.errAt(p.afterPrev(), "expected '>' to close %s", context)
-	if p.tok.Kind == lexer.Ge {
+	switch p.tok.Kind {
+	case lexer.Ge:
 		d.WithHelp("a '>' inside '<...>' ends the list; put a comparison in parentheses, as in Foo<(N >= 2)>")
+	case lexer.RArrow:
+		d.WithHelp("a comparison of signals before '->' goes in parentheses, as in (a < b) -> y")
 	}
 	p.fail(d)
 }
@@ -317,8 +321,14 @@ func (p *parser) stmt() ast.Stmt {
 			p.fail(p.errAt(next.Span, "unexpected '=' after '%s'", t.Text).
 				WithHelp("connect signals with arrows: '%s <- signal;' drives %s from a signal", t.Text, t.Text))
 		}
+		// "a & b -> y;": an expression without its parentheses. A '<' may
+		// start generic arguments, so "a < b -> y;" reaches instance().
+		if _, op := sigOps[next.Kind]; op && next.Kind != lexer.Lt {
+			return p.assignFromValue()
+		}
 		return p.instance()
-	case lexer.Sized, lexer.Fill, lexer.True, lexer.False, lexer.DollarName, lexer.DollarLBrace, lexer.Int, lexer.LBrace:
+	case lexer.Sized, lexer.Fill, lexer.Unsized, lexer.True, lexer.False, lexer.DollarName, lexer.DollarLBrace,
+		lexer.Int, lexer.LBrace, lexer.LParen, lexer.Tilde, lexer.Select:
 		return p.assignFromValue()
 	case lexer.In, lexer.Out:
 		p.fail(p.errHere("ports must be declared before 'impl'"))
@@ -423,15 +433,23 @@ func (p *parser) assignFromRef() *ast.AssignStmt {
 		end := p.expect(lexer.Semi, "after the assignment")
 		return &ast.AssignStmt{At: start.To(end.Span), Target: target, Source: r, Reversed: true}
 	}
-	p.fail(p.errHere("expected '<-' or '->' after '%s', found %s", r.At.Text(), p.tok.Describe()))
+	d := p.errHere("expected '<-' or '->' after '%s', found %s", r.At.Text(), p.tok.Describe())
+	if _, op := sigOps[p.tok.Kind]; op {
+		d.WithHelp("an expression before '->' goes in parentheses, as in (%s %s ...) -> y", r.At.Text(), p.tok.Text)
+	}
+	p.fail(d)
 	return nil
 }
 
-// assignFromValue parses "literal -> x;".
+// assignFromValue parses "literal -> x;" and "(a & b) -> x;".
 func (p *parser) assignFromValue() *ast.AssignStmt {
 	start := p.tok.Span
 	v := p.value()
 	text := v.Span().Text()
+	if isExpression(v) {
+		p.fail(p.errAt(v.Span(), "an expression before '->' goes in parentheses").
+			WithHelp("write (%s) -> signal, or the signal first: signal <- %s", text, text))
+	}
 	switch p.tok.Kind {
 	case lexer.RArrow:
 		p.next()
@@ -590,49 +608,6 @@ func (p *parser) conn() *ast.Conn {
 	return c
 }
 
-// value parses what can drive a signal: a reference or a literal.
-func (p *parser) value() ast.Value {
-	t := p.tok
-	switch t.Kind {
-	case lexer.Ident:
-		return p.ref("a signal name")
-	case lexer.Sized:
-		p.next()
-		return &ast.SizedLit{At: t.Span, Text: t.Text, Width: t.Width, Value: t.Value}
-	case lexer.Fill:
-		p.next()
-		return &ast.FillLit{At: t.Span, Ones: t.Value == 1}
-	case lexer.True, lexer.False:
-		p.next()
-		return &ast.BoolLit{At: t.Span, Value: t.Kind == lexer.True}
-	case lexer.DollarName:
-		p.next()
-		name := &ast.Ident{At: source.Span{File: p.file, Start: t.Span.Start + 1, End: t.Span.End}, Name: t.Text[1:]}
-		return &ast.CompValue{At: t.Span, Name: name}
-	case lexer.DollarLBrace:
-		p.next()
-		v := &ast.CompValue{Name: p.ident("a name after '${'"), Braced: true}
-		if p.tok.Kind == lexer.Colon {
-			p.next()
-			v.Width = p.expr(false)
-		}
-		end := p.expect(lexer.RBrace, "to close '${'")
-		v.At = t.Span.To(end.Span)
-		return v
-	case lexer.Int:
-		p.next()
-		p.diags = append(p.diags, diag.Errorf("E023", t.Span, "'%s' is a bare integer, not a signal", t.Text).
-			WithHelp("write a sized literal such as 8'd%d, or a fill literal, '0 or '1", t.Value))
-		return &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
-	case lexer.LBrace:
-		return p.braced()
-	case lexer.Discard:
-		p.fail(p.errHere("'_' only discards an output pin, as in y -> _"))
-	}
-	p.fail(p.errHere("expected a signal or a literal, found %s", t.Describe()))
-	return nil
-}
-
 // braced parses a concatenation, {a, b}, or a repetition, {$N{a}}: a count
 // followed by '{' makes a repetition.
 func (p *parser) braced() ast.Value {
@@ -644,11 +619,11 @@ func (p *parser) braced() ast.Value {
 		p.next()
 		count = &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
 	case t.Kind == lexer.DollarName && p.peek(1).Kind == lexer.LBrace:
-		count = p.value()
+		count = p.primaryValue()
 	case t.Kind == lexer.DollarLBrace:
-		v := p.value().(*ast.CompValue)
+		v := p.primaryValue().(*ast.CompValue)
 		if p.tok.Kind != lexer.LBrace {
-			return p.concat(open, v)
+			return p.concat(open, p.binaryRest(v, 1))
 		}
 		if v.Width != nil {
 			p.fail(p.errAt(v.Width.Span(), "a repetition count has no width").

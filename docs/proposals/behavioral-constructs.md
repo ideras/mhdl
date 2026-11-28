@@ -28,6 +28,7 @@ Status: proposal, Nov 27, 2026, revised Nov 28. Nothing here is implemented. It 
   - a signal inside brackets is a run-time index, a multiplexer, on buses and arrays alike (§4);
   - `init` and `names` are statements that name their memory, and can reach a memory inside an instance (§5, §6);
   - the instructor accepted the recommendations on the five points this revision opened, and on how `STRIDE` gives cells their addresses (§4, §13).
+- **Stage 1 (Nov 28), built:** operators, `select`, unsized literals, `Lt` and the `--allow` mapping (§12), with three more decisions: a `select` on more than one bit becomes a table multiplexer (§2), the constructs ignore `--lib` (§8), and an expression before `->` goes in parentheses (§1).
 
 ## Goals and principles
 
@@ -54,6 +55,8 @@ Today every piece of logic in Mini-HDL is a chip, and the only shorthand is for 
 Precedence, from tightest: `~`; `+` `-`; `<` `<=` `>` `>=`; `==` `!=`; `&`; `^`; `|`. The operators are the compile-time ones, which students already know from widths and `for` bounds, plus `~`, `&`, `|`, `^`. There are no `&&`, `||` or `!` on signals: on 1-bit signals `&`, `|` and `~` mean the same, and one spelling is easier to teach.
 
 **Parentheses are required when `&`, `|` or `^` meet each other, a comparison, or arithmetic** (decided). `a & b == c` and `a | b & c` are E001, with the help "add parentheses: (a & b) == c". C's precedence makes `a & b == c` mean `a & (b == c)`, a classic trap, and the rule costs students nothing.
+
+**Before `->`, an expression goes in parentheses** (decided at stage 1): `(a & b) -> y;` is the same as `y <- a & b;`, and `a & b -> y;` is E001 with that help. A name, a literal or a concatenation needs none, as today.
 
 ### No shift operators on signals
 
@@ -139,7 +142,8 @@ This is the whole `ALUControl` of `std/mips.hdl`: 12 `Eq`, 4 `OrReduce` and a `M
 - **Total:** every value of the selector must be covered by a label or by `_`. A missing value is an error (proposed **E024**, help listing up to four missing values and suggesting `_:`). A `_` arm when every value is already covered can never be taken: warning (proposed **W004**). The instructor's first example had all four values of a 2-bit selector plus `_`; it would get W004.
 - `_` means "any other value", the same symbol as "discard" in a connection: both say "whatever". A trailing comma after the last arm is allowed.
 - **Arm widths:** all arms have the same width, which is the result's width; an arm with no width of its own (`'0`, `'d5`, `$K`) takes it from the others or from the context (E020 otherwise).
-- **`--allow`:** a `select` counts as `Mux`, however the elaborator implements it (a `Mux` tree on the selector bits when the labels are dense, otherwise `Eq` and `Mux` chains; the policy is defined per construct, not per lowered node).
+- **`--allow`:** a `select` counts as `Mux`, however the elaborator implements it; the policy is defined per construct, not per lowered node.
+- **What it becomes (decided at stage 1):** a select on one bit is one `Mux`. A wider one is a table multiplexer made for that select: one node, with the selector and one input per arm, whatever the labels are. It is a built-in chip that no design can name; the alternative, `Eq` and `Mux` chains, would have used only existing chips but needed a node per label.
 - Wildcard labels such as `6'b1?1011` (both `lw` and `sw`), useful for decoders: later (decided).
 
 ### Two values: a 1-bit selector
@@ -550,6 +554,8 @@ With them, `mhdl check --period 600ps` could answer "the longest path, imem → 
 
 The message names the construct: `error[E060]: '&' is an And, which is not allowed in this exercise`, with today's help line listing the allowed chips.
 
+**`--lib` does not restrict the constructs** (decided at stage 1). `--lib` chooses the chips a design may name, and `&` is part of the language, so the constructs always use the `core` chips, even under `--lib mips` or with a user chip called `And` (W003). Only `--allow` restricts them.
+
 ## 9. Diagnostics (proposed)
 
 | Code | Problem | Example message | Help |
@@ -660,7 +666,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
 
 ## 12. Build order
 
-1. Operators, `select`, unsized literals, `Lt`, the `--allow` mapping (all combinational, one step).
+1. Operators, `select`, unsized literals, `Lt`, the `--allow` mapping (all combinational, one step). **Done** (Nov 28).
 2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`.
 3. `reg` declarations and clock blocks.
 4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`.
@@ -672,7 +678,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 34 on Nov 28):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 37 on Nov 28):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -708,5 +714,8 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 32. A run-time index may be any signal expression (§4).
 33. A `reg` that no clock block writes is warning W006 (§3).
 34. An `init` in an enclosing chip applies after the inner chip's, cell by cell (§5).
+35. A `select` on more than one bit becomes a table multiplexer made for it, not `Eq` and `Mux` chains (§2).
+36. The constructs use the `core` chips whatever `--lib` says; only `--allow` restricts them (§8).
+37. An expression before `->` goes in parentheses, `(a & b) -> y;` (§1).
 
-**Open:** none. The next step is the first stage of the build order (§12), after a discussion of how it will be built.
+**Open:** none. Stage 1 of the build order (§12) is built; the next step is stage 2, the clock, after a discussion of how it will be built.

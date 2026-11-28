@@ -1,0 +1,4 @@
+examples/checks/e001_mixed_operators.hdl:8:25: error[E001]: '&' and '==' need parentheses here
+    8 |         hit <- a & mask == want;
+      |                         ^^
+  help: add parentheses: (a & mask) == want, or a & (mask == want)

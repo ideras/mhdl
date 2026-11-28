@@ -1,0 +1,10 @@
+// expect: E020  operands of '+' have 8 and 4 bits
+// Both operands of an operator have one width; nothing extends by itself.
+//   mhdl check examples/checks/e020_operand_widths.hdl
+chip AddOffset {
+    in  base[8], offset[4];
+    out y[8];
+    impl {
+        y <- base + offset;
+    }
+}

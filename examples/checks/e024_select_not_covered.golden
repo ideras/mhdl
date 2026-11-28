@@ -1,0 +1,4 @@
+examples/checks/e024_select_not_covered.hdl:8:21: error[E024]: select on 'op' does not cover 2 and 3
+    8 |         y <- select op { 0: a, 1: b };
+      |                     ^^
+  help: add a '_:' arm, or the missing values

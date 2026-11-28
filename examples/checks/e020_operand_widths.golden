@@ -1,0 +1,4 @@
+examples/checks/e020_operand_widths.hdl:8:19: error[E020]: operands of '+' have 8 and 4 bits
+    8 |         y <- base + offset;
+      |                   ^
+  help: give them one width: extend 'offset', as in {4'd0, offset}, or take a slice of 'base'

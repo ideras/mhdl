@@ -23,6 +23,13 @@ func (p *parser) expr(generic bool) ast.Expr { return p.binary(1, generic) }
 func (p *parser) binary(minPrec int, generic bool) ast.Expr {
 	x := p.primary()
 	for {
+		switch t := p.tok; t.Kind {
+		case lexer.Amp, lexer.Pipe:
+			p.fail(p.errHere("'%s' is an operator on signals", t.Text).
+				WithHelp("in a compile-time expression, write '%s%s'", t.Text, t.Text))
+		case lexer.Caret:
+			p.fail(p.errHere("'^' is an operator on signals; compile-time expressions have no '^'"))
+		}
 		op, ok := binOps[p.tok.Kind]
 		if !ok || op.Precedence() < minPrec || (generic && (op == ast.Gt || op == ast.Ge)) {
 			return x
@@ -64,7 +71,7 @@ func (p *parser) primary() ast.Expr {
 		x := p.expr(false)
 		end := p.expect(lexer.RParen, "to close the parenthesis")
 		return &ast.Paren{At: t.Span.To(end.Span), X: x}
-	case lexer.Sized, lexer.Fill, lexer.True, lexer.False:
+	case lexer.Sized, lexer.Fill, lexer.Unsized, lexer.True, lexer.False:
 		p.fail(p.errHere("%s is a signal value, not a compile-time number", t.Describe()).
 			WithHelp("compile-time expressions use plain integers, such as 4"))
 	case lexer.DollarName:
@@ -74,6 +81,9 @@ func (p *parser) primary() ast.Expr {
 		p.fail(p.errHere("'${...}' makes a signal from a compile-time value; inside an expression, write the name alone"))
 	case lexer.Minus:
 		p.fail(p.errHere("compile-time values are unsigned, so there is no unary '-'"))
+	case lexer.Tilde:
+		p.fail(p.errHere("'~' is an operator on signals; compile-time expressions have no '~'").
+			WithHelp("compare with '== 0' instead"))
 	}
 	p.fail(p.errHere("expected an expression, found %s", t.Describe()))
 	return nil

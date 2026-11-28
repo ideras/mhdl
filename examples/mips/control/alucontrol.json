@@ -1,0 +1,92 @@
+{
+  "kind": "chip",
+  "top": "ALUControl",
+  "files": ["alucontrol.hdl"],
+  "vectors": [
+    {
+      "name": "lw/sw/addi",
+      "set": { "aluOp": 0, "funct": "0x20" },
+      "expect": { "aluCtl": "0b0010" }
+    },
+    {
+      "name": "beq",
+      "set": { "aluOp": 1, "funct": "0x20" },
+      "expect": { "aluCtl": "0b0110" }
+    },
+    {
+      "name": "aluOp 3",
+      "set": { "aluOp": 3, "funct": "0x20" },
+      "expect": { "aluCtl": "0b0000" }
+    },
+    {
+      "name": "add",
+      "set": { "aluOp": 2, "funct": "0x20" },
+      "expect": { "aluCtl": "0b0010" }
+    },
+    {
+      "name": "addu",
+      "set": { "aluOp": 2, "funct": "0x21" },
+      "expect": { "aluCtl": "0b0010" }
+    },
+    {
+      "name": "sub",
+      "set": { "aluOp": 2, "funct": "0x22" },
+      "expect": { "aluCtl": "0b0110" }
+    },
+    {
+      "name": "subu",
+      "set": { "aluOp": 2, "funct": "0x23" },
+      "expect": { "aluCtl": "0b0110" }
+    },
+    {
+      "name": "and",
+      "set": { "aluOp": 2, "funct": "0x24" },
+      "expect": { "aluCtl": "0b0000" }
+    },
+    {
+      "name": "or",
+      "set": { "aluOp": 2, "funct": "0x25" },
+      "expect": { "aluCtl": "0b0001" }
+    },
+    {
+      "name": "xor",
+      "set": { "aluOp": 2, "funct": "0x26" },
+      "expect": { "aluCtl": "0b0011" }
+    },
+    {
+      "name": "nor",
+      "set": { "aluOp": 2, "funct": "0x27" },
+      "expect": { "aluCtl": "0b1100" }
+    },
+    {
+      "name": "slt",
+      "set": { "aluOp": 2, "funct": "0x2A" },
+      "expect": { "aluCtl": "0b0111" }
+    },
+    {
+      "name": "sltu",
+      "set": { "aluOp": 2, "funct": "0x2B" },
+      "expect": { "aluCtl": "0b1000" }
+    },
+    {
+      "name": "sll",
+      "set": { "aluOp": 2, "funct": "0x00" },
+      "expect": { "aluCtl": "0b0100" }
+    },
+    {
+      "name": "srl",
+      "set": { "aluOp": 2, "funct": "0x02" },
+      "expect": { "aluCtl": "0b0101" }
+    },
+    {
+      "name": "sra",
+      "set": { "aluOp": 2, "funct": "0x03" },
+      "expect": { "aluCtl": "0b1001" }
+    },
+    {
+      "name": "other funct",
+      "set": { "aluOp": 2, "funct": "0x3F" },
+      "expect": { "aluCtl": "0b0000" }
+    }
+  ]
+}

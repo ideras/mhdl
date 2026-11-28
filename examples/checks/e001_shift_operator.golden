@@ -1,0 +1,4 @@
+examples/checks/e001_shift_operator.hdl:8:16: error[E001]: '<<' is not an operator on signals
+    8 |         y <- a << 1;
+      |                ^^
+  help: shift with a concatenation, as in {a[6..0], 1'b0}

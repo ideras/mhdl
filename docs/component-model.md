@@ -461,7 +461,7 @@ The conformance suite then covers it automatically. The exam platform can regist
 
 | Library | Chips | Also brings |
 | --- | --- | --- |
-| `core` | `Nand` `Not` `And` `Or` `Xor` `Nor` `AndReduce` `OrReduce` `Eq` `Mux` `Mux4` `Decoder` `Add` `SignExt` `ZeroExt` `ShiftL` `DFF` `Reg` `ROM` `RAM` | `std/core.hdl`: `HalfAdder`, `FullAdder` |
+| `core` | `Nand` `Not` `And` `Or` `Xor` `Nor` `AndReduce` `OrReduce` `Eq` `Lt` `Mux` `Mux4` `Decoder` `Add` `SignExt` `ZeroExt` `ShiftL` `DFF` `Reg` `ROM` `RAM` | `std/core.hdl`: `HalfAdder`, `FullAdder` |
 | `mips` | `InstrMem` `DataMem` `RegFile` `ALU` | Register names; `std/mips.hdl`: `ALUControl`, `MipsControl` |
 
 - The std files are MHDL, not Go: files of the std folder, which a design names (`std/mips.hdl`). They come with the tool but are not built into it. The reference disassembler, `mips-disasm`, is a separate program for `--view`.

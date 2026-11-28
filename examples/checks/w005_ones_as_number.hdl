@@ -1,0 +1,10 @@
+// expect: W005  '1 is all ones here (0xff), not the number 1
+// '1 fills every bit with 1; the number 1 is 'd1.
+//   mhdl check examples/checks/w005_ones_as_number.hdl
+chip Increment {
+    in  count[8];
+    out y[8];
+    impl {
+        y <- count + '1;
+    }
+}

@@ -296,6 +296,8 @@ func digitValue(c byte) uint64 {
 	return 99
 }
 
+// fill reads what starts with a quote: a fill literal ('0, '1) or an
+// unsized literal ('d1, 'h3F, 'b101).
 func (l *Lexer) fill(start int) Token {
 	l.off++ // the quote
 	if c := l.at(0); (c == '0' || c == '1') && !isWordChar(l.at(1)) {
@@ -306,11 +308,39 @@ func (l *Lexer) fill(start int) Token {
 	}
 	l.skipWord()
 	rest := string(l.src[start+1 : l.off])
-	help := "a quote starts the fill literals '0 and '1, or follows the width of a sized literal such as 8'd4"
-	if rest != "" && (rest[0] == 'd' || rest[0] == 'h' || rest[0] == 'b') {
-		help = fmt.Sprintf("a sized literal starts with its width: 8'%s", rest)
+	text := string(l.src[start:l.off])
+	var base uint64
+	var name string
+	if rest != "" {
+		switch rest[0] {
+		case 'd', 'D':
+			base, name = 10, "decimal"
+		case 'h', 'H':
+			base, name = 16, "hex"
+		case 'b', 'B':
+			base, name = 2, "binary"
+		}
 	}
-	return l.illegal(start, "expected '0 or '1 after the quote", help)
+	if base == 0 {
+		help := "a quote starts '0 and '1, which fill every bit, an unsized literal such as 'd4, or follows the width of a sized literal such as 8'd4"
+		if rest != "" && (rest[0] == '0' || rest[0] == '1') {
+			help = fmt.Sprintf("'0 and '1 fill every bit; for the number %s, write 'd%s", rest, rest)
+		}
+		return l.illegal(start, "expected '0, '1 or a base after the quote", help)
+	}
+	v, bad, p := parseDigits(rest[1:], base)
+	switch p {
+	case noDigits:
+		return l.illegal(start, fmt.Sprintf("'%s' has no digits after its base", text), "write, for example, 'd1, 'hFF or 'b101")
+	case badDigit:
+		return l.illegal(start, fmt.Sprintf("invalid digit '%c' in %s literal '%s'", bad, name, text), "")
+	}
+	t := l.token(Unsized, start)
+	t.Value = v
+	if p == overflow {
+		l.problem(t, "'%s' does not fit in 64 bits", text)
+	}
+	return t
 }
 
 func (l *Lexer) dollar(start int) Token {
@@ -373,19 +403,15 @@ func (l *Lexer) punct(start int) Token {
 			l.off++
 			return l.token(NotEq, start)
 		}
-		return l.illegal(start, "unexpected '!'", "compile-time expressions have no '!'; compare with '== 0' instead")
+		return l.illegal(start, "unexpected '!'", "the NOT of a signal is '~'; compile-time expressions have no '!', so compare with '== 0'")
 	case '&':
-		if l.at(0) == '&' {
-			l.off++
-			return l.token(AndAnd, start)
-		}
-		return l.illegal(start, "unexpected '&'", "use '&&' in compile-time expressions; to AND signals, use the And chip")
+		return pick('&', AndAnd, Amp)
 	case '|':
-		if l.at(0) == '|' {
-			l.off++
-			return l.token(OrOr, start)
-		}
-		return l.illegal(start, "unexpected '|'", "use '||' in compile-time expressions; to OR signals, use the Or chip")
+		return pick('|', OrOr, Pipe)
+	case '^':
+		return l.token(Caret, start)
+	case '~':
+		return l.token(Tilde, start)
 	case '+':
 		return l.token(Plus, start)
 	case '*':

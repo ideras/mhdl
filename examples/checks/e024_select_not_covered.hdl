@@ -1,0 +1,10 @@
+// expect: E024  select on 'op' does not cover 2 and 3
+// A select gives a value for every value of its selector: list them, or add '_'.
+//   mhdl check examples/checks/e024_select_not_covered.hdl
+chip Pick {
+    in  op[2], a[8], b[8];
+    out y[8];
+    impl {
+        y <- select op { 0: a, 1: b };
+    }
+}

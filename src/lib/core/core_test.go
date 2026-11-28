@@ -57,6 +57,16 @@ func TestBehavior(t *testing.T) {
 		{AndReduce, builtin.Params{"N": 3}, []uint64{0b101}, []uint64{0}},
 		{OrReduce, builtin.Params{"N": 3}, []uint64{0}, []uint64{0}},
 		{Eq, builtin.Params{"N": 8}, []uint64{7, 7}, []uint64{1}},
+		{Lt, builtin.Params{"N": 8}, []uint64{1, 2}, []uint64{1}},
+		{Lt, builtin.Params{"N": 8}, []uint64{2, 2}, []uint64{0}},
+		{Lt, builtin.Params{"N": 8}, []uint64{0xFF, 1}, []uint64{0}},                              // 255 < 1: no
+		{Lt, builtin.Params{"N": 8, "SIGNED": 1}, []uint64{0xFF, 1}, []uint64{1}},                 // -1 < 1
+		{Lt, builtin.Params{"N": 8, "SIGNED": 1}, []uint64{1, 0x80}, []uint64{0}},                 // 1 < -128: no
+		{Lt, builtin.Params{"N": 8, "SIGNED": 1}, []uint64{0x80, 0x7F}, []uint64{1}},              // -128 < 127
+		{Lt, builtin.Params{"N": 1, "SIGNED": 1}, []uint64{1, 0}, []uint64{1}},                    // -1 < 0
+		{Lt, builtin.Params{"N": 32, "SIGNED": 1}, []uint64{0xFFFFFFFE, 0xFFFFFFFF}, []uint64{1}}, // -2 < -1
+		{Lt, builtin.Params{"N": 64, "SIGNED": 1}, []uint64{1 << 63, 0}, []uint64{1}},
+		{Lt, builtin.Params{"N": 64}, []uint64{1 << 63, 0}, []uint64{0}},
 		{Mux, builtin.Params{"N": 8}, []uint64{1, 2, 1}, []uint64{2}},
 		{Mux4, builtin.Params{"N": 8}, []uint64{10, 11, 12, 13, 2}, []uint64{12}},
 		{Decoder, builtin.Params{"K": 3}, []uint64{5}, []uint64{0b0010_0000}},

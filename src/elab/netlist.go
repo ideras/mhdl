@@ -35,6 +35,7 @@ type Node struct {
 	Inputs  []Operand // in pin order
 	Outputs []Operand
 	Span    source.Span // the statement that made the node
+	Hidden  bool        // made by an operator or a select: its pins have no paths
 	trail   []step      // the instance statements from the top chip down to this node
 }
 
@@ -164,7 +165,7 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 		ipath := path + "." + in.label
 		here := append(slices.Clone(trail), step{in.label, in.at})
 		if in.spec != nil {
-			n := &Node{Path: ipath, Spec: in.spec, Params: in.params, Span: in.at, trail: here}
+			n := &Node{Path: ipath, Spec: in.spec, Params: in.params, Span: in.at, Hidden: in.hidden, trail: here}
 			ii, oi := 0, 0
 			for _, pin := range in.spec.Pins {
 				var o Operand
@@ -177,7 +178,9 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 					n.Outputs = append(n.Outputs, o)
 					oi++
 				}
-				nl.pins[ipath+"."+pin.Name] = o
+				if !in.hidden {
+					nl.pins[ipath+"."+pin.Name] = o
+				}
 			}
 			nl.Nodes = append(nl.Nodes, n)
 			continue

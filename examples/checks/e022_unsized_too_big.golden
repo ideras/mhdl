@@ -1,0 +1,4 @@
+examples/checks/e022_unsized_too_big.hdl:8:22: error[E022]: ''d300' is 300, which does not fit in 8 bits
+    8 |         y <- count + 'd300;
+      |                      ^^^^^
+  help: 8 bits hold 0 to 255; 300 needs 9 bits

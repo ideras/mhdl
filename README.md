@@ -1,6 +1,6 @@
 # Mini-HDL
 
-Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
+Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
 
 ```mhdl
 // Counts up by one at every clock edge while en is 1.

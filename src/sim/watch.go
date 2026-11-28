@@ -54,7 +54,7 @@ func (s *Sim) builtinPins() []pin {
 		return s.pins
 	}
 	for _, n := range s.nl.Nodes {
-		if n.Spec == nil {
+		if n.Spec == nil || n.Hidden {
 			continue
 		}
 		in, out := 0, 0

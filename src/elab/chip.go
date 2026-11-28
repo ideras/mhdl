@@ -71,6 +71,7 @@ type inst struct {
 	child   *chipType
 	inputs  []operand // in pin or port order
 	outputs []operand
+	hidden  bool // made by an operator or a select: it has no path of its own
 }
 
 // copyOp copies bits from src to dst: an assignment, or a part of a
@@ -146,7 +147,11 @@ const (
 	vFill
 	vComp // $NAME, ${NAME}, ${NAME:WIDTH}
 	vDiscard
-	vCat // a concatenation, or a repetition when repeat > 1
+	vCat     // a concatenation, or a repetition when repeat > 1
+	vUnsized // 'd1: takes the width of the other operand, or of the context
+	vOp      // a binary operator on signals: parts[0] op parts[1]
+	vNot     // ~parts[0]
+	vSelect  // parts[0] is the selector, then the arm values; sel has the arms
 )
 
 // rValue is a value with its compile-time parts evaluated.
@@ -157,8 +162,11 @@ type rValue struct {
 	value  uint64
 	text   string
 	span   source.Span
-	parts  []rValue // vCat, from the high bits down
+	parts  []rValue // vCat, from the high bits down; vOp, vNot and vSelect, as above
 	repeat int      // vCat: how many times the parts repeat
+	op     ast.SigOp
+	opAt   source.Span // vOp, vNot, vSelect: the operator or keyword, for messages
+	sel    *rSelect
 }
 
 // rRef is a signal reference with its index evaluated.
@@ -448,6 +456,21 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 			rv.kind = vBad
 		}
 		rv.repeat = int(n)
+	case *ast.UnsizedLit:
+		rv.kind, rv.value = vUnsized, v.Value
+	case *ast.ParenValue:
+		return c.value(v.X, sc)
+	case *ast.Not:
+		rv.kind, rv.text = vNot, exprText(v)
+		rv.opAt = source.Span{File: v.At.File, Start: v.At.Start, End: v.At.Start + 1}
+		rv.parts = c.values([]ast.Value{v.X}, sc, &rv)
+	case *ast.Operation:
+		rv.kind, rv.op, rv.opAt, rv.text = vOp, v.Op, v.OpAt, exprText(v)
+		rv.parts = c.values([]ast.Value{v.X, v.Y}, sc, &rv)
+	case *ast.Select:
+		rv.text = exprText(v)
+		rv.opAt = source.Span{File: v.At.File, Start: v.At.Start, End: v.At.Start + len("select")}
+		c.selectValue(v, sc, &rv)
 	}
 	return rv
 }
@@ -690,6 +713,19 @@ func (c *ctx) widthOf(v rValue) int {
 			sum += w
 		}
 		return sum * v.repeat
+	case vOp:
+		if v.op.Compare() {
+			return 1
+		}
+		return max(c.widthOf(v.parts[0]), c.widthOf(v.parts[1]))
+	case vNot:
+		return c.widthOf(v.parts[0])
+	case vSelect:
+		for _, a := range v.sel.arms {
+			if w := c.widthOf(a.value); w > 0 {
+				return w
+			}
+		}
 	}
 	return 0
 }
@@ -993,6 +1029,26 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 			return operand{width: w}, false
 		}
 		return operand{width: w, value: v.value}, true
+	case vUnsized:
+		if !builtin.Fits(v.value, w) {
+			c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w).
+				WithHelp("%d bits hold 0 to %d; %d needs %d bits", w, builtin.Mask(w), v.value, bitsFor(v.value))
+			return operand{width: w}, false
+		}
+		return operand{width: w, value: v.value}, true
+	case vOp, vNot, vSelect:
+		op, ok := c.expr(v, w)
+		if !ok {
+			return operand{width: w}, false
+		}
+		if op.width != w {
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, op.width, v.text)
+			if v.kind == vOp && v.op.Compare() {
+				d.WithHelp("a comparison gives 1 bit")
+			}
+			return operand{width: w}, false
+		}
+		return op, true
 	case vCat:
 		op, ok := c.catValue(v)
 		if !ok {
@@ -1034,6 +1090,19 @@ func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
 	case vFill:
 		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
 			WithHelp("use a sized literal, such as 4'h%s", map[uint64]string{0: "0", 1: "F"}[v.value])
+	case vUnsized:
+		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
+			WithHelp("use a sized literal, such as 8'd%d", v.value)
+	case vOp, vNot, vSelect:
+		if c.widthOf(v) > 0 {
+			return c.expr(v, 0)
+		}
+		if !c.unknownRefs(v) {
+			c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
+				WithHelp("give one of its operands a width of its own, such as 8'd1 instead of 'd1")
+		}
+	case vBad:
+		c.markUsed(v)
 	}
 	return operand{}, false
 }
@@ -1071,14 +1140,7 @@ func (c *ctx) catValue(v rValue) (operand, bool) {
 		}
 		return operand{width: total, value: val}, true
 	}
-	n := c.hiddenN[v.text]
-	c.hiddenN[v.text]++
-	name := v.text
-	if n > 0 {
-		name = fmt.Sprintf("%s#%d", v.text, n+1)
-	}
-	bus := &signal{name: name, width: total, kind: sigHidden, decl: v.span, used: true}
-	c.t.signals = append(c.t.signals, bus)
+	bus := c.hiddenSignal(v.text, total, v.span).sig
 	lo := total
 	for range v.repeat {
 		for _, op := range ops {
@@ -1087,6 +1149,21 @@ func (c *ctx) catValue(v rValue) (operand, bool) {
 		}
 	}
 	return operand{sig: bus, width: total}, true
+}
+
+// hiddenSignal declares a signal that has no name in the source: the bus of a
+// concatenation, or the result of an operator or a select. It is named after
+// the text that makes it, "#2" and so on when the text repeats.
+func (c *ctx) hiddenSignal(text string, width int, at source.Span) operand {
+	n := c.hiddenN[text]
+	c.hiddenN[text]++
+	name := text
+	if n > 0 {
+		name = fmt.Sprintf("%s#%d", text, n+1)
+	}
+	bus := &signal{name: name, width: width, kind: sigHidden, decl: at, used: true}
+	c.t.signals = append(c.t.signals, bus)
+	return operand{sig: bus, width: width}
 }
 
 // target resolves a signal that is driven by something w bits wide (w < 0:
@@ -1138,7 +1215,10 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 	}
 	if c.t.byName[pa.target.name] == nil && !pa.target.index && !pa.target.bad && !c.poisoned[pa.target.name] {
 		switch pa.src.kind {
-		case vFill, vComp:
+		case vOp, vNot, vSelect:
+			c.expr(pa.src, 0) // reports what hides the width
+			return
+		case vFill, vComp, vUnsized:
 			c.errorf("E020", pa.target.span, "cannot tell the width of '%s': '%s' takes the width of what it connects to",
 				pa.target.name, pa.src.text).
 				WithHelp("declare it with 'wire %s[N];', or give the value a width, such as ${NAME:N}", pa.target.name)

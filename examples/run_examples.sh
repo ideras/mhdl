@@ -83,16 +83,20 @@ echo "== core"
 expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
 expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --allow Nand
 for spec in gates/gates adders/adders parts/parts counter/counter counter/countto shiftreg/shiftreg \
-            sevenseg/sevenseg memincrement/memincrement; do
+            sevenseg/sevenseg memincrement/memincrement \
+            behavioral/sevenseg_table behavioral/demux behavioral/minmax; do
     expect 0  -- test --spec $C/$spec.json
 done
 # --set on a top input, --cycles 0 to settle a combinational chip once
 expect 0      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7.hex --set digit=0xA --cycles 0
+# operators and select: the chips they stand for count under --allow
+expect 0      -- run $C/behavioral/behavioral.hdl --top MinMax --set a=9 --set b=4 --cycles 0
+expect 2 E060 -- check $C/behavioral/behavioral.hdl --lib core --allow Nand
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
 
 echo "== mips"
-for spec in control/control alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
+for spec in control/control control/alucontrol alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
 P=$M/cpu/programs
@@ -125,6 +129,7 @@ MHDL=$SAVED
 
 echo "== mhdl chips"
 shows 0 'std/mips.hdl'                -- chips
+shows 0 'Lt<N, SIGNED = 0>'           -- chips --lib core
 shows 0 '!library mips'               -- chips --lib core
 shows 0 'sampled at the clock edge'   -- chips RegFile
 shows 0 'the read enable of DataMem'  -- chips MipsControl

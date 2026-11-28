@@ -1,0 +1,10 @@
+// expect: E001  '&' and '==' need parentheses here
+// C reads a & b == c as a & (b == c), so Mini-HDL asks for the parentheses.
+//   mhdl check examples/checks/e001_mixed_operators.hdl
+chip MaskedEqual {
+    in  a[8], mask[8], want[8];
+    out hit;
+    impl {
+        hit <- a & mask == want;
+    }
+}

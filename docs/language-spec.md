@@ -10,7 +10,7 @@ It keeps the Nand2Tetris idea (define a chip by wiring other chips together) and
 
 **Design principles**
 
-- **Structural only.** A user chip is a set of instances and wires. Behavior lives in built-in chips implemented in Go.
+- **Structural at heart.** A user chip is a set of instances and wires, and behavior lives in built-in chips implemented in Go. Operators on signals and `select` write logic in one line, but each is shorthand for built-in chips (see Behavioral shorthand).
 - **Generic core.** Built-in chips come in libraries. The simulator, the command line and the test runner name no MIPS chip: `InstrMem`, `RegFile`, the ALU encoding and the MIPS register names come from the `mips` library, built on generic parts.
 - **Direction is explicit.** `pin <- signal` feeds an input; `pin -> signal` takes an output. The compiler rejects the wrong arrow.
 - **Widths everywhere.** Every signal has a width, and every connection is width-checked before simulation starts.
@@ -31,8 +31,9 @@ It keeps the Nand2Tetris idea (define a chip by wiring other chips together) and
 | Constants | `true` / `false` fill any width | sized literals (`32'd4`), fill literals (`'0`, `'1`) and compile-time values (`$LIMIT`, `${LIMIT:N}`) |
 | Joining buses | sub-bus outputs (`out[0..7]=a`) | concatenation `{a, b}` and repetition `{$N{a}}` |
 | Keywords | upper case | lower case |
+| Logic in one line | none | operators on signals and `select`, shorthand for built-in chips |
 
-**Out of scope for v0.1:** tri-state or X/Z values, gate delays, multiple clocks, behavioral code in user chips, pipelining.
+**Out of scope for v0.1:** tri-state or X/Z values, gate delays, multiple clocks, procedural code in user chips, pipelining.
 
 ## Lexical structure
 
@@ -42,15 +43,17 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | --- | --- |
 | Comments | `// to end of line` and `/* block, not nested */`. A block of `//` lines directly above `chip`, with no blank line between, is the chip's documentation, and a `//` comment after a port line's `;` documents the pins of that line; `mhdl chips` shows both |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
-| Keywords | `chip in out impl wire const for if else probe true false` (reserved, never usable as names). |
+| Keywords | `chip in out impl wire const for if else probe true false select` (reserved, never usable as names). |
 | Discard name | `_` means "unused output" in a connection |
-| Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). Unsized: used only in compile-time expressions and generic arguments |
+| Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). It has no width, and is used only in compile-time expressions, generic arguments, repetition counts and `select` labels |
 | Sized literal | `<width>'<base><digits>`: `32'd4`, `5'd31`, `8'hFF`, `1'b0`. The value must fit the width |
 | Fill literal | `'0` or `'1`: every bit takes the width of the pin it connects to |
+| Unsized literal | `'d1`, `'h3F`, `'b101`: a number with a base and no width, which takes the width of the other operand or of what it connects to, and must fit (E022). See Behavioral shorthand |
 | Compile-time value | `$NAME`, or the same written `${NAME}`: the value of a parameter, `const` or loop variable, zero-extended to the width of the pin it connects to, such as `$LIMIT` or `${LIMIT}`. `${NAME:WIDTH}`: the same value with its own width, a compile-time expression such as `${LIMIT:8}` or `${LIMIT:N}`, which must then match the pin (E020). Either way the value must fit (E022) |
 | `true` / `false` | Aliases for `1'b1` and `1'b0` |
 | Punctuation | `<-  ->  ..  [ ]  ( )  { }  < >  ,  ;  :  =  $` |
 | Compile-time operators | `+ - * / %  << >>  == != < <= > >=  && \|\|` |
+| Operators on signals | `~ & \| ^  + -  == != < <= > >=` (see Behavioral shorthand) |
 | Compile-time functions | `clog2(x)`: the number of bits needed to index `x` items, the smallest `k` with `1 << k >= x`; `clog2(1)` is 0 |
 
 Three parsing notes. Because `in` and `out` are keywords, built-in chips name their pins `x`, `y`, `a`, `b` and so on, and user chips cannot declare a port called `in` or `out`. Inside generic arguments (`Name<...>`) a `>` ends the list, so wrap any comparison there in parentheses. In source, `$` always starts a compile-time value: register names such as `$t0` appear only in paths and test specs, never in `.hdl` files.
@@ -186,9 +189,9 @@ chip RippleAdder<N = 32> {
 Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every connection must match widths exactly.
 
 - **Declaring.** Ports and wires take a width in brackets: `in a[8]`, `wire c[N]`. No brackets means 1 bit.
-- **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. Indices are compile-time expressions, high must be at least low, and both must be inside the bus. There is no run-time indexing: use `Mux` or `Decoder`.
+- **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. Indices are compile-time expressions, high must be at least low, and both must be inside the bus. There is no run-time indexing: use `select`, `Mux` or `Decoder`.
 - **No implicit resizing.** A 16-bit signal never connects to a 32-bit pin by itself. Use a slice, a concatenation, `ZeroExt` or `SignExt`, so the student sees every width change.
-- **Literals.** A sized literal, and a compile-time value with its own width (`${LIMIT:N}`), must have exactly the pin's width. A fill literal (`'0`, `'1`) and a plain compile-time value (`$LIMIT`) take the pin's width. A bare integer such as `0`, or a bare parameter such as `LIMIT`, is never a signal (error E023).
+- **Literals.** A sized literal, and a compile-time value with its own width (`${LIMIT:N}`), must have exactly the pin's width. A fill literal (`'0`, `'1`), an unsized literal (`'d1`) and a plain compile-time value (`$LIMIT`) take the pin's width. A bare integer such as `0`, or a bare parameter such as `LIMIT`, is never a signal (error E023).
 - **Drivers.** Every bit of a wire or `out` port has exactly one driver: an instance output, or an `assign`. Inputs of the chip are driven from outside. Different instances may drive different slices of one bus if the slices cover it with no overlap. A bit with no driver is error E031; a bit with two drivers is E030. A wire that is neither driven nor read is only warning W001.
 - **Fan-out.** A signal can feed any number of input pins.
 - **Width limit.** v0.1 stores each signal in one 64-bit machine word, so 64 bits is the maximum width. MIPS32 needs 32.
@@ -249,9 +252,76 @@ wire branchOff <- {imm32[29..0], 2'b00};        // shift left by 2
 | I-type | op 6, rs 5, rt 5, imm 16 | the R-type `op`, `rs` and `rt`, plus `inst[15..0]` |
 | J-type | op 6, target 26 | the R-type `op`, plus `inst[25..0]` |
 
+## Behavioral shorthand
+
+Operators on signals and `select` write logic in one line. Each is shorthand for built-in chips, which the elaborator puts in its place before the netlist is built: `a & b` is an `And`, `count + 'd1` an `Add`, a `select` a multiplexer. The simulator, loop detection (E040), test specs and `mhdl check` see ordinary chips, and `--allow` counts each construct as the chips it stands for, so an exercise that asks for an AND built from `Nand` cannot be solved with `&`. The rules of the language stay: one driver per bit, exact widths, and `for` and `if` at compile time. There is no procedural code, no "last assignment wins" and no run-time `if`.
+
+**Operators**
+
+| Operators | Meaning | Operands | Result |
+| --- | --- | --- | --- |
+| `~a` | bitwise NOT | any width | the width of `a` |
+| `a & b`, `a \| b`, `a ^ b` | bitwise AND, OR, XOR | one width | that width |
+| `a + b`, `a - b` | addition, subtraction modulo 2^W | one width | that width, with no carry out |
+| `a == b`, `a != b` | equality | one width | 1 bit |
+| `a < b`, `a <= b`, `a > b`, `a >= b` | unsigned comparison | one width | 1 bit |
+| `( … )` | grouping | | |
+
+Precedence, from tightest: `~`; `+ -`; `< <= > >=`; `== !=`; `&`; `^`; `|`. **Parentheses are required where `&`, `|` or `^` meet each other, a comparison or arithmetic** (E001). C reads `a & b == c` as `a & (b == c)`, a classic trap, so Mini-HDL asks which one is meant, and its help writes both. There is no `&&`, `||` or `!` on signals: on one bit, `&`, `|` and `~` mean the same.
+
+- **Widths.** Both operands of a binary operator have one width (E020); nothing extends by itself. A value with no width of its own (`'0`, `'1`, `$NAME`, or an unsized literal) takes the other operand's. When neither operand has one, the expression takes the width of what it drives, and otherwise it is E020 "cannot tell the width". A comparison is 1 bit wide.
+- **Numbers next to signals are unsized literals** (no bare integers, E023): a base and digits with no width, `'d1`, `'h3F` or `'b101`. An unsized literal is zero-extended to the width of the other operand, or of what it drives, and must fit (E022). Inside a concatenation it has no width, so it is E020, as `'0` is.
+- **`'1` is not the number 1.** It is the fill literal, every bit 1, so `count + '1` subtracts 1. As an operand of `+`, `-` or a comparison it gets warning W005.
+- **A carry or a wider result** is written with concatenation: `wire s9[9] <- {1'b0, a} + {1'b0, b};`, then `sum <- s9[7..0]; cout <- s9[8];`.
+- **No shifts on signals.** A shift by a constant is wiring, `{a[6..0], 1'b0}` (see Slices, concatenation and repetition), and `<<` or `>>` on signals is E001 with that help. A shift by a run-time amount is logic, and stays inside the `ALU`.
+- **Signed comparison** is the chip `Lt<N, SIGNED = 1>`; the operators compare unsigned.
+- **An expression drives a signal like any value:** `y <- a & b;`, a pin (`sel <- a < b`), a wire's declaration. Before `->` it goes in parentheses, `(a & b) -> y;` (E001 otherwise), so that a statement shows where its value ends; a name, a literal or a concatenation needs none.
+
+**`select`: the multiplexer**
+
+```
+wire aluB[32] <- select aluSrc { 1: imm32, 0: rd2 };
+
+aluCtl <- select aluOp {
+    0: 4'b0010,                   // lw, sw, addi: add
+    1: 4'b0110,                   // beq: sub
+    2: select funct {
+           0x20, 0x21: 4'b0010,   // add, addu
+           0x22, 0x23: 4'b0110,   // sub, subu
+           0x25: 4'b0001,         // or
+           _: 4'b0000             // and, and any other funct
+       },
+    3: 4'b0000
+};
+```
+
+- **A value**, wherever a value can be: an input pin, an assignment, a wire's declaration, an arm of another `select`, an operand.
+- **The selector** is a signal, a bit, a slice or a concatenation, which joins several conditions: `select {rst, tick} { … }`. Anything else goes in parentheses: `select (count == $LIMIT) { … }`.
+- **Labels are constants:** an integer (`0`, `0x2A`), a sized literal (`2'b10`), or a compile-time name with `$` (`$IDLE`); an expression goes through a `const` first (`const LAST = N - 1;`, then `$LAST:`). Integers are allowed here, though not as operands, because a label is a position in a table. A label must fit the selector (E022), a sized label must have its width (E020), and a label given twice, in one arm or two, is E035. An arm may have several labels: `0x20, 0x21: …`.
+- **`_` is any other value.** A `select` is total: every value of the selector has a label, or there is a `_` arm (E024 otherwise, with up to four of the missing values). A `_` that no value reaches is warning W004.
+- **The arms have one width,** the result's. An arm with no width of its own takes it from the others, or from what the `select` drives.
+- **There is no `?:`.** A choice between two values is a `select` on one bit, which becomes one `Mux` (`b` when the selector is 1). A wider selector becomes a table multiplexer made for that `select`, which has no name a design can use. A demultiplexer is one `select` per output: `y0 <- select sel { 0: x, _: '0 };`.
+
+**What a construct counts as**
+
+| Construct | Needs under `--allow` |
+| --- | --- |
+| `~` | `Not` |
+| `&`, `\|`, `^` | `And`, `Or`, `Xor` |
+| `+` | `Add` |
+| `-` | `Add` and `Not` (`a + ~b + 1`) |
+| `==`, `!=` | `Eq` (`!=` also `Not`) |
+| `<`, `>` | `Lt` |
+| `<=`, `>=` | `Lt` and `Not` |
+| `select` | `Mux` |
+
+- The message names the construct: `'&' is an And, which is not allowed in this exercise`, with the help line of E060.
+- The constructs always use the `core` chips: `--lib` chooses the chips a design may name, and a user chip called `And` (W003) does not change `&`.
+- Their chips and results are hidden. A result is a signal named after its text (`count + 'd1`), which messages and loop reports use (`combinational loop: t -> a + t -> t`), but which has no path for `--watch` and is not in traces. To watch a value, give it a name: `wire next <- count + 'd1;`.
+
 ## Built-in chips
 
-The tool ships 24 built-in chips implemented in Go, in two libraries: 20 generic chips in `core`, and 4 chips in `mips` that configure generic parts for the course. Together they are enough to assemble a complete single-cycle MIPS32 datapath without building an ALU from gates first. `--lib` chooses the libraries, and the default, `core,mips`, includes every chip below. Widths are generic: `N` defaults to 1 for gates and 32 for datapath chips. How a built-in is written in Go is described in [Mini-HDL Component Model](component-model.md).
+The tool ships 25 built-in chips implemented in Go, in two libraries: 21 generic chips in `core`, and 4 chips in `mips` that configure generic parts for the course. Together they are enough to assemble a complete single-cycle MIPS32 datapath without building an ALU from gates first. `--lib` chooses the libraries, and the default, `core,mips`, includes every chip below. Widths are generic: `N` defaults to 1 for gates and 32 for datapath chips. How a built-in is written in Go is described in [Mini-HDL Component Model](component-model.md).
 
 **Pin timing.** Each input of a built-in is either *combinational*, read during the cycle, or *sampled at the edge*, read only when the clock ticks. The tables mark inputs sampled at the edge with †. The mark tells the scheduler which inputs a chip's outputs depend on within a cycle (see Simulation semantics).
 
@@ -262,6 +332,7 @@ The tool ships 24 built-in chips implemented in Go, in two libraries: 20 generic
 | `Nand` `Not` `And` `Or` `Xor` `Nor` | `N=1` | `a[N]`, `b[N]` (`Not`: `x[N]`) | `y[N]` | Bitwise gate |
 | `OrReduce` `AndReduce` | `N` | `x[N]` | `y` | OR / AND of all bits of `x` |
 | `Eq` | `N` | `a[N]`, `b[N]` | `y` | 1 when `a == b` |
+| `Lt` | `N`, `SIGNED=0` (0 or 1) | `a[N]`, `b[N]` | `y` | 1 when `a < b`; with `SIGNED = 1`, as two's complement numbers (the ALU's `slt`) |
 | `Mux` | `N=1` | `a[N]`, `b[N]`, `sel` | `y[N]` | `y = sel ? b : a` |
 | `Mux4` | `N=1` | `a[N]`, `b[N]`, `c[N]`, `d[N]`, `sel[2]` | `y[N]` | Selects `a`, `b`, `c`, `d` for `sel` = 0..3 |
 | `Decoder` | `K` (1 to 6) | `x[K]` | `y[1 << K]` | One-hot: bit `x` of `y` is 1 |
@@ -579,7 +650,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 
 | Code | Problem | Example message | Example help |
 | --- | --- | --- | --- |
-| E001 | Syntax error | `expected ';' after the port list` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'` |
+| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, and an expression before `->` without parentheses | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
 | E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` | `RegFile is in the mips library, which --lib leaves out`; `MipsControl is in std/mips.hdl: name that file too, ...` |
 | E011 | Unknown pin | `chip Mux<8> has no pin 'c'` | `its pins are a, b, sel and y; 'b' is not connected` |
 | E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` | `an input pin is fed from a signal: a <- signal` |
@@ -588,20 +659,24 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E020 | Width mismatch | `expected 32 bits, got 16` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>` |
 | E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` | `the bits of 'inst' are 15..0` |
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` | `8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300` |
-| E023 | Bare integer or parameter used as a signal | `'0' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `use '$LIMIT' to make a signal from its value` |
+| E023 | Bare integer or parameter used as a signal | `'1' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `write 'd1, which takes the width of 'count', or a sized literal such as 8'd1`; `use '$LIMIT' to make a signal from its value` |
+| E024 | `select` does not cover every value of its selector | `select on 'op' does not cover 2 and 3` | `add a '_:' arm, or the missing values` |
 | E030 | Bit has two drivers | `bit 3 of 'z' has two drivers: 'u1.y' and 'u2.y'` | `drive each bit from one place, or choose between the values with a Mux` |
 | E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |
 | E032 | Unknown name, or write to an `in` port | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip` | `did you mean 'b'?` |
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
 | E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
+| E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
 | E050 | Generic argument missing or invalid | `chip Eq needs a value for 'N'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
 | E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` | for a repetition count of 0: `... choose the value with an 'if'` |
-| E060 | Chip not allowed by `--allow` | `'And' is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
+| E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
 | W001 | Wire or implicit signal never read | `wire 'tmp' is never used` | `remove it if the chip does not need it` |
 | W002 | Watch path matches nothing | `--watch 'top.add.carry' not found` | `the pins of top.add are a, b, cin, sum and cout` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
+| W004 | A `select` arm `_` that no value reaches | `every value of 'sel' has an arm, so '_' is never taken` | `remove it` |
+| W005 | `'1` as an operand of `+`, `-` or a comparison | `'1 is all ones here (0xff), not the number 1` | `write 'd1 for the number 1` |
 
 Each code has an example in `examples/checks/`, one file per code or case, whose comment names the command that shows it. Next to it, a `.golden` file holds the exact text the tool prints, caret and help line included, and a test compares the two, so the messages stay stable (`make golden` rewrites them after a deliberate change). A misspelled pin (E011) hides the E013 of the input pin it most likely stands for.
 
@@ -704,6 +779,10 @@ This draft makes thirty-three choices on your behalf, and each is easy to revers
 - The tool knows no instruction set. A view other than `:dec` and `:signed` is a program given with `--view`, which speaks the line protocol of GTKWave's filter processes, and the MIPS disassembler is a separate reference program that an instructor can leave out.
 - A view adds a column: a dump keeps its hex values next to the view's text.
 - A misspelled pin (E011) hides the E013 of the input it most likely stands for, since both report one mistake.
+- Operators on signals and `select` are shorthand for built-in chips, which the elaborator puts in their place, so the simulator does not change and `--allow` counts each construct as its chips. They use the `core` chips whatever `--lib` says. (The design is *docs/proposals/behavioral-constructs.md*, which also plans the clock, `reg`, `init`, `names` and arrays.)
+- `select` is the only multiplexer construct: there is no `?:`. A `select` on more than one bit becomes a table multiplexer made for it, one node however many arms it has.
+- Signals have no shifts and no bare integers: a shift by a constant is a concatenation, and a number next to an operand is an unsized literal (`'d1`).
+- Parentheses are required where `&`, `|` or `^` meet each other, a comparison or arithmetic, and around an expression before `->`.
 
 **Open questions**
 
@@ -715,7 +794,7 @@ Pipelining needs no new language features: stage registers are `Reg` chips, and 
 
 **Go package layout**
 
-The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
+The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, the behavioral shorthand, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
 
 **Build order**
 

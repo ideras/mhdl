@@ -1,0 +1,9 @@
+// expect: E035  label 0x20 is given twice, also as 32
+//   mhdl check examples/checks/e035_label_twice.hdl
+chip Decode {
+    in  funct[6];
+    out isAdd;
+    impl {
+        isAdd <- select funct { 32: '1, 0x20: '1, _: '0 };
+    }
+}

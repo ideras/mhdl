@@ -100,6 +100,8 @@ func TestExamples(t *testing.T) {
 		{"../../std/mips.hdl"},
 		{"../../examples/core/sevenseg/sevenseg.hdl"},
 		{"../../examples/core/memincrement/memincrement.hdl"},
+		{"../../examples/core/behavioral/behavioral.hdl"},
+		{"../../examples/mips/control/alucontrol.hdl"},
 		{"../../examples/mips/cpu/cpu.hdl", "../../std/mips.hdl"},
 	}
 	for _, set := range sets {

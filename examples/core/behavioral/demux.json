@@ -1,0 +1,12 @@
+{
+  "kind": "chip",
+  "top": "Demux4",
+  "files": ["behavioral.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "to y0", "set": { "x": "0xA", "sel": 0 }, "expect": { "y0": "0xA", "y1": 0, "y2": 0, "y3": 0 } },
+    { "name": "to y1", "set": { "sel": 1 }, "expect": { "y0": 0, "y1": "0xA", "y2": 0, "y3": 0 } },
+    { "name": "to y2", "set": { "sel": 2 }, "expect": { "y0": 0, "y1": 0, "y2": "0xA", "y3": 0 } },
+    { "name": "to y3", "set": { "x": "0x5", "sel": 3 }, "expect": { "y0": 0, "y1": 0, "y2": 0, "y3": "0x5" } }
+  ]
+}

@@ -1,0 +1,4 @@
+examples/checks/w005_ones_as_number.hdl:8:22: warning[W005]: '1 is all ones here (0xff), not the number 1
+    8 |         y <- count + '1;
+      |                      ^^
+  help: write 'd1 for the number 1

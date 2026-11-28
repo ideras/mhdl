@@ -1,0 +1,4 @@
+examples/checks/e060_operator_not_allowed.hdl:8:16: error[E060]: '&' is an And, which is not allowed in this exercise
+    8 |         y <- a & b;
+      |                ^
+  help: the built-in chips allowed here are: Nand

@@ -1,0 +1,9 @@
+// expect: E001  an expression before '->' goes in parentheses
+//   mhdl check examples/checks/e001_expression_arrow.hdl
+chip AndArrow {
+    in  a, b;
+    out y;
+    impl {
+        a & b -> y;
+    }
+}

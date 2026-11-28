@@ -1,0 +1,10 @@
+// expect: E022  ''d300' is 300, which does not fit in 8 bits
+// An unsized literal takes the width of the other operand, and must fit in it.
+//   mhdl check examples/checks/e022_unsized_too_big.hdl
+chip AddTooMuch {
+    in  count[8];
+    out y[8];
+    impl {
+        y <- count + 'd300;
+    }
+}

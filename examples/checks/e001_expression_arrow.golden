@@ -1,0 +1,4 @@
+examples/checks/e001_expression_arrow.hdl:7:9: error[E001]: an expression before '->' goes in parentheses
+    7 |         a & b -> y;
+      |         ^^^^^
+  help: write (a & b) -> signal, or the signal first: signal <- a & b

@@ -15,7 +15,7 @@ import (
 // Library holds every chip of the core library.
 var Library = builtin.NewLibrary("core",
 	Nand, Not, And, Or, Xor, Nor,
-	AndReduce, OrReduce, Eq, Mux, Mux4, Decoder,
+	AndReduce, OrReduce, Eq, Lt, Mux, Mux4, Decoder,
 	Add, SignExt, ZeroExt, ShiftL,
 	DFF, Reg, ROM, RAM,
 )
@@ -81,6 +81,24 @@ var (
 		Params: []builtin.Param{builtin.Req("N").Range(1, 64)},
 		Pins:   []builtin.Pin{builtin.In("a", "N"), builtin.In("b", "N"), builtin.Out("y", "1")},
 		New:    stateless(func(in, out []uint64) { out[0] = b2u(in[0] == in[1]) }),
+	}
+
+	// Lt compares unsigned numbers, or two's complement numbers when SIGNED
+	// is 1: the ALU's slt. The operator < on signals becomes an Lt.
+	Lt = &builtin.Spec{
+		Name:   "Lt",
+		Doc:    "y = 1 when a < b; SIGNED = 1 compares signed numbers",
+		Params: []builtin.Param{builtin.Req("N").Range(1, 64), builtin.P("SIGNED", 0).Range(0, 1)},
+		Pins:   []builtin.Pin{builtin.In("a", "N"), builtin.In("b", "N"), builtin.Out("y", "1")},
+		New: func(p builtin.Params, _ builtin.Env) (builtin.Component, error) {
+			if p.Int("SIGNED") == 0 {
+				return builtin.Func(func(in, out []uint64) { out[0] = b2u(in[0] < in[1]) }), nil
+			}
+			shift := 64 - p.Int("N") // moves the sign bit to bit 63
+			return builtin.Func(func(in, out []uint64) {
+				out[0] = b2u(int64(in[0]<<shift) < int64(in[1]<<shift))
+			}), nil
+		},
 	}
 
 	Mux = &builtin.Spec{

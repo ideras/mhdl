@@ -75,7 +75,7 @@
       "patterns": [
         {
           "name": "keyword.control.mhdl",
-          "match": "\\b(for|if|else)\\b"
+          "match": "\\b(for|if|else|select)\\b"
         },
         {
           "name": "storage.type.port.mhdl",
@@ -96,6 +96,10 @@
         {
           "name": "constant.numeric.sized.mhdl",
           "match": "\\b\\d+'[bBdDhH][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.unsized.mhdl",
+          "match": "(?<![A-Za-z0-9_'])'[bBdDhH][0-9a-fA-F_]+\\b"
         },
         {
           "name": "constant.numeric.fill.mhdl",
@@ -133,11 +137,11 @@
     },
     "operators": {
       "name": "keyword.operator.mhdl",
-      "match": "<<|>>|==|!=|<=|>=|&&|\\|\\||[+\\-*/%=]"
+      "match": "<<|>>|==|!=|<=|>=|&&|\\|\\||[+\\-*/%=~&|^]"
     },
     "builtin-chips": {
       "name": "support.class.builtin.mhdl",
-      "match": "\\b(Nand|Not|And|Or|Xor|Nor|OrReduce|AndReduce|Eq|Mux|Mux4|Decoder|Add|SignExt|ZeroExt|ShiftL|DFF|Reg|ROM|RAM|InstrMem|DataMem|RegFile|ALU|HalfAdder|FullAdder|ALUControl|MipsControl)\\b"
+      "match": "\\b(Nand|Not|And|Or|Xor|Nor|OrReduce|AndReduce|Eq|Lt|Mux|Mux4|Decoder|Add|SignExt|ZeroExt|ShiftL|DFF|Reg|ROM|RAM|InstrMem|DataMem|RegFile|ALU|HalfAdder|FullAdder|ALUControl|MipsControl)\\b"
     },
     "functions": {
       "name": "support.function.mhdl",

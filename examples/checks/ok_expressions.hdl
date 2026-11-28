@@ -1,0 +1,14 @@
+// expect: ok  every form of operators, unsized literals and select
+//   mhdl check examples/checks/ok_expressions.hdl
+chip Expressions<K = 3> {
+    in  a[8], b[8], s[2], c;
+    out sum[8], both[8], small, pick[8], bit;
+    impl {
+        sum  <- a + b - 'd1;
+        wire masked <- a & ~b;              // 8 bits, from the operands
+        both <- masked | (a ^ 'h0F);
+        small <- (a < b) & c;
+        pick <- select s { 0, 1: a, $K: ${K:8}, _: select c { 1: b, 0: '0 } };
+        (a == b) -> bit;
+    }
+}

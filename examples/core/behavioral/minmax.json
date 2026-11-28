@@ -1,0 +1,12 @@
+{
+  "kind": "chip",
+  "top": "MinMax",
+  "files": ["behavioral.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "a smaller",  "set": { "a": 4, "b": 9 },        "expect": { "min": 4, "max": 9, "dist": 5, "same": 0 } },
+    { "name": "b smaller",  "set": { "a": 200, "b": 17 },     "expect": { "min": 17, "max": 200, "dist": 183, "same": 0 } },
+    { "name": "equal",      "set": { "a": 42, "b": 42 },      "expect": { "min": 42, "max": 42, "dist": 0, "same": 1 } },
+    { "name": "unsigned",   "set": { "a": "0xFF", "b": 1 },   "expect": { "min": 1, "max": "0xFF", "dist": "0xFE", "same": 0 } }
+  ]
+}

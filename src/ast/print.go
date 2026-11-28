@@ -215,6 +215,20 @@ func value(v Value) string {
 		return "{" + values(v.Parts) + "}"
 	case *Repeat:
 		return "{" + value(v.Count) + "{" + values(v.Parts) + "}}"
+	case *UnsizedLit:
+		return v.Text
+	case *Not:
+		return "~" + value(v.X)
+	case *Operation:
+		return value(v.X) + " " + v.Op.String() + " " + value(v.Y)
+	case *ParenValue:
+		return "(" + value(v.X) + ")"
+	case *Select:
+		var arms []string
+		for _, a := range v.Arms {
+			arms = append(arms, values(a.Labels)+": "+value(a.Value))
+		}
+		return "select " + value(v.Selector) + " { " + strings.Join(arms, ", ") + " }"
 	}
 	return "?"
 }

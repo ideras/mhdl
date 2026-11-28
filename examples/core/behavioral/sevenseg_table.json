@@ -1,0 +1,13 @@
+{
+  "kind": "chip",
+  "top": "SevenSegTable",
+  "files": ["behavioral.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "0", "set": { "digit": "0x0" }, "expect": { "seg": "0x3F" } },
+    { "name": "1", "set": { "digit": "0x1" }, "expect": { "seg": "0x06" } },
+    { "name": "8", "set": { "digit": "0x8" }, "expect": { "seg": "0x7F" } },
+    { "name": "A", "set": { "digit": "0xA" }, "expect": { "seg": "0x77" } },
+    { "name": "F", "set": { "digit": "0xF" }, "expect": { "seg": "0x71" } }
+  ]
+}

@@ -12,6 +12,7 @@ const (
 	Int          // 42, 0x2A, 0b101010
 	Sized        // 32'd4, 8'hFF, 1'b0
 	Fill         // '0, '1
+	Unsized      // 'd1, 'h3F, 'b101: a number that takes the width of the other operand
 	DollarName   // $LIMIT
 	DollarLBrace // ${
 	Discard      // _
@@ -29,6 +30,7 @@ const (
 	Probe
 	True
 	False
+	Select
 	keywordEnd
 
 	LArrow // <-
@@ -59,24 +61,31 @@ const (
 	NotEq
 	AndAnd
 	OrOr
+	Tilde // ~
+	Amp   // &
+	Pipe  // |
+	Caret // ^
 )
 
 var keywords = map[string]Kind{
 	"chip": Chip, "in": In, "out": Out, "impl": Impl, "wire": Wire, "const": Const,
 	"for": For, "if": If, "else": Else, "probe": Probe, "true": True, "false": False,
+	"select": Select,
 }
 
 var kindNames = [...]string{
 	EOF: "end of file", Illegal: "illegal token", Ident: "name", Int: "integer",
-	Sized: "sized literal", Fill: "fill literal", DollarName: "compile-time value",
+	Sized: "sized literal", Fill: "fill literal", Unsized: "unsized literal", DollarName: "compile-time value",
 	DollarLBrace: "'${'", Discard: "'_'",
 	Chip: "'chip'", In: "'in'", Out: "'out'", Impl: "'impl'", Wire: "'wire'", Const: "'const'",
 	For: "'for'", If: "'if'", Else: "'else'", Probe: "'probe'", True: "'true'", False: "'false'",
+	Select: "'select'",
 	LArrow: "'<-'", RArrow: "'->'", DotDot: "'..'", LBrack: "'['", RBrack: "']'",
 	LParen: "'('", RParen: "')'", LBrace: "'{'", RBrace: "'}'", Lt: "'<'", Gt: "'>'",
 	Le: "'<='", Ge: "'>='", Comma: "','", Semi: "';'", Colon: "':'", Assign: "'='",
 	Plus: "'+'", Minus: "'-'", Star: "'*'", Slash: "'/'", Percent: "'%'", Shl: "'<<'",
 	Shr: "'>>'", EqEq: "'=='", NotEq: "'!='", AndAnd: "'&&'", OrOr: "'||'",
+	Tilde: "'~'", Amp: "'&'", Pipe: "'|'", Caret: "'^'",
 }
 
 // String returns the kind as messages print it: "';'", "'chip'", "name".
@@ -95,7 +104,7 @@ type Token struct {
 	Kind  Kind
 	Span  source.Span
 	Text  string // the source text, such as "8'hFF" or "$LIMIT"
-	Value uint64 // Int and Sized: the value; Fill: 0 or 1
+	Value uint64 // Int, Sized and Unsized: the value; Fill: 0 or 1
 	Width int    // Sized: the width in bits
 	Msg   string // Illegal: what is wrong
 	Help  string // Illegal: how to fix it, when known

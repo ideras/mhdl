@@ -1,0 +1,31 @@
+// The ALUControl of std/mips.hdl written with select: the same table as its
+// 12 Eq, 4 OrReduce and a Mux4. std/mips.hdl stays structural; this file is
+// not used with it, since the two define the same chip.
+//
+//   mhdl test --spec examples/mips/control/alucontrol.json
+
+chip ALUControl {
+    in  aluOp[2];   // 00: add (lw, sw, addi), 01: sub (beq), 10: from funct (R-type)
+    in  funct[6];   // bits 5..0 of the instruction
+    out aluCtl[4];  // the op code of the mips ALU
+    impl {
+        aluCtl <- select aluOp {
+            0: 4'b0010,                   // lw, sw, addi: add
+            1: 4'b0110,                   // beq: sub
+            2: select funct {
+                   0x20, 0x21: 4'b0010,   // add, addu
+                   0x22, 0x23: 4'b0110,   // sub, subu
+                   0x25: 4'b0001,         // or
+                   0x26: 4'b0011,         // xor
+                   0x27: 4'b1100,         // nor
+                   0x2A: 4'b0111,         // slt
+                   0x2B: 4'b1000,         // sltu
+                   0x00: 4'b0100,         // sll
+                   0x02: 4'b0101,         // srl
+                   0x03: 4'b1001,         // sra
+                   _: 4'b0000             // and (0x24), and any other funct
+               },
+            3: 4'b0000
+        };
+    }
+}

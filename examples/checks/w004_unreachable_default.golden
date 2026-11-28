@@ -1,0 +1,4 @@
+examples/checks/w004_unreachable_default.hdl:7:39: warning[W004]: every value of 'sel' has an arm, so '_' is never taken
+    7 |         y <- select sel { 1: b, 0: a, _: '0 };
+      |                                       ^
+  help: remove it
