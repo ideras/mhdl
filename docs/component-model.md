@@ -1,6 +1,6 @@
 # Mini-HDL Component Model (Draft v0.1)
 
-Nov 26, 2026 · Companion to *Mini-HDL Language Specification (Draft v0.1)*
+Nov 26, 2026 · Companion to [*Mini-HDL Language Specification (Draft v0.1)*](language-spec.md)
 
 ## Summary
 
@@ -170,7 +170,7 @@ type Library struct {
 }
 ```
 
-A library brings chips only. Views of values, such as a disassembly, are not Go code in a library but programs given with `--view NAME=COMMAND` (see Views in the language spec), so that a course with another processor, or students writing their own disassembler, need no change to the tool. `mips-disasm`, the reference MIPS32 disassembler, is a program of its own in `cmd/mips-disasm`.
+A library brings chips only. Views of values, such as a disassembly, are not Go code in a library but programs given with `--view NAME=COMMAND` (see Views in the language spec), so that a course with another processor, or students writing their own disassembler, need no change to the tool. `mips-disasm`, the reference MIPS32 disassembler, is a program of its own in `src/cmd/mips-disasm`.
 
 `mhdl chips` is generated from the `Spec`, plus one instance with the default parameters (a required parameter takes its smallest value) to see which interfaces the chip implements. The memory line gives that instance's numbers, and says so:
 

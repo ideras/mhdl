@@ -96,7 +96,7 @@ func TestMARS(t *testing.T) {
 // comment, "0x20080005    # 0x00400000  [label:] addi $t0, $zero, 5   remark".
 // The assembly ends at the first operand not followed by a comma.
 func TestPrograms(t *testing.T) {
-	files, _ := filepath.Glob("../../examples/mips/cpu/programs/*.hex")
+	files, _ := filepath.Glob("../../../examples/mips/cpu/programs/*.hex")
 	n := 0
 	for _, path := range files {
 		data, err := os.ReadFile(path)

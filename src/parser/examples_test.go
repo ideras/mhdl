@@ -22,7 +22,7 @@ func TestExamplesParse(t *testing.T) {
 		"e022_literal_too_big.hdl":   "E022",
 		"e023_bare_integer.hdl":      "E023",
 	}
-	for _, root := range []string{"../examples", "../std", "../vscode-extension"} {
+	for _, root := range []string{"../../examples", "../../std", "../../vscode-extension"} {
 		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".hdl") {
 				files = append(files, path)

@@ -20,7 +20,7 @@ var commandLine = regexp.MustCompile(`(?m)^//   mhdl (.+)$`)
 // help line, with the file's .golden file. A file that prints nothing has no
 // .golden file. go test ./cmd/mhdl -run TestGolden -update rewrites them.
 func TestGolden(t *testing.T) {
-	t.Chdir("../..")
+	t.Chdir("../../..")
 	files, _ := filepath.Glob("examples/checks/*.hdl")
 	if len(files) < 20 {
 		t.Fatalf("found %d check files", len(files))

@@ -51,7 +51,7 @@ var (
 // Each file in examples/checks reports the code its first line expects, and
 // the ok_ files report no errors.
 func TestCheckExamples(t *testing.T) {
-	files, _ := filepath.Glob("../examples/checks/*.hdl")
+	files, _ := filepath.Glob("../../examples/checks/*.hdl")
 	if len(files) < 15 {
 		t.Fatalf("found %d files", len(files))
 	}
@@ -91,16 +91,16 @@ func TestCheckExamples(t *testing.T) {
 // The examples check cleanly, the CPU included.
 func TestExamples(t *testing.T) {
 	sets := [][]string{
-		{"../examples/core/gates/gates.hdl", "../examples/core/gates/gates_bench.hdl"},
-		{"../examples/core/adders/adders.hdl"},
-		{"../examples/core/parts/parts.hdl"},
-		{"../examples/core/counter/counter.hdl"},
-		{"../examples/core/shiftreg/shiftreg.hdl"},
-		{"../std/core.hdl"},
-		{"../std/mips.hdl"},
-		{"../examples/core/sevenseg/sevenseg.hdl"},
-		{"../examples/core/memincrement/memincrement.hdl"},
-		{"../examples/mips/cpu/cpu.hdl", "../std/mips.hdl"},
+		{"../../examples/core/gates/gates.hdl", "../../examples/core/gates/gates_bench.hdl"},
+		{"../../examples/core/adders/adders.hdl"},
+		{"../../examples/core/parts/parts.hdl"},
+		{"../../examples/core/counter/counter.hdl"},
+		{"../../examples/core/shiftreg/shiftreg.hdl"},
+		{"../../std/core.hdl"},
+		{"../../std/mips.hdl"},
+		{"../../examples/core/sevenseg/sevenseg.hdl"},
+		{"../../examples/core/memincrement/memincrement.hdl"},
+		{"../../examples/mips/cpu/cpu.hdl", "../../std/mips.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

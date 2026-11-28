@@ -18,7 +18,7 @@ func TestMain(m *testing.M) {
 		testFilter(mode)
 		return
 	}
-	std, err := filepath.Abs(filepath.Join("..", "..", "std"))
+	std, err := filepath.Abs(filepath.Join("..", "..", "..", "std"))
 	if err != nil {
 		panic(err)
 	}
@@ -604,8 +604,8 @@ func TestDumpViews(t *testing.T) {
 // disk, from any directory; a file on disk wins, and --no-std leaves the
 // folder out.
 func TestStd(t *testing.T) {
-	cpu, _ := filepath.Abs("../../examples/mips/cpu/cpu.hdl")
-	spec, _ := filepath.Abs("../../examples/mips/cpu/sum.json")
+	cpu, _ := filepath.Abs("../../../examples/mips/cpu/cpu.hdl")
+	spec, _ := filepath.Abs("../../../examples/mips/cpu/sum.json")
 	t.Chdir(t.TempDir())
 	if code, _, errOut := mhdl("check", cpu, "std/mips.hdl"); code != 0 {
 		t.Errorf("check with std/mips.hdl: exit %d\n%s", code, errOut)

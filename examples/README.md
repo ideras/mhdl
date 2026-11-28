@@ -38,13 +38,13 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | Concatenation and repetition; their parts need a width of their own (E020); a count must be at least 1 (E052) | `parts/`, `gates/` (`NandMux`), `checks/e020_concat_part.hdl`, `checks/e052_repeat_count.hdl` |
 | A wire can be driven in its declaration | `gates/` (`NandMux`) |
 | A `const` inside an `if` body is local to it | `OrTree` in `adders/` |
-| A spec may name files outside its folder with `..`, inside the current directory | `TestPaths` in `spec/spec_test.go` |
-| `std/mips.hdl` is the file of the std folder from any directory; a local file wins; `--no-std` leaves the folder out | `run_examples.sh` ("the std folder"), `TestStd` in `cmd/mhdl`, `TestStdFiles` in `spec` |
+| A spec may name files outside its folder with `..`, inside the current directory | `TestPaths` in `src/spec/spec_test.go` |
+| `std/mips.hdl` is the file of the std folder from any directory; a local file wins; `--no-std` leaves the folder out | `run_examples.sh` ("the std folder"), `TestStd` in `src/cmd/mhdl`, `TestStdFiles` in `src/spec` |
 | A design that uses a std chip without naming its file is E010, with a help that names the file; writing it and naming the file too is E034 | `checks/e010_std_chip.hdl`, `checks/e034_std_chip.hdl` |
 | `mhdl chips` lists the built-ins and std chips, `--lib` limits it, a name describes one chip, an unknown name suggests one | `run_examples.sh` ("mhdl chips") |
 | A `//` block above `chip` and a comment after a port line are documentation | `std/*.hdl`, through `mhdl chips MipsControl` |
-| `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `cmd/mips-disasm` tests |
-| Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `cmd/mhdl` |
+| `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `src/cmd/mips-disasm` tests |
+| Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `src/cmd/mhdl` |
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |
