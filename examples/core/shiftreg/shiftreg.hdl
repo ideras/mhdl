@@ -4,14 +4,15 @@
 
 // A chain of N DFFs: at each edge, bit 0 takes x and bit i takes bit i-1.
 chip ShiftReg<N = 4> {
-    in  x;
-    out q[N];
+    in clock clk;
+    in       x;
+    out      q[N];
     impl {
         for i = 0 .. N-1 {
             if (i == 0) {
-                DFF ff[i](d <- x, q -> q[i]);
+                DFF ff[i](clk <- clk, d <- x, q -> q[i]);
             } else {
-                DFF ff[i](d <- q[i-1], q -> q[i]);
+                DFF ff[i](clk <- clk, d <- q[i-1], q -> q[i]);
             }
         }
     }

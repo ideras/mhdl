@@ -28,6 +28,7 @@ import (
 	"github.com/ideras/mhdl/spec"
 	"github.com/ideras/mhdl/stdlib"
 	"github.com/ideras/mhdl/trace"
+	"github.com/ideras/mhdl/wave"
 )
 
 // Exit codes from the language spec.
@@ -78,6 +79,14 @@ Flags for run:
   --load PATH=FILE  load the memory at PATH, such as top.imem, from a .hex or
                     .bin file (can repeat)
   --set NAME=VALUE  set a top input, or a memory cell, after loading
+  --drive NAME=TIME:VALUE,...
+                    change a top input during the run: NAME is VALUE from
+                    each TIME on, a time such as 20ns at the start of a cycle,
+                    or a cycle number, as in --drive 'rst=0:1, 1:0'; a run
+                    does not stop at a fixed point before the last change
+                    (can repeat)
+  --period TIME     the length of a cycle (default 10ns), such as 500ps: the
+                    time of traces, waveforms and the report
   --until PATH==V   stop at the first cycle where the signal PATH is V
   --no-halt-on-loop keep running when a cycle changes no state
   --table           print every cycle, not only the last one
@@ -100,8 +109,9 @@ Flags for run and test:
                     view, :dec, :signed or one of --view, to add a column with
                     the value in decimal or as the view prints it (can
                     repeat; on test, it adds to the trace)
-  --trace FILE      write a VCD trace for GTKWave: the top chip's ports, the
-                    probes and the watches, one cycle every 10 ns
+  --trace FILE      write a VCD trace for GTKWave: the clock, the top chip's
+                    ports, the probes and the watches, one cycle per period
+                    (10 ns, or the spec's "period" on test)
   --trace-all       trace every signal and pin of the design
   --strict          an access outside a memory is a runtime error
   --endian E        the byte order of .bin files: little (default) or big
@@ -193,7 +203,9 @@ type options struct {
 	until                       string
 	cycles                      int
 	timeout                     time.Duration
+	period                      wave.Time // --period
 	sets                        []string
+	drives                      []string  // --drive, in order
 	loads                       []memLoad // --load, in order
 	dumps                       []memDump // --dump, in order
 	bigEndian                   bool
@@ -212,7 +224,7 @@ var (
 		"--top": "check run test", "--lib": "check run test chips", "--allow": "check run test",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
 		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
-		"--view": "run",
+		"--view": "run", "--period": "run", "--drive": "run",
 	}
 	boolFlags = map[string]string{
 		"--json": "check run test chips", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
@@ -222,7 +234,8 @@ var (
 )
 
 func parseFlags(cmd string, args []string) (*options, error) {
-	o := &options{hidden: map[string]bool{}, set: map[string]bool{}, cycles: 10_000, timeout: 10 * time.Second}
+	o := &options{hidden: map[string]bool{}, set: map[string]bool{}, cycles: 10_000, timeout: 10 * time.Second,
+		period: wave.DefaultPeriod}
 	flags := true
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -328,6 +341,14 @@ func (o *options) setValue(name, val string) error {
 		o.until = val
 	case "--set":
 		o.sets = append(o.sets, val)
+	case "--drive":
+		o.drives = append(o.drives, val)
+	case "--period":
+		t, err := wave.ParsePeriod(val)
+		if err != nil {
+			return fmt.Errorf("--period: %v", err)
+		}
+		o.period = t
 	case "--load":
 		path, file, ok := strings.Cut(val, "=")
 		if !ok || path == "" || file == "" {
@@ -753,6 +774,10 @@ func (s *session) simulate() int {
 			return s.usageError("--set %s: %v", kv, err)
 		}
 	}
+	inputs, err := s.driven(sm)
+	if err != nil {
+		return s.usageError("%v", err)
+	}
 	for i := range s.opts.dumps {
 		if err := s.opts.dumps[i].prepare(sm); err != nil {
 			return s.usageError("%v", err)
@@ -768,6 +793,9 @@ func (s *session) simulate() int {
 		if !found {
 			return s.usageError("--until: no signal '%s'", path)
 		}
+		if sm.IsClock(sim.Watch{Op: op}) {
+			return s.usageError("--until: '%s' is the clock, which has no value during a cycle; --cycles N stops after N cycles", strings.TrimSpace(path))
+		}
 		v, err := builtin.ParseUint(strings.TrimSpace(val))
 		if err != nil {
 			return s.usageError("--until: %v", err)
@@ -778,7 +806,7 @@ func (s *session) simulate() int {
 	closeTrace := func() error { return nil }
 	if s.opts.trace != "" {
 		var err error
-		if rec, closeTrace, err = s.openTrace(sm, watched); err != nil {
+		if rec, closeTrace, err = s.openTrace(sm, watched, s.opts.period); err != nil {
 			return s.usageError("%v", err)
 		}
 	}
@@ -793,7 +821,7 @@ func (s *session) simulate() int {
 		}
 	}
 
-	cols := dedup(append(defaultColumns(sm), watched...))
+	cols := dedup(withoutClock(sm, append(defaultColumns(sm), watched...)))
 	keepRows := s.opts.table || len(s.opts.watches) > 0
 	var last []string
 	if s.opts.table && !s.opts.json {
@@ -801,6 +829,7 @@ func (s *session) simulate() int {
 	}
 	r := sm.Run(sim.RunOptions{
 		MaxCycles:  s.opts.cycles,
+		Inputs:     inputs,
 		HaltOnLoop: !s.opts.noHalt,
 		Until:      until,
 		Timeout:    s.opts.timeout,
@@ -834,15 +863,16 @@ func (s *session) simulate() int {
 	}
 	code = exitOK
 	var msg string
+	took := s.opts.period.Of(r.Cycles).Text()
 	switch r.Stop {
 	case sim.Settled:
 		msg = "settled the logic once (--cycles 0)"
 	case sim.FixedPoint:
-		msg = fmt.Sprintf("stopped at a fixed point after %d cycles", r.Cycles)
+		msg = fmt.Sprintf("stopped at a fixed point after %d cycles (%s)", r.Cycles, took)
 	case sim.Until:
-		msg = fmt.Sprintf("stopped at %s after %d cycles", s.opts.until, r.Cycles)
+		msg = fmt.Sprintf("stopped at %s after %d cycles (%s)", s.opts.until, r.Cycles, took)
 	case sim.CycleLimit:
-		msg = fmt.Sprintf("reached the cycle ceiling of %d", r.Cycles)
+		msg = fmt.Sprintf("reached the cycle ceiling of %d (%s)", r.Cycles, took)
 		code = exitRuntime
 	case sim.TimedOut:
 		msg = fmt.Sprintf("timed out after %v (%d cycles)", s.opts.timeout, r.Cycles)
@@ -887,6 +917,7 @@ func (s *session) simulate() int {
 	}
 	if s.opts.json {
 		doc.OK, doc.Stop, doc.Cycles = code == exitOK, stopNames[r.Stop], r.Cycles
+		doc.Period, doc.Time = s.opts.period.String(), s.opts.period.Of(r.Cycles).String()
 		if code == exitRuntime {
 			doc.Error = msg
 		}
@@ -907,17 +938,14 @@ func setValue(sm *sim.Sim, kv string) error {
 	if err != nil {
 		return err
 	}
-	nl := sm.Netlist()
-	if op, found := nl.Lookup(name); found {
-		for _, i := range nl.Inputs {
-			if op.Sig == i && op.Lo == 0 && op.Width == nl.Signals[i].Width {
-				if !builtin.Fits(v, op.Width) {
-					return fmt.Errorf("%d does not fit in '%s', which has %d bits", v, name, op.Width)
-				}
-				sm.Set(op, v)
-				return nil
-			}
+	if op, ok, err := topInput(sm, name); err != nil {
+		return err
+	} else if ok {
+		if !builtin.Fits(v, op.Width) {
+			return fmt.Errorf("%d does not fit in '%s', which has %d bits", v, name, op.Width)
 		}
+		sm.Set(op, v)
+		return nil
 	}
 	m, cell, err := sm.Cell(name)
 	if err != nil {
@@ -932,6 +960,67 @@ func setValue(sm *sim.Sim, kv string) error {
 	}
 	lm.Poke(cell, v)
 	return nil
+}
+
+// topInput finds a whole input of the top chip by name. The clock is not
+// one: the tool drives it.
+func topInput(sm *sim.Sim, name string) (elab.Operand, bool, error) {
+	nl := sm.Netlist()
+	op, found := nl.Lookup(name)
+	if !found {
+		return op, false, nil
+	}
+	if nl.Clock >= 0 && op.Sig == nl.Clock {
+		return op, false, fmt.Errorf("'%s' is the clock of %s: the tool drives it, one rising edge per cycle, and --period sets the length of a cycle", name, nl.Top)
+	}
+	for _, i := range nl.Inputs {
+		if op.Sig == i && op.Lo == 0 && op.Width == nl.Signals[i].Width {
+			return op, true, nil
+		}
+	}
+	return op, false, nil
+}
+
+// driven reads --drive: a waveform for each input it names. An input that
+// --set also gives, a change the run never reaches and the clock are errors.
+func (s *session) driven(sm *sim.Sim) ([]sim.Input, error) {
+	setBy := map[string]bool{}
+	for _, kv := range s.opts.sets {
+		name, _, _ := strings.Cut(kv, "=")
+		setBy[strings.TrimPrefix(strings.TrimSpace(name), "top.")] = true
+	}
+	var inputs []sim.Input
+	driven := map[string]bool{}
+	for _, flag := range s.opts.drives {
+		name, points, err := wave.ParseFlag(flag)
+		if err != nil {
+			return nil, fmt.Errorf("--drive: %v", err)
+		}
+		short := strings.TrimPrefix(name, "top.")
+		op, ok, err := topInput(sm, name)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("--drive %s: %v", name, err)
+		case !ok:
+			return nil, fmt.Errorf("--drive %s: '%s' is not an input of %s; a waveform drives an input of the top chip", name, name, sm.Netlist().Top)
+		case setBy[short]:
+			return nil, fmt.Errorf("--drive %s: --set also gives '%s'; a --set is a waveform with one value, so keep one of them", name, name)
+		case driven[short]:
+			return nil, fmt.Errorf("--drive %s: '%s' is driven twice; give all its changes in one --drive", name, name)
+		}
+		driven[short] = true
+		w, err := wave.New(points, s.opts.period, op.Width)
+		if err != nil {
+			return nil, fmt.Errorf("--drive %s: %v", name, err)
+		}
+		if last := points[len(points)-1].Key; s.opts.cycles == 0 && w.Last() > 0 {
+			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but --cycles 0 only settles the logic once", name, last, w.Last())
+		} else if s.opts.cycles > 0 && w.Last() >= s.opts.cycles {
+			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but the run stops at its ceiling of %d cycles (--cycles)", name, last, w.Last(), s.opts.cycles)
+		}
+		inputs = append(inputs, sim.Input{Op: op, Wave: w})
+	}
+	return inputs, nil
 }
 
 // test runs a JSON test spec.
@@ -1005,7 +1094,7 @@ func (s *session) test() int {
 	opts := spec.Options{Mem: memfile.Options{BigEndian: s.opts.bigEndian}}
 	closeTrace := func() error { return nil }
 	if s.opts.trace != "" {
-		rec, closer, err := s.openTrace(sm, watched)
+		rec, closer, err := s.openTrace(sm, watched, f.Period())
 		if err != nil {
 			return s.usageError("%v", err)
 		}

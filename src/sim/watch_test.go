@@ -7,10 +7,10 @@ import (
 
 const watched = `
 chip Sub { in a[4]; out y[4]; impl { Not<4>(x <- a, y -> y); } }
-chip W { in sel; out count[4], bits[8]; impl {
-	Reg<4> r(d <- next, we <- true, q -> count);
+chip W { in clock clk; in sel; out count[4], bits[8]; impl {
+	Reg<4> r(clk <- clk, d <- next, we <- true, q -> count);
 	Add<4> inc(a <- count, b <- 4'd1, cin <- false, sum -> next, cout -> _);
-	RAM<AW = 2, DW = 4, DEPTH = 4> mem(addr <- count[1..0], re <- true, wd <- count, we <- sel, rd -> _);
+	RAM<AW = 2, DW = 4, DEPTH = 4> mem(clk <- clk, addr <- count[1..0], re <- true, wd <- count, we <- sel, rd -> _);
 	Sub s1(a <- count, y -> inv);
 	bits <- {inv, count};
 } }`
@@ -36,9 +36,10 @@ func TestResolve(t *testing.T) {
 		"top.inc.*":    "inc.a inc.b inc.cin inc.sum",
 		"top.s1.*":     "s1.a s1.y",
 		"top.mem.w[*]": "mem.w[0] mem.w[1] mem.w[2] mem.w[3]",
-		"top.mem.*":    "mem.addr mem.re mem.wd mem.we",
+		"top.mem.*":    "mem.clk mem.addr mem.re mem.wd mem.we",
+		"top.mem.clk":  "mem.clk",
 		"*.y":          "s1.y",
-		"top.*":        "sel count bits next inv",
+		"top.*":        "clk sel count bits next inv",
 	} {
 		ws, err := s.Resolve(path)
 		if err != nil || names(ws) != want {

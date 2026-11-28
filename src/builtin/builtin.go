@@ -21,7 +21,8 @@ import (
 // Component is implemented by every built-in chip.
 //
 // Eval computes the outputs for the current cycle. in and out follow the
-// spec's pin order, with inputs and outputs counted separately. Inputs arrive
+// spec's pin order, with inputs and outputs counted separately and the clock
+// pin left out. Inputs arrive
 // masked to their pin widths, and outputs are masked on the way out, so Eval
 // never masks. Eval may read only the inputs that are not AtEdge, must write
 // every output, and must not change state.
@@ -30,10 +31,11 @@ type Component interface {
 }
 
 // Clocked is implemented by chips whose state changes at the clock edge.
+// Such a chip declares a clock pin (builtin.Clock), and only such a chip does.
 //
-// Tick receives every input, already settled, and updates only the chip's
-// own state. It has no outputs to write, so no tick can see another tick's
-// effect and their order never matters. It reports whether any state
+// Tick receives every input but the clock, already settled, and updates
+// only the chip's own state. It has no outputs to write, so no tick can see
+// another tick's effect and their order never matters. It reports whether any state
 // changed, which is how the simulator finds the end-of-program fixed point.
 type Clocked interface {
 	Tick(in []uint64) (changed bool)

@@ -17,7 +17,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `core/gates/` | `Not`, `And`, `Or`, `Xor` and `Mux` built from `Nand` only (`gates.hdl`, passes `--allow Nand`), next to the built-in gates (`gates_bench.hdl`, fails `--allow Nand` with E060). `NandMux` uses `wire s[N] <- {$N{sel}};` |
 | `core/adders/` | `HalfAdder`, `FullAdder`, `RippleAdder<N>` (`for` + `if`), the recursive `OrTree<N>`, all checked against `Add` and `OrReduce` |
 | `core/parts/` | `SignExt`, `ZeroExt`, `ShiftL`, `Decoder`, `Mux4`, `OrReduce`, `AndReduce`, `Eq`, and the same width changes written with slices, concatenation and repetition |
-| `core/counter/` | `Counter` (a `Reg` in a loop, tested with `tick`) and `CountTo<N, LIMIT>`, which halts at the fixed point |
+| `core/counter/` | `Counter` (a `Reg` in a loop, tested with `tick`, and in `drive.json` with a waveform on `en`) and `CountTo<N, LIMIT>`, which halts at the fixed point. Both declare `in clock clk;` and pass it down |
 | `core/shiftreg/` | A chain of `DFF`s |
 | `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
 | `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
@@ -34,6 +34,12 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | --- | --- |
 | A loop through a chip input sampled at the edge is legal | `memincrement/`, `counter/`, `checks/ok_*`, the CPU's write-back path |
 | A loop through a combinational input of a stateful chip is E040 | `checks/e040_regfile_loop.hdl` |
+| A chip with state declares `in clock clk;` and connects it to every chip with state; the clock line has one name and no width (E001) | every design with state (`counter/`, `shiftreg/`, `memincrement/`, `cpu/`), `checks/e001_clock_line.hdl`, `TestClockPort` in `src/parser` |
+| An unconnected clock pin is E013, with a help that writes the fix | `checks/e013_clock_not_connected.hdl` |
+| Only the chip's clock drives a clock pin, the clock drives only clock pins, and a chip has one clock (E036); an unused clock is W001 | `checks/e036_*.hdl`, `checks/w001_unused_clock.hdl`, `TestClockErrors` in `src/elab` |
+| The tool drives the top chip's clock: `--set`, `--drive`, `--until` and vectors cannot name it, and tables leave it out | `TestDriveAndPeriod` in `src/cmd/mhdl`, `TestDrive` in `src/spec`, `run_examples.sh` (`--set clk=1`) |
+| A waveform changes an input at the start of a cycle, its times in order; the fixed-point stop waits for its last change | `counter/drive.json`, `run_examples.sh` (`--drive`), `TestInputs` in `src/sim`, `src/wave` tests |
+| `--period` and a spec's `period` set the time of traces, waveforms and reports | `run_examples.sh` (`--period 500ps`, with a trace read back), `TestPeriod` in `src/trace` |
 | `$NAME` and `${NAME}` take the pin's width; `${NAME:WIDTH}` has its own, which must match | `checks/ok_value_forms.hdl`, `counter/` (`$ONE`, `${LIMIT:N}`), `checks/e020_value_width.hdl` |
 | A compile-time value must fit (E022); a bare parameter is E023 | `checks/e022_value_too_big.hdl`, `checks/e023_bare_parameter.hdl` |
 | Concatenation and repetition; their parts need a width of their own (E020); a count must be at least 1 (E052) | `parts/`, `gates/` (`NandMux`), `checks/e020_concat_part.hdl`, `checks/e052_repeat_count.hdl` |

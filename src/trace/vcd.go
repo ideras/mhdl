@@ -2,9 +2,10 @@
 // waveform files that GTKWave opens.
 //
 // A Recorder samples a list of watches: once after the logic settles in
-// each cycle, as the --table rows do. One cycle is 10 ns of trace time, and
-// a synthetic clk rises at each clock edge and falls 5 ns later, so values
-// change right after each rising edge, as in a real waveform.
+// each cycle, as the --table rows do. One cycle is one period of trace time
+// (10 ns unless the run sets it), and the design's clock, under its own name,
+// rises at each clock edge and falls half a period later, so values change
+// right after each rising edge, as in a real waveform.
 package trace
 
 import (
@@ -25,15 +26,16 @@ type Var struct {
 // VCD writes a value-change dump. Declare every variable with Var (or
 // Alias), then call Start once, and Time and Value for every change.
 type VCD struct {
-	w     *bufio.Writer
-	vars  []*Var
-	codes int
-	last  map[string]uint64 // the last value written for each code
+	Timescale string // "1ns" unless set before Start
+	w         *bufio.Writer
+	vars      []*Var
+	codes     int
+	last      map[string]uint64 // the last value written for each code
 }
 
 // NewVCD returns a writer of a VCD file to w.
 func NewVCD(w io.Writer) *VCD {
-	return &VCD{w: bufio.NewWriter(w), last: map[string]uint64{}}
+	return &VCD{Timescale: "1ns", w: bufio.NewWriter(w), last: map[string]uint64{}}
 }
 
 // Var declares a variable with a waveform of its own and returns its code.
@@ -70,7 +72,7 @@ func (v *VCD) Start(comment string) {
 	if comment != "" {
 		fmt.Fprintf(v.w, "$comment %s $end\n", comment)
 	}
-	fmt.Fprintf(v.w, "$timescale 1ns $end\n")
+	fmt.Fprintf(v.w, "$timescale %s $end\n", v.Timescale)
 	root := &scope{children: map[string]*scope{}}
 	for _, vr := range v.vars {
 		s := root
@@ -115,7 +117,7 @@ func (s *scope) write(w *bufio.Writer) {
 	}
 }
 
-// Time starts the changes at time t, in ns.
+// Time starts the changes at time t, in the unit of the timescale.
 func (v *VCD) Time(t uint64) { fmt.Fprintf(v.w, "#%d\n", t) }
 
 // Value writes the value of a code if it changed, or if force is set (the

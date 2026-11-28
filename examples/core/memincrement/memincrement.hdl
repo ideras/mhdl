@@ -6,10 +6,11 @@
 // At every edge, the cell at addr grows by one. rd feeds wd through the adder,
 // which is not a combinational loop because wd and we are sampled at the edge.
 chip MemIncrement {
-    in  addr[4];
-    out value[8];
+    in clock clk;
+    in       addr[4];
+    out      value[8];
     impl {
-        RAM<AW = 4, DW = 8, DEPTH = 16> mem(addr <- addr, re <- true, wd <- next, we <- true, rd -> value);
+        RAM<AW = 4, DW = 8, DEPTH = 16> mem(clk <- clk, addr <- addr, re <- true, wd <- next, we <- true, rd -> value);
         Add<8> inc(a <- value, b <- 8'd1, cin <- false, sum -> next, cout -> _);
     }
 }

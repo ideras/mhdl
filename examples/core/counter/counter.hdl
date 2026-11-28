@@ -1,19 +1,24 @@
-// Counter: a Reg in a feedback loop, tested with tick, and CountTo, a run
-// that halts at the fixed point.
+// Counter: a Reg in a feedback loop, tested with tick, and with a waveform
+// on en (drive.json); CountTo, a run that halts at the fixed point.
 //
 //   mhdl test --spec examples/core/counter/counter.json
+//   mhdl test --spec examples/core/counter/drive.json
 //   mhdl test --spec examples/core/counter/countto.json
 //   mhdl run  examples/core/counter/counter.hdl --top "CountTo<8, 10>" --table
+//   mhdl run  examples/core/counter/counter.hdl --top Counter --drive 'en=0:1, 50ns:0' --table
 
-// Counts up by one at every clock edge while en is 1. The loop count -> inc ->
-// r.d is legal because d is sampled at the edge. $ONE is a compile-time
-// value: the number 1, zero-extended to the width of pin b, here N bits.
+// Counts up by one at every clock edge while en is 1. clk is the chip's
+// clock, and the Reg takes it, as every chip with state does. The loop count
+// -> inc -> r.d is legal because d is sampled at the edge. $ONE is a
+// compile-time value: the number 1, zero-extended to the width of pin b,
+// here N bits.
 chip Counter<N = 8> {
-    in  en;
-    out count[N];
+    in clock clk;
+    in       en;
+    out      count[N];
     impl {
         const ONE = 1;
-        Reg<N> r(d <- next, we <- en, q -> count);
+        Reg<N> r(clk <- clk, d <- next, we <- en, q -> count);
         Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
     }
 }
@@ -24,11 +29,12 @@ chip Counter<N = 8> {
 // width, so the assign declares limit as an N-bit wire; it is E022 if LIMIT
 // does not fit in N bits.
 chip CountTo<N = 8, LIMIT = 10> {
-    out count[N];
+    in clock clk;
+    out      count[N];
     impl {
         ${LIMIT:N} -> limit;
         Eq<N>      atLimit(a <- count, b <- limit, y -> done);
         Not        stop(x <- done, y -> en);
-        Counter<N> c(en <- en, count -> count);
+        Counter<N> c(clk <- clk, en <- en, count -> count);
     }
 }

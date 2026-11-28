@@ -21,11 +21,15 @@ const (
 // Pin declares one pin. Width is a compile-time expression in Mini-HDL
 // syntax, so `mhdl chips` prints it as written and the elaborator evaluates
 // it with the same code as a user chip's widths.
+//
+// A clock pin is connected in the design, as in 'clk <- clk', but it is
+// never passed to Eval or Tick: there is one clock, and Tick is its edge.
 type Pin struct {
 	Name   string
 	Dir    Dir
 	Width  string // "N", "clog2(NREGS)", "1 << K"
 	AtEdge bool   // an input read only by Tick, never by Eval
+	Clock  bool   // the chip's clock: an input of 1 bit, left out of Eval and Tick
 }
 
 // In declares an input that Eval reads (a combinational input).
@@ -33,6 +37,11 @@ func In(name, width string) Pin { return Pin{Name: name, Dir: DirIn, Width: widt
 
 // InEdge declares an input that only Tick reads: it is sampled at the edge.
 func InEdge(name, width string) Pin { return Pin{Name: name, Dir: DirIn, Width: width, AtEdge: true} }
+
+// Clock declares the clock input of a chip whose state changes at the edge.
+// The clock is not passed to Eval or Tick, so the inputs they receive are
+// the other inputs, in pin order.
+func Clock(name string) Pin { return Pin{Name: name, Dir: DirIn, Width: "1", Clock: true} }
 
 // Out declares an output.
 func Out(name, width string) Pin { return Pin{Name: name, Dir: DirOut, Width: width} }
@@ -105,6 +114,7 @@ func (s *Spec) prepare() error {
 		params[p.Name] = true
 	}
 	pins := map[string]bool{}
+	clocks := 0
 	for _, pin := range s.Pins {
 		if pins[pin.Name] {
 			return fmt.Errorf("%s: pin '%s' declared twice", s.Name, pin.Name)
@@ -112,6 +122,15 @@ func (s *Spec) prepare() error {
 		pins[pin.Name] = true
 		if pin.AtEdge && pin.Dir == DirOut {
 			return fmt.Errorf("%s: output pin '%s' cannot be sampled at the edge", s.Name, pin.Name)
+		}
+		if pin.Clock {
+			clocks++
+			if pin.Dir != DirIn || pin.Width != "1" || pin.AtEdge {
+				return fmt.Errorf("%s: clock pin '%s' must be an input of 1 bit, declared with builtin.Clock", s.Name, pin.Name)
+			}
+		}
+		if clocks > 1 {
+			return fmt.Errorf("%s: a chip has at most one clock pin", s.Name)
 		}
 		e, diags := parser.ParseExpr(s.Name+"."+pin.Name, pin.Width)
 		if len(diags) > 0 {
@@ -148,6 +167,16 @@ func (s *Spec) PinWidths(p Params) ([]int, error) {
 		widths[i] = int(w)
 	}
 	return widths, nil
+}
+
+// ClockPin returns the name of the chip's clock pin, if it has one.
+func (s *Spec) ClockPin() (string, bool) {
+	for _, p := range s.Pins {
+		if p.Clock {
+			return p.Name, true
+		}
+	}
+	return "", false
 }
 
 // Pin returns the pin called name.

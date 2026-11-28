@@ -57,10 +57,12 @@ func (d Dir) String() string {
 	return "in"
 }
 
-// Port is one port declaration line, such as "in a[N], b[N], cin;".
+// Port is one port declaration line, such as "in a[N], b[N], cin;", or the
+// chip's clock, "in clock clk;", which has one 1-bit Decl.
 type Port struct {
 	At    source.Span
 	Dir   Dir
+	Clock bool
 	Decls []*Decl
 }
 

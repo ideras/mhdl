@@ -13,6 +13,7 @@ It keeps the Nand2Tetris idea (define a chip by wiring other chips together) and
 - **Structural at heart.** A user chip is a set of instances and wires, and behavior lives in built-in chips implemented in Go. Operators on signals and `select` write logic in one line, but each is shorthand for built-in chips (see Behavioral shorthand).
 - **Generic core.** Built-in chips come in libraries. The simulator, the command line and the test runner name no MIPS chip: `InstrMem`, `RegFile`, the ALU encoding and the MIPS register names come from the `mips` library, built on generic parts.
 - **Direction is explicit.** `pin <- signal` feeds an input; `pin -> signal` takes an output. The compiler rejects the wrong arrow.
+- **One clock, in sight.** A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state inside it, `clk <- clk`, as a schematic draws it. The tool drives the top chip's clock, one rising edge per cycle (see The clock).
 - **Widths everywhere.** Every signal has a width, and every connection is width-checked before simulation starts.
 - **Generics.** Chips take compile-time integer parameters (`Mux<32>`), and `for` / `if` blocks handle repetitive wiring.
 - **Observable.** Probes, VCD traces, and loading, setting and dumping any memory are built in.
@@ -56,7 +57,7 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | Operators on signals | `~ & \| ^  + -  == != < <= > >=` (see Behavioral shorthand) |
 | Compile-time functions | `clog2(x)`: the number of bits needed to index `x` items, the smallest `k` with `1 << k >= x`; `clog2(1)` is 0 |
 
-Three parsing notes. Because `in` and `out` are keywords, built-in chips name their pins `x`, `y`, `a`, `b` and so on, and user chips cannot declare a port called `in` or `out`. Inside generic arguments (`Name<...>`) a `>` ends the list, so wrap any comparison there in parentheses. In source, `$` always starts a compile-time value: register names such as `$t0` appear only in paths and test specs, never in `.hdl` files.
+Four parsing notes. Because `in` and `out` are keywords, built-in chips name their pins `x`, `y`, `a`, `b` and so on, and user chips cannot declare a port called `in` or `out`. Inside generic arguments (`Name<...>`) a `>` ends the list, so wrap any comparison there in parentheses. In source, `$` always starts a compile-time value: register names such as `$t0` appear only in paths and test specs, never in `.hdl` files. `clock` is a word only between `in` and a name: `in clock clk;` declares the clock, and `in clock;` an input called `clock`.
 
 ## Chips, ports and impl blocks
 
@@ -83,7 +84,7 @@ file      = { chip } ;
 chip      = "chip" ID [ "<" param { "," param } ">" ]
             "{" { port } "impl" "{" { stmt } "}" "}" ;
 param     = ID [ "=" expr ] ;
-port      = ( "in" | "out" ) decl { "," decl } ";" ;
+port      = ( "in" | "out" ) decl { "," decl } ";"  |  "in" "clock" ID ";" ;
 decl      = ID [ "[" expr "]" ] ;
 
 stmt      = wire | const | assign | instance | for | if | probe ;
@@ -323,7 +324,7 @@ aluCtl <- select aluOp {
 
 The tool ships 25 built-in chips implemented in Go, in two libraries: 21 generic chips in `core`, and 4 chips in `mips` that configure generic parts for the course. Together they are enough to assemble a complete single-cycle MIPS32 datapath without building an ALU from gates first. `--lib` chooses the libraries, and the default, `core,mips`, includes every chip below. Widths are generic: `N` defaults to 1 for gates and 32 for datapath chips. How a built-in is written in Go is described in [Mini-HDL Component Model](component-model.md).
 
-**Pin timing.** Each input of a built-in is either *combinational*, read during the cycle, or *sampled at the edge*, read only when the clock ticks. The tables mark inputs sampled at the edge with †. The mark tells the scheduler which inputs a chip's outputs depend on within a cycle (see Simulation semantics).
+**Pin timing.** Each input of a built-in is either *combinational*, read during the cycle, or *sampled at the edge*, read only when the clock ticks. The tables mark inputs sampled at the edge with †. The mark tells the scheduler which inputs a chip's outputs depend on within a cycle (see Simulation semantics). A chip with state also has a clock pin, `clk`, listed first, which is connected to the chip's clock (see The clock).
 
 **`core`: gates and selection**
 
@@ -346,14 +347,14 @@ The tool ships 25 built-in chips implemented in Go, in two libraries: 21 generic
 | `ZeroExt` | `IN`, `OUT` | `x[IN]` | `y[OUT]` | Pads with zeros |
 | `ShiftL` | `N=32`, `K` | `x[N]` | `y[N]` | Constant shift left by `K`, zero fill (`K=2` for branch offsets) |
 
-**`core`: state** (all share one implicit clock; state starts at its initial value)
+**`core`: state** (each takes the clock at `clk`; state starts at its initial value)
 
 | Chip | Generics | Inputs | Outputs | Behavior |
 | --- | --- | --- | --- | --- |
-| `DFF` | `N=1` | `d[N]`† | `q[N]` | `q` shows the value `d` had at the last clock edge; starts at 0 |
-| `Reg` | `N=32`, `INIT=0` | `d[N]`†, `we`† | `q[N]` | Loads `d` at the edge when `we` is 1; starts at `INIT` (use it for the PC) |
-| `ROM` | `AW=32`, `DW=32`, `DEPTH=1024`, `BASE=0`, `STRIDE=1` | `addr[AW]` | `rd[DW]` | Read-only to the circuit: `rd` is the cell at `addr`. The contents come from a file or a test |
-| `RAM` | same as `ROM` | `addr[AW]`, `re`, `wd[DW]`†, `we`† | `rd[DW]` | Combinational read while the read enable `re` is 1; `rd` is 0 while it is 0. A write lands at the clock edge when `we` is 1, so a read in the same cycle sees the old value |
+| `DFF` | `N=1` | `clk`, `d[N]`† | `q[N]` | `q` shows the value `d` had at the last clock edge; starts at 0 |
+| `Reg` | `N=32`, `INIT=0` | `clk`, `d[N]`†, `we`† | `q[N]` | Loads `d` at the edge when `we` is 1; starts at `INIT` (use it for the PC) |
+| `ROM` | `AW=32`, `DW=32`, `DEPTH=1024`, `BASE=0`, `STRIDE=1` | `addr[AW]` | `rd[DW]` | Read-only to the circuit: `rd` is the cell at `addr`. The contents come from a file or a test. Nothing changes it during a run, so it has no clock |
+| `RAM` | same as `ROM` | `clk`, `addr[AW]`, `re`, `wd[DW]`†, `we`† | `rd[DW]` | Combinational read while the read enable `re` is 1; `rd` is 0 while it is 0. A write lands at the clock edge when `we` is 1, so a read in the same cycle sees the old value |
 
 `addr` must reach every cell: the last cell's address, `BASE + (DEPTH - 1) * STRIDE`, must fit in `AW` bits (E050). `RAM<AW = 8, DEPTH = 1024>` is an error, not a memory with 768 cells nobody can read.
 
@@ -362,8 +363,8 @@ The tool ships 25 built-in chips implemented in Go, in two libraries: 21 generic
 | Chip | Generics | Inputs | Outputs | Behavior |
 | --- | --- | --- | --- | --- |
 | `InstrMem` | `DEPTH=1024`, `BASE=0` | `addr[32]` | `instr[32]` | A `ROM` of 32-bit words at byte addresses (`STRIDE` 4). Loaded from a program file |
-| `DataMem` | `DEPTH=1024`, `BASE=0` | `addr[32]`, `re`, `wd[32]`†, `we`† | `rd[32]` | A `RAM` with the same addressing as `InstrMem`, read while `re` is 1; word access only in v0.1 |
-| `RegFile` | `N=32`, `NREGS=32` | `ra1`, `ra2`, `wa`† (each `clog2(NREGS)` bits), `wd[N]`†, `we`† | `rd1[N]`, `rd2[N]` | Reads are combinational. A write lands at the clock edge, so a read in the same cycle sees the old value. Register 0 always reads 0 and ignores writes. Registers are named `$zero` to `$ra` |
+| `DataMem` | `DEPTH=1024`, `BASE=0` | `clk`, `addr[32]`, `re`, `wd[32]`†, `we`† | `rd[32]` | A `RAM` with the same addressing as `InstrMem`, read while `re` is 1; word access only in v0.1 |
+| `RegFile` | `N=32`, `NREGS=32` | `clk`, `ra1`, `ra2`, `wa`† (each `clog2(NREGS)` bits), `wd[N]`†, `we`† | `rd1[N]`, `rd2[N]` | Reads are combinational. A write lands at the clock edge, so a read in the same cycle sees the old value. Register 0 always reads 0 and ignores writes. Registers are named `$zero` to `$ra` |
 | `ALU` | `N=32` (2 to 64) | `a[N]`, `b[N]`, `shamt[clog2(N)]`, `op[4]` | `y[N]`, `zero` | See the ALU table; `zero` is 1 when `y == 0` |
 
 `InstrMem` and `DataMem` hold words, so their `BASE` must be a multiple of 4, and their last word must fit in 32-bit addresses (E050).
@@ -410,6 +411,31 @@ The tool ships 25 built-in chips implemented in Go, in two libraries: 21 generic
 
 **Restricting chips for an exercise.** `--allow Nand,DFF,Mux` makes any other built-in chip an error (E060), so a gate-level exercise cannot be solved by dropping in a built-in `ALU`. `--lib core` goes further and removes the `mips` library, for labs that come before the datapath.
 
+## The clock
+
+A chip with state declares its clock, and every chip with state inside it takes the clock with `<-`, as it takes any input:
+
+```
+chip Counter<N = 8> {
+    in clock clk;
+    in       en;
+    out      count[N];
+    impl {
+        const ONE = 1;
+        Reg<N> r(clk <- clk, d <- next, we <- en, q -> count);
+        Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
+    }
+}
+```
+
+- **Declaring.** `in clock NAME;` declares the chip's clock: a 1-bit input, on a line of its own (E001 otherwise). A chip has at most one clock (E036), because a design runs on one clock.
+- **Connecting.** `DFF`, `Reg`, `RAM`, `DataMem` and `RegFile` have a clock pin, `clk`, and a user chip's clock is a pin under the name it declares. Both are connected with `<-`, and an unconnected clock pin is E013, whose help writes the fix: `declare 'in clock clk;' in chip Cpu and connect clk <- clk`. A `ROM` and an `InstrMem` read combinationally and have no clock.
+- **Only a clock.** A clock pin takes only the chip's own clock: `clk <- en` is E036. In turn, the clock feeds only clock pins: a data input, an operator, a `select`, a wire or an `out` port that reads it is E036. The reason is the simulator, which has one clock domain: a clock made by logic, gated or divided, would be a second one, and a clock read as data has no single value during a cycle.
+- **Slow circuits.** To make part of a circuit change less often, keep the clock and use an enable, as `Reg`'s `we` is. Real designs do the same.
+- **Unused.** A clock that nothing uses is warning W001, since it is most likely a missing connection.
+- **In the top chip, the tool drives the clock**: one rising edge per cycle. Test vectors, `--set`, `--drive` and `--until` do not take it, and `tick` in a chip test advances it. Tables leave it out, since their cycle column counts its edges, and traces draw it under its own name. When the top chip is a built-in with a clock pin, such as `--top "RegFile<32, 32>"`, the tool drives that pin.
+- **The simulation does not change.** No chip reads its clock during a cycle, so the checker verifies the clock's wiring and then leaves it out of the netlist. A cycle is still settle, sample, edge.
+
 ## Simulation semantics
 
 One clock cycle settles all combinational logic from the current state, records the values, and then updates every sequential element at the same instant.
@@ -429,11 +455,13 @@ Because every write uses the values from step (a), the order of sequential chips
 
 **Stopping.** A run ends at the first of:
 
-- the state reaches a fixed point: a cycle changes no cell of any memory, which includes every register and the PC. This catches the usual end-of-program loop (`j .` or `beq $zero, $zero, -1`). It is on by default and `--no-halt-on-loop` turns it off;
+- the state reaches a fixed point: a cycle changes no cell of any memory, which includes every register and the PC. This catches the usual end-of-program loop (`j .` or `beq $zero, $zero, -1`). It waits for the last change of every waveform (see Inputs over time), so a run whose state stands still during a reset is not over. It is on by default and `--no-halt-on-loop` turns it off;
 - a condition given with `--until signal==value`;
 - the cycle ceiling `--cycles N` (default 10,000), reported as runtime error exit code 3.
 
-**Top chip.** `--top` names the chip to simulate: a user chip, or a built-in one such as `--top "ALU<32>"`. When the files define a single chip, `mhdl run` uses it without `--top`. Its `in` ports are driven by test vectors or `--set name=value`, and its `out` ports can be read, traced and checked. When the top chip is a built-in with a memory, that memory's path is `top` itself (`top.r[8]`). A full CPU usually has no `in` ports at all, because the memories are inside it. `--cycles 0` only settles the combinational logic, which is how a purely combinational chip is tested.
+**Top chip.** `--top` names the chip to simulate: a user chip, or a built-in one such as `--top "ALU<32>"`. When the files define a single chip, `mhdl run` uses it without `--top`. The tool drives its clock. Its other `in` ports are driven by test vectors, by `--set name=value` or by waveforms (`--drive`, or a spec's `drive`), and its `out` ports can be read, traced and checked. When the top chip is a built-in with a memory, that memory's path is `top` itself (`top.r[8]`). A full CPU usually has no `in` port but its clock, because the memories are inside it. `--cycles 0` only settles the combinational logic, which is how a purely combinational chip is tested.
+
+**Time.** A cycle lasts one period: 10 ns, unless `--period` or a spec's `period` sets it (`500ps`, `2.5ns`, `1us`). The period changes no result. It sets the time of traces and of waveforms, and the time in the report, `stopped at a fixed point after 12 cycles (120 ns)`, so a single-cycle and a multicycle CPU can be compared by the time a program takes, not only by its cycles. A period is a whole number of picoseconds, at least 2 ps.
 
 ## Probes, tracing and memory loading
 
@@ -448,6 +476,7 @@ Any signal can be observed without changing the design, and memories are loaded 
 - A path names a signal (`pc`, `top.fa[3].cout`), a pin of a built-in (`top.alu.y`), a memory cell (`top.rf.r[$t0]`, `top.dmem.w[4]`), or a memory: a one-cell memory such as `top.pcReg` is its cell, and a larger one such as `top.rf` is every cell.
 - `*` matches any characters within one part of a path: `top.alu.*` is every pin of the ALU, `top.fa[*].cout` every carry. Memory cells match only a pattern for cells, such as `top.rf.r[*]` or `top.rf.r[$t*]`, so `top.dmem.*` is the pins of the memory, not its 1024 words.
 - A path or pattern that matches nothing, or an output connected to `_` (which has no value), is warning W002 and the run goes on: watching never changes a result.
+- The clock has no value during a cycle, so tables and JSON rows leave it out; on `mhdl run` without `--trace`, watching it is W002. A trace draws it.
 
 | Flag | Output |
 | --- | --- |
@@ -496,7 +525,7 @@ top.imem: 4 of 1024 cells of 32 bits
 
 **Changes.** `--changes` prints a line for every cell the circuit writes with a new value, at the edge of the cycle whose instruction wrote it. The cell is shown by its name (`$t2`), else by its address in a memory whose addresses are not cell numbers (`0x10010014`), else by its label (`w[3]`); a one-cell memory needs none, so the PC shows as `cycle 2  top.pcReg  0x00400008 -> 0x0040000c`, once a cycle. Loads, `--set` and `init` are not circuit writes and do not appear.
 
-**Traces.** A trace is a VCD file with one scope per instance (`top`, `top.alu`, `top.fa[3]`). One cycle is 10 ns of trace time, and a `clk` that the tool adds rises at each clock edge and falls 5 ns later, so values change just after each rising edge, as in a real waveform; the last edge shows in full. A pin connected to a whole signal shares its waveform. Memory cells appear only when watched (`--watch top.rf`): `--trace-all` leaves them out, since the worked example's two memories alone hold 2048 cells. On `mhdl test`, a run test traces its run; a chip test has a time step for each vector and one for each `tick` after the first, and `clk` rises only where a tick applied an edge.
+**Traces.** A trace is a VCD file with one scope per instance (`top`, `top.alu`, `top.fa[3]`). One cycle is one period of trace time, 10 ns unless the run sets it. The design's clock, under the name the top chip declares, rises at each clock edge and falls half a period later, so values change just after each rising edge, as in a real waveform; the last edge shows in full. Every clock pin, and the clock port of every chip inside, shares the clock's waveform, and a design without a clock has none in its trace. The time unit is 1 ns, or 1 ps when half a period is not a whole number of nanoseconds. A pin connected to a whole signal shares its waveform. Memory cells appear only when watched (`--watch top.rf`): `--trace-all` leaves them out, since the worked example's two memories alone hold 2048 cells. On `mhdl test`, a run test traces its run; a chip test has a time step for each vector and one for each `tick` after the first, and the clock rises only where a tick applied an edge.
 
 ```
 mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=prog.hex --trace cpu.vcd --watch top.rf
@@ -504,11 +533,12 @@ mhdl test --spec tests/sum.json --trace sum.vcd --watch 'top.rf.r[$v0]'
 gtkwave cpu.vcd
 ```
 
-**JSON.** `mhdl run --json` prints one document and nothing else on standard output. `state` holds every memory the circuit can write (not a `ROM` or `InstrMem`, whose contents are the program) in the shape of a test spec's `expect.state`, without the cells that hold 0. `signals` is the last row. `rows` comes with `--table` or `--watch`, `changes` with `--changes`, and `dumps` with a `--dump` that has no `=FILE`. A runtime error sets `ok` to false, `stop` to `cycle-limit`, `timeout` or `fault`, and `error` to the message; the exit codes are the same as without `--json`, and compile errors come as in `mhdl check --json`.
+**JSON.** `mhdl run --json` prints one document and nothing else on standard output. `period` is the length of a cycle and `time` the time the run's cycles took, both as the tool reads times (`"10ns"`, `"30ns"`). `state` holds every memory the circuit can write (not a `ROM` or `InstrMem`, whose contents are the program) in the shape of a test spec's `expect.state`, without the cells that hold 0. `signals` is the last row. `rows` comes with `--table` or `--watch`, `changes` with `--changes`, and `dumps` with a `--dump` that has no `=FILE`. A runtime error sets `ok` to false, `stop` to `cycle-limit`, `timeout` or `fault`, and `error` to the message; the exit codes are the same as without `--json`, and compile errors come as in `mhdl check --json`.
 
 ```json
 {
-  "ok": true, "stop": "fixed-point", "cycles": 3, "errors": [], "warnings": [],
+  "ok": true, "stop": "fixed-point", "cycles": 3, "period": "10ns", "time": "30ns",
+  "errors": [], "warnings": [],
   "signals": { "pc_out": "0x00400008", "inst": "0x1000ffff", "regWrite": "0" },
   "state": {
     "top.pcReg": "0x00400008",
@@ -522,7 +552,7 @@ gtkwave cpu.vcd
 **Loading, setting and exporting memory**
 
 - `--load PATH=FILE` loads any memory: `--load top.imem=prog.hex`, `--load top.rf=regs.hex`.
-- `--set NAME=VALUE` sets a top input or a memory cell. An input (`--set digit=0xA`) holds the value for the whole run. A cell (`--set 'top.rf.r[$sp]=0x7fffeffc'`, `--set top.pcReg=0x00400100`) is set after loading and before the first cycle, and the circuit may change it later.
+- `--set NAME=VALUE` sets a top input or a memory cell. An input (`--set digit=0xA`) holds the value for the whole run; `--drive` changes an input during the run (see Inputs over time). A cell (`--set 'top.rf.r[$sp]=0x7fffeffc'`, `--set top.pcReg=0x00400100`) is set after loading and before the first cycle, and the circuit may change it later.
 - `--dump PATH=FILE` exports a memory at the end of the run, in the same formats: `--dump top.rf=final-regs.hex`.
 - The format follows the extension. `.hex` is text with one cell per line, as wide as the memory's cells (32 bits for `InstrMem`, `DataMem` and `RegFile`), with `_` separators, `//` and `#` comments. Values are always hex, with or without `0x` (MARS writes none), so `10` is sixteen.
 - A line `@ADDR` sets the address of the next cell: a byte address for `InstrMem` and `DataMem` (`@0x10010000`), a register number for `RegFile` (`@28`). `ADDR` is a number as the tool reads it everywhere else: decimal, or hex with `0x`. So `@00400000` is the decimal 400000, which is outside `InstrMem`, an error rather than a silent load.
@@ -548,6 +578,7 @@ $ mhdl chips RegFile
 RegFile<N = 32, NREGS = 32>                        library mips
   two combinational read ports, one write port at the edge; $zero is hardwired
   where 1 <= N <= 64, 2 <= NREGS <= 1024
+  in   clock clk
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
@@ -560,9 +591,9 @@ The `is` line describes the instance with the default parameters, where a requir
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
-**Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0.
+**Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0. A vector cannot set the clock: `tick` advances it.
 
 ```json
 {
@@ -594,7 +625,7 @@ All files named on the command line form one design, and chip names are global. 
 }
 ```
 
-- `load` loads memories by path, like `--load`. `init` sets cells after loading and before the first cycle, like `--set`. `expect.state` checks the final cells of any memory by path.
+- `load` loads memories by path, like `--load`. `init` sets cells after loading and before the first cycle, like `--set`. `drive` gives inputs their waveforms (see Inputs over time). `expect.state` checks the final cells of any memory by path.
 - Inside a memory, a key is a cell name (`$v0`) or a number read as an address (`0x10010000`; for a register file, the register number).
 
 **Keys for both kinds.**
@@ -602,8 +633,35 @@ All files named on the command line form one design, and chip names are global. 
 - `files` lists `.hdl` files that are added to the files on the command line, so a spec can carry its own design: `"files": ["cpu.hdl", "std/mips.hdl"]`. Every path in a spec (`files`, `load`) is looked up first next to the spec, then in each `-I DIR` given to `mhdl test`, in order, as `#include "x.h"` is in gcc. `..` is allowed, but the file must be inside the spec's directory, the current directory or an `-I` directory, and absolute paths are rejected. A std name in `files` that is found nowhere else is a file of the std folder, which is part of the tool, so these limits do not apply to it.
 - `top`, `lib` and `allow` work like the flags of the same name (`"lib": ["core"]`, `"allow": ["Nand", "DFF"]`). A flag given on the command line overrides them.
 - `load` and `init` apply before the first cycle of a run test and before the first vector of a chip test.
+- `period` is the length of a cycle, `"500ps"` or `"10ns"` (the default). In a chip test it sets only the time of a trace.
 
 Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators. They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
+
+**Inputs over time.** A Verilog test bench drives a reset with a process (`rst = 1; #20 rst = 0;`). Mini-HDL writes the same thing as data: a *waveform*, the times at which a top input changes and its value from each time on. A run test gives it in `drive`, and `mhdl run` in `--drive`, once for each input:
+
+```json
+{
+  "kind": "run",
+  "top": "Counter<8>",
+  "files": ["counter.hdl"],
+  "period": "10ns",
+  "drive": { "en": { "0ns": 1, "50ns": 0, "80ns": 1, "100ns": 0 } },
+  "expect": { "signals": { "top.count": 7 } }
+}
+```
+
+```
+mhdl run counter.hdl --top Counter --drive 'en=0:1, 50ns:0' --table
+```
+
+- **Times.** A time with a unit (`20ns`, `500ps`, `1us`) counts from the start of the run. A plain number is a cycle, as the cycle column of `--table` numbers them (`"2": 0`).
+- **A change happens at the start of a cycle**, just after an edge, where traces show every change. The simulator changes inputs only between cycles, and a change in the middle of a cycle would reach the registers at the same edge as one at its start, so a time that is not a multiple of the period is an error that names the cycle starts around it: `'25ns' is inside cycle 2, which runs from 20 ns to 30 ns: a change happens at the start of a cycle, so write 20ns or 30ns`.
+- **Values** are written as everywhere in a spec and must fit the input. Before its first time an input is 0.
+- **Order.** The times are written in the order they happen, and two times on one cycle (`"10ns"` and `"1"`) are an error. A change at or after the cycle ceiling would never happen, so it is an error too.
+- **Only top inputs**, and not the clock, which the tool drives. `--set` on an input is a waveform with one value, so giving both for one input is an error.
+- **The fixed-point stop waits for the last change of every waveform.** A run whose state stops changing during a reset, or while it waits for an enable, is not finished.
+- **Chip tests keep their vectors**: in each vector `set` changes inputs and `tick` advances the clock, so a chip test has no `drive`.
+- A reset is an ordinary input that a waveform drives: `"rst": { "0": 1, "1": 0 }` holds it during cycle 0. There is no reset port and no repeating waveform: the clock is the only signal that repeats, and the tool makes it from the period.
 
 **Result with `--json`**
 
@@ -650,11 +708,11 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 
 | Code | Problem | Example message | Example help |
 | --- | --- | --- | --- |
-| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, and an expression before `->` without parentheses | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
+| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, an expression before `->` without parentheses, and a clock line with more than one name or a width | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
 | E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` | `RegFile is in the mips library, which --lib leaves out`; `MipsControl is in std/mips.hdl: name that file too, ...` |
 | E011 | Unknown pin | `chip Mux<8> has no pin 'c'` | `its pins are a, b, sel and y; 'b' is not connected` |
 | E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` | `an input pin is fed from a signal: a <- signal` |
-| E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected` | `connect it, as in 'sel <- signal', or tie it to a constant, as in 'sel <- false'` |
+| E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected`; `pin 'clk' of Reg<8> is not connected` | `connect it, as in 'sel <- signal', or tie it to a constant, as in 'sel <- false'`; `declare 'in clock clk;' in chip Cpu and connect clk <- clk` |
 | E014 | Pin connected twice | `pin 'a' of Nand is connected twice` | `keep one connection for each pin` |
 | E020 | Width mismatch | `expected 32 bits, got 16` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>` |
 | E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` | `the bits of 'inst' are 15..0` |
@@ -667,13 +725,14 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
 | E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
 | E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
+| E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
 | E050 | Generic argument missing or invalid | `chip Eq needs a value for 'N'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
 | E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` | for a repetition count of 0: `... choose the value with an 'if'` |
 | E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
-| W001 | Wire or implicit signal never read | `wire 'tmp' is never used` | `remove it if the chip does not need it` |
-| W002 | Watch path matches nothing | `--watch 'top.add.carry' not found` | `the pins of top.add are a, b, cin, sum and cout` |
+| W001 | Wire, implicit signal or clock never read | `wire 'tmp' is never used`; `the clock 'clk' is never used` | `remove it if the chip does not need it` |
+| W002 | Watch path matches nothing, or only the clock outside a trace | `--watch 'top.add.carry' not found`; `--watch 'clk' is the clock, which has no value during a cycle` | `the pins of top.add are a, b, cin, sum and cout` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
 | W004 | A `select` arm `_` that no value reaches | `every value of 'sel' has an arm, so '_' is never taken` | `remove it` |
 | W005 | `'1` as an operand of `+`, `-` or a comparison | `'1 is all ones here (0xff), not the number 1` | `write 'd1 for the number 1` |
@@ -688,11 +747,12 @@ This chip runs the R-type `add`, `addu`, `sub`, `subu`, `and`, `or`, `xor`, `nor
 
 ```
 chip Cpu {
-    out pc_out[32];
+    in clock clk;
+    out      pc_out[32];
     impl {
         // ---- fetch ----
         wire pc[32], pc4[32], pcNext[32], inst[32];
-        Reg<32, 0x00400000>        pcReg(d <- pcNext, we <- true, q -> pc);
+        Reg<32, 0x00400000>        pcReg(clk <- clk, d <- pcNext, we <- true, q -> pc);
         InstrMem<1024, 0x00400000> imem(addr <- pc, instr -> inst);
         Add<32>                    pcInc(a <- pc, b <- 32'd4, cin <- false, sum -> pc4, cout -> _);
         pc_out <- pc;
@@ -705,7 +765,7 @@ chip Cpu {
                         regWrite -> regWrite, memRead -> memRead, memWrite -> memWrite,
                         branch -> branch, aluCtl -> aluCtl);
         Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
-        RegFile<32, 32> rf(ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
+        RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
                            rd1 -> rd1, rd2 -> rd2);
         SignExt<16, 32> sx(x <- inst[15..0], y -> imm32);
 
@@ -714,7 +774,7 @@ chip Cpu {
         ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
 
         // ---- memory and write-back ----
-        DataMem<1024, 0x10010000> dmem(addr <- aluY, re <- memRead, wd <- rd2, we <- memWrite,
+        DataMem<1024, 0x10010000> dmem(clk <- clk, addr <- aluY, re <- memRead, wd <- rd2, we <- memWrite,
                                        rd -> memData);
         Mux<32>                   wbMux(a <- aluY, b <- memData, sel <- memToReg, y -> wb);
 
@@ -729,7 +789,7 @@ chip Cpu {
 }
 ```
 
-`MipsControl` takes `op[6]` and `funct[6]` and returns `regDst`, `aluSrc`, `memToReg`, `regWrite`, `memRead`, `memWrite`, `branch` and the 4-bit `aluCtl`, the control signals of the textbook datapath. `memRead` is 1 only for `lw`. In class, students write it themselves from `Decoder`, gates and `Mux` chips, and the instructor's `--allow` list keeps the rest of the datapath fixed.
+The clock, `clk`, goes to the three chips with state, `pcReg`, `rf` and `dmem`; the instruction memory is read-only and needs none. `MipsControl` takes `op[6]` and `funct[6]` and returns `regDst`, `aluSrc`, `memToReg`, `regWrite`, `memRead`, `memWrite`, `branch` and the 4-bit `aluCtl`, the control signals of the textbook datapath. `memRead` is 1 only for `lw`. In class, students write it themselves from `Decoder`, gates and `Mux` chips, and the instructor's `--allow` list keeps the rest of the datapath fixed.
 
 **Reaching data memory.** The datapath has no `lui`, so a program cannot build a `DataMem` address such as `0x10010000` by itself. Every test presets `$gp` with the base of `DataMem`, and the program addresses data relative to it (`lw $t0, 0($gp)`). A test spec does this with `"init": { "top.rf": { "$gp": "0x10010000" } }`, the command line with `--set 'top.rf.r[$gp]=0x10010000'`, and a register-file image with an `@28` line.
 
@@ -742,7 +802,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes thirty-three choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes forty-one choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -770,7 +830,7 @@ This draft makes thirty-three choices on your behalf, and each is easy to revers
 - In a `.hex` file, values are always hex (`0x` optional, as MARS writes them), but `@` addresses are numbers as everywhere else in the tool: decimal (`@28`) or hex with `0x`.
 - Memories are named only by their path (`--load top.imem=prog.hex`, `"state": { "top.rf": ... }`). There are no shortcuts by kind of memory (`--rom`, `--dump-regs`, `"regs"`): they saved typing, but a spec still had to fix the labels for `init` and the signals it checks.
 - The final `state` of `mhdl run --json` is every memory the circuit can write, without the cells that hold 0, in the shape of `expect.state`, so the exam platform can compare it with a spec.
-- A trace has a cycle every 10 ns and a `clk` added by the tool, and it holds memory cells only when they are watched, even with `--trace-all`.
+- A trace has a cycle every period and draws the design's clock under its own name; a design without a clock has none. A trace holds memory cells only when they are watched, even with `--trace-all`.
 - `mhdl test` can write a trace too, so a student sees the waveform of exactly the run that failed.
 - The std chips are files of a std folder that the tool finds as gcc finds its include folders (next to the executable, `../share/mhdl/std`, or `$MHDL_STD`), not files built into the binary. A design names them (`std/mips.hdl`), a local file of that name wins, and `--no-std` leaves the folder out.
 - A std chip is never available without naming its file, so a lab where students write `MipsControl` cannot pass with the reference by accident.
@@ -779,10 +839,14 @@ This draft makes thirty-three choices on your behalf, and each is easy to revers
 - The tool knows no instruction set. A view other than `:dec` and `:signed` is a program given with `--view`, which speaks the line protocol of GTKWave's filter processes, and the MIPS disassembler is a separate reference program that an instructor can leave out.
 - A view adds a column: a dump keeps its hex values next to the view's text.
 - A misspelled pin (E011) hides the E013 of the input it most likely stands for, since both report one mistake.
-- Operators on signals and `select` are shorthand for built-in chips, which the elaborator puts in their place, so the simulator does not change and `--allow` counts each construct as its chips. They use the `core` chips whatever `--lib` says. (The design is *docs/proposals/behavioral-constructs.md*, which also plans the clock, `reg`, `init`, `names` and arrays.)
+- Operators on signals and `select` are shorthand for built-in chips, which the elaborator puts in their place, so the simulator does not change and `--allow` counts each construct as its chips. They use the `core` chips whatever `--lib` says. (The design is *docs/proposals/behavioral-constructs.md*, which also plans `reg`, `init`, `names` and arrays.)
 - `select` is the only multiplexer construct: there is no `?:`. A `select` on more than one bit becomes a table multiplexer made for it, one node however many arms it has.
 - Signals have no shifts and no bare integers: a shift by a constant is a concatenation, and a number next to an operand is an unsized literal (`'d1`).
 - Parentheses are required where `&`, `|` or `^` meet each other, a comparison or arithmetic, and around an expression before `->`.
+- The clock is explicit: a chip with state declares `in clock clk;` and connects it to every chip with state, `clk <- clk`. A design has one clock, which feeds only clock pins, and the tool drives the top chip's clock.
+- A cycle lasts one period, 10 ns unless `--period` or a spec's `period` sets it; the period sets the time of traces, waveforms and reports, never a result.
+- Inputs change over time through waveforms (`drive` in run tests, `--drive` on `mhdl run`), only at the start of a cycle, with their times in order; a run does not stop at a fixed point before the last change. There is no reset port and no repeating waveform.
+- The clock has no value during a cycle: tables and JSON rows leave it out, and naming it in `--set`, `--drive`, `--until`, a vector or `expect` is an error.
 
 **Open questions**
 
@@ -794,7 +858,7 @@ Pipelining needs no new language features: stage registers are `Reg` chips, and 
 
 **Go package layout**
 
-The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, the behavioral shorthand, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
+The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, the behavioral shorthand, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `wave` (times, the period and waveforms), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
 
 **Build order**
 

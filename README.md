@@ -1,27 +1,29 @@
 # Mini-HDL
 
-Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
+Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
 
 ```mhdl
 // Counts up by one at every clock edge while en is 1.
 chip Counter<N = 8> {
-    in  en;
-    out count[N];
+    in clock clk;
+    in       en;
+    out      count[N];
     impl {
         const ONE = 1;
-        Reg<N> r(d <- next, we <- en, q -> count);
+        Reg<N> r(clk <- clk, d <- next, we <- en, q -> count);
         Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
     }
 }
 
 // Counts to LIMIT and holds.
 chip CountTo<N = 8, LIMIT = 10> {
-    out count[N];
+    in clock clk;
+    out      count[N];
     impl {
         ${LIMIT:N} -> limit;
         Eq<N>      atLimit(a <- count, b <- limit, y -> done);
         Not        stop(x <- done, y -> en);
-        Counter<N> c(en <- en, count -> count);
+        Counter<N> c(clk <- clk, en <- en, count -> count);
     }
 }
 ```
@@ -35,7 +37,21 @@ cycle   count
 3       0x3
 4       0x4
 5       0x5
-mhdl run: stopped at a fixed point after 6 cycles
+mhdl run: stopped at a fixed point after 6 cycles (60 ns)
+```
+
+A waveform drives an input over time, as a test bench does: here `en` is 1 for the first five cycles.
+
+```text
+$ mhdl run examples/core/counter/counter.hdl --top Counter --drive 'en=0:1, 50ns:0' --table
+cycle   en  count
+0       1   0x00
+1       1   0x01
+2       1   0x02
+3       1   0x03
+4       1   0x04
+5       0   0x05
+mhdl run: stopped at a fixed point after 6 cycles (60 ns)
 ```
 
 The worked example is a single-cycle MIPS32 CPU. Here it runs a program, with each instruction disassembled by `mips-disasm`:
@@ -49,7 +65,7 @@ cycle   pc_out      pc          inst        aluY        regWrite  inst:asm
 0       0x00400000  0x00400000  0x00851020  0x0000000c  1         add  $v0, $a0, $a1
 1       0x00400004  0x00400004  0xaf820000  0x10010000  0         sw   $v0, 0($gp)
 2       0x00400008  0x00400008  0x1000ffff  0x00000000  0         beq  $zero, $zero, -1
-mhdl run: stopped at a fixed point after 3 cycles
+mhdl run: stopped at a fixed point after 3 cycles (30 ns)
 ```
 
 ## Build
@@ -102,7 +118,7 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 
 - [Mini-HDL Language Specification](docs/language-spec.md): the language, the command line, test specs and diagnostics.
 - [Mini-HDL Component Model](docs/component-model.md): how the built-in chips are written in Go, and their libraries.
-- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the proposal for operators, `select`, `reg`, `init`, `names` and an explicit clock.
+- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the proposal for operators, `select`, the explicit clock, `reg`, `init`, `names` and arrays.
 
 ## License
 

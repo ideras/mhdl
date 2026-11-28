@@ -1,4 +1,4 @@
-examples/checks/e040_regfile_loop.hdl:9:25: error[E040]: combinational loop: rf -> rf
-    9 |         RegFile<32, 32> rf(ra1 <- y[4..0], ra2 <- 5'd0, wa <- 5'd0, wd <- '0, we <- false,
+examples/checks/e040_regfile_loop.hdl:10:25: error[E040]: combinational loop: rf -> rf
+   10 |         RegFile<32, 32> rf(clk <- clk, ra1 <- y[4..0], ra2 <- 5'd0, wa <- 5'd0, wd <- '0, we <- false,
       |                         ^^
   help: every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge

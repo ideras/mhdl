@@ -1,0 +1,12 @@
+// expect: W001  the clock 'clk' is never used
+// A clock that no chip with state takes is most likely a missing
+// connection.
+//   mhdl check examples/checks/w001_unused_clock.hdl --lib core
+chip UnusedClock {
+    in clock clk;
+    in       a;
+    out      y;
+    impl {
+        Not n(x <- a, y -> y);
+    }
+}

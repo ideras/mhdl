@@ -1,0 +1,8 @@
+examples/checks/e036_gated_clock.hdl:11:26: error[E036]: the clock 'clk' drives pin 'a' of And, a data input
+   11 |         And    gate(a <- clk, b <- en, y -> gclk);
+      |                          ^^^
+  help: the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable
+examples/checks/e036_gated_clock.hdl:12:25: error[E036]: 'gclk' is not a clock, so it cannot drive pin 'clk' of Reg<8>
+   12 |         Reg<8> r(clk <- gclk, d <- d, we <- true, q -> q);
+      |                         ^^^^
+  help: connect the clock of chip GatedClock: 'clk <- clk'

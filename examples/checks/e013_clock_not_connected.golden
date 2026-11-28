@@ -1,0 +1,4 @@
+examples/checks/e013_clock_not_connected.hdl:9:9: error[E013]: pin 'clk' of Reg<8> is not connected
+    9 |         Reg<8> r(d <- d, we <- true, q -> q);
+      |         ^^^
+  help: declare 'in clock clk;' in chip NoClock and connect clk <- clk

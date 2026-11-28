@@ -44,6 +44,7 @@ type signal struct {
 	decl    source.Span
 	used    bool // read somewhere, or probed
 	bad     bool // its declaration had an error: skip checks that involve it
+	clock   bool // the chip's clock, "in clock clk;"
 	drivers []driver
 }
 
@@ -69,9 +70,10 @@ type inst struct {
 	spec    *builtin.Spec
 	params  builtin.Params
 	child   *chipType
-	inputs  []operand // in pin or port order
+	inputs  []operand // in pin or port order, without the clock
 	outputs []operand
-	hidden  bool // made by an operator or a select: it has no path of its own
+	clock   operand // what drives the clock pin, when the chip has one
+	hidden  bool    // made by an operator or a select: it has no path of its own
 }
 
 // copyOp copies bits from src to dst: an assignment, or a part of a
@@ -100,12 +102,14 @@ type ctx struct {
 	assigns  []*pendAssign
 	probes   [][]rRef
 	hiddenN  map[string]int
+	clock    *signal // the chip's clock, or nil
 }
 
 type pinInfo struct {
 	name  string
 	out   bool
 	width int
+	clock bool
 }
 
 // pendInst is an instance statement after pass 1: its chip and generics
@@ -210,8 +214,20 @@ func elaborate(d *Design, t *chipType) {
 			kind = sigOut
 		}
 		for _, dcl := range port.Decls {
-			if s := c.declare(dcl.Name, dcl.Width, kind, sc); s != nil {
-				t.ports = append(t.ports, s)
+			s := c.declare(dcl.Name, dcl.Width, kind, sc)
+			if s == nil {
+				continue
+			}
+			t.ports = append(t.ports, s)
+			switch {
+			case !port.Clock:
+			case c.clock != nil:
+				// The second clock stays an ordinary input, so that its
+				// uses report nothing more.
+				c.errorf("E036", dcl.Name.At, "chip %s has two clocks, '%s' and '%s'", t.chip.Name.Name, c.clock.name, s.name).
+					WithHelp("a design runs on one clock; to slow part of it down, make '%s' an ordinary input, 'in %s;', and use it as an enable", s.name, s.name)
+			default:
+				s.clock, c.clock = true, s
 			}
 		}
 	}
@@ -579,7 +595,7 @@ func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
 			}
 			pi.child = child
 			for _, p := range child.ports {
-				pi.pins = append(pi.pins, pinInfo{p.name, p.kind == sigOut, p.width})
+				pi.pins = append(pi.pins, pinInfo{p.name, p.kind == sigOut, p.width, p.clock})
 			}
 		}
 	} else if spec, ok := c.d.builtins[name]; ok {
@@ -595,7 +611,7 @@ func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
 		} else {
 			pi.spec, pi.params = spec, params
 			for i, p := range spec.Pins {
-				pi.pins = append(pi.pins, pinInfo{p.Name, p.Dir == builtin.DirOut, widths[i]})
+				pi.pins = append(pi.pins, pinInfo{p.Name, p.Dir == builtin.DirOut, widths[i], p.Clock})
 			}
 		}
 	} else {
@@ -741,6 +757,11 @@ func (c *ctx) build() {
 	}
 	for _, refs := range c.probes {
 		for _, r := range refs {
+			if s := c.t.byName[r.name]; s != nil && s.clock && !r.index {
+				s.used = true // the clock is drawn in traces; tables leave it out
+				c.t.probes = append(c.t.probes, probe{text: r.text, op: operand{sig: s, width: 1}})
+				continue
+			}
 			if op, ok := c.read(r); ok {
 				c.t.probes = append(c.t.probes, probe{text: r.text, op: op})
 			}
@@ -796,15 +817,18 @@ func (c *ctx) buildInst(pi *pendInst) {
 	var nIn, nOut int
 	slot := map[string]int{}
 	for _, p := range pi.pins {
-		if p.out {
+		switch {
+		case p.clock: // not an input of Eval, nor a port copied in
+		case p.out:
 			slot[p.name] = nOut
 			nOut++
-		} else {
+		default:
 			slot[p.name] = nIn
 			nIn++
 		}
 	}
 	in, out := make([]operand, nIn), make([]operand, nOut)
+	var clock operand
 	set := map[string]bool{}
 	var unknown []*diag.Diagnostic
 	for _, cn := range pi.conns {
@@ -834,6 +858,10 @@ func (c *ctx) buildInst(pi *pendInst) {
 			continue
 		}
 		where := fmt.Sprintf("pin '%s' of %s", pin.name, pi.display)
+		if pin.clock {
+			clock = c.clockInput(pi, pin, cn)
+			continue
+		}
 		if cn.out {
 			if cn.val.kind == vDiscard || cn.val.kind == vBad {
 				continue
@@ -853,12 +881,16 @@ func (c *ctx) buildInst(pi *pendInst) {
 			if len(unknown) > 0 {
 				continue // the unknown pin is most likely this one, misspelled
 			}
+			d := c.errorf("E013", pi.stmt.Chip.At, "pin '%s' of %s is not connected", p.name, pi.display)
+			if p.clock {
+				c.clockHelp(d, p.name)
+				continue
+			}
 			tie := "false"
 			if p.width > 1 {
 				tie = "'0"
 			}
-			c.errorf("E013", pi.stmt.Chip.At, "pin '%s' of %s is not connected", p.name, pi.display).
-				WithHelp("connect it, as in '%s <- signal', or tie it to a constant, as in '%s <- %s'", p.name, p.name, tie)
+			d.WithHelp("connect it, as in '%s <- signal', or tie it to a constant, as in '%s <- %s'", p.name, p.name, tie)
 		}
 	}
 	if len(open) > 0 {
@@ -873,7 +905,44 @@ func (c *ctx) buildInst(pi *pendInst) {
 		at = pi.stmt.Label.At
 	}
 	c.t.insts = append(c.t.insts, &inst{label: pi.label, at: at, spec: pi.spec, params: pi.params,
-		child: pi.child, inputs: in, outputs: out})
+		child: pi.child, inputs: in, outputs: out, clock: clock})
+}
+
+// clockInput checks what drives a clock pin: only the chip's own clock can
+// (E036), since the design runs on one clock.
+func (c *ctx) clockInput(pi *pendInst, pin pinInfo, cn rConn) operand {
+	v := cn.val
+	if v.kind == vBad {
+		c.markUsed(v)
+		return operand{}
+	}
+	if v.kind == vRef && !v.ref.index && !v.ref.bad {
+		s := c.t.byName[v.ref.name]
+		if s == nil {
+			c.read(v.ref) // an unknown name, E032
+			return operand{}
+		}
+		if s.clock {
+			s.used = true
+			return operand{sig: s, width: 1}
+		}
+	}
+	d := c.errorf("E036", v.span, "'%s' is not a clock, so it cannot drive pin '%s' of %s", v.text, pin.name, pi.display)
+	c.clockHelp(d, pin.name)
+	c.markUsed(v)
+	return operand{}
+}
+
+// clockHelp tells how to connect a clock pin: from the chip's clock, which
+// the chip may have to declare first. The clock then counts as used, so the
+// error comes without a W001 that says the same.
+func (c *ctx) clockHelp(d *diag.Diagnostic, pin string) {
+	if c.clock != nil {
+		c.clock.used = true
+		d.WithHelp("connect the clock of chip %s: '%s <- %s'", c.t.chip.Name.Name, pin, c.clock.name)
+		return
+	}
+	d.WithHelp("declare 'in clock clk;' in chip %s and connect %s <- clk", c.t.chip.Name.Name, pin)
 }
 
 func (c *ctx) unknownPin(chip string, pin *ast.Ident, pins []pinInfo) *diag.Diagnostic {
@@ -947,6 +1016,11 @@ func (c *ctx) read(r rRef) (operand, bool) {
 		return operand{}, false
 	}
 	s.used = true
+	if s.clock {
+		c.errorf("E036", r.span, "the clock '%s' cannot be used as data", r.name).
+			WithHelp("the clock feeds only clock pins, as in 'clk <- %s'; to slow a circuit down, use an enable", r.name)
+		return operand{width: 1}, false
+	}
 	lo, width, ok := c.bits(s, r)
 	return operand{sig: s, lo: lo, width: width}, ok
 }
@@ -988,6 +1062,12 @@ func (c *ctx) bits(s *signal, r rRef) (lo, width int, ok bool) {
 func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 	switch v.kind {
 	case vRef:
+		if s := c.t.byName[v.ref.name]; s != nil && s.clock && strings.HasPrefix(where, "pin ") {
+			s.used = true
+			c.errorf("E036", v.span, "the clock '%s' drives %s, a data input", v.ref.name, where).
+				WithHelp("the clock feeds only clock pins, as in 'clk <- %s'; to slow a circuit down, use an enable", v.ref.name)
+			return operand{width: w}, false
+		}
 		op, ok := c.read(v.ref)
 		if !ok {
 			return operand{width: w}, false
@@ -1247,6 +1327,11 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 
 func (c *ctx) checkDrivers() {
 	for _, s := range c.t.signals {
+		if s.clock && !s.used && !s.bad {
+			c.d.warnf("W001", s.decl, "the clock '%s' is never used", s.name).
+				WithHelp("connect it to the clock pins of the chips with state, as in 'clk <- %s', or remove 'in clock %s;' if chip %s has none",
+					s.name, s.name, c.t.chip.Name.Name)
+		}
 		if s.bad || s.kind == sigIn || s.kind == sigHidden {
 			continue
 		}

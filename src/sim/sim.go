@@ -14,6 +14,7 @@ import (
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/elab"
+	"github.com/ideras/mhdl/wave"
 )
 
 // DefaultMaxCells is the storage budget of a design (E051 past it).
@@ -238,10 +239,17 @@ const (
 	TimedOut               // the wall-clock limit
 )
 
+// Input is a top input that changes during a run: a waveform.
+type Input struct {
+	Op   elab.Operand
+	Wave wave.Waveform
+}
+
 // RunOptions configure Run.
 type RunOptions struct {
-	MaxCycles  int  // 0 only settles the logic once
-	HaltOnLoop bool // stop at the first cycle that changes no state
+	MaxCycles  int     // 0 only settles the logic once
+	Inputs     []Input // set at the start of the cycles their waveforms name
+	HaltOnLoop bool    // stop at the first cycle that changes no state, after the last input change
 	Until      func() bool
 	Sample     func(cycle int) // called after each settle
 	Edge       func(cycle int) // called after the clock edge of each cycle
@@ -262,7 +270,24 @@ func (s *Sim) Run(o RunOptions) Result {
 			o.Sample(c)
 		}
 	}
+	// A waveform changes its input at the start of a cycle, before the
+	// logic settles. A run whose state stops changing before the last
+	// change, as during a reset, is not finished.
+	next := make([]int, len(o.Inputs))
+	last := 0
+	for _, in := range o.Inputs {
+		last = max(last, in.Wave.Last())
+	}
+	drive := func(c int) {
+		for i, in := range o.Inputs {
+			if j := next[i]; j < len(in.Wave) && in.Wave[j].Cycle == c {
+				s.Set(in.Op, in.Wave[j].Value)
+				next[i]++
+			}
+		}
+	}
 	if o.MaxCycles == 0 {
+		drive(0)
 		s.Settle()
 		if s.Fault() != nil {
 			return Result{Stop: Faulted}
@@ -272,6 +297,7 @@ func (s *Sim) Run(o RunOptions) Result {
 	}
 	start := time.Now()
 	for c := range o.MaxCycles {
+		drive(c)
 		s.Settle()
 		if s.Fault() != nil {
 			return Result{Cycles: c, Stop: Faulted}
@@ -287,7 +313,7 @@ func (s *Sim) Run(o RunOptions) Result {
 		if s.Fault() != nil {
 			return Result{Cycles: c + 1, Stop: Faulted}
 		}
-		if !changed && o.HaltOnLoop {
+		if !changed && o.HaltOnLoop && c >= last {
 			return Result{Cycles: c + 1, Stop: FixedPoint}
 		}
 		if o.Timeout > 0 && c%1024 == 1023 && time.Since(start) > o.Timeout {

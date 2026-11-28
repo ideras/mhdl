@@ -18,9 +18,14 @@ import (
 func TestExamplesParse(t *testing.T) {
 	var files []string
 	parseErrors := map[string]string{
+		"e001_clock_line.hdl":        "E001",
+		"e001_expression_arrow.hdl":  "E001",
 		"e001_missing_semicolon.hdl": "E001",
+		"e001_mixed_operators.hdl":   "E001",
+		"e001_shift_operator.hdl":    "E001",
 		"e022_literal_too_big.hdl":   "E022",
 		"e023_bare_integer.hdl":      "E023",
+		"e023_bare_operand.hdl":      "E023",
 	}
 	for _, root := range []string{"../../examples", "../../std", "../../vscode-extension"} {
 		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

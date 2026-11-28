@@ -218,7 +218,7 @@ var (
 		Name:   "DFF",
 		Doc:    "q shows the value d had at the last clock edge; starts at 0",
 		Params: []builtin.Param{width},
-		Pins:   []builtin.Pin{builtin.InEdge("d", "N"), builtin.Out("q", "N")},
+		Pins:   []builtin.Pin{builtin.Clock("clk"), builtin.InEdge("d", "N"), builtin.Out("q", "N")},
 		New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
 			return newReg(p.Int("N"), 0, false, env)
 		},
@@ -228,7 +228,7 @@ var (
 		Name:   "Reg",
 		Doc:    "loads d at the edge when we is 1; starts at INIT",
 		Params: []builtin.Param{builtin.P("N", 32).Range(1, 64), builtin.P("INIT", 0)},
-		Pins:   []builtin.Pin{builtin.InEdge("d", "N"), builtin.InEdge("we", "1"), builtin.Out("q", "N")},
+		Pins:   []builtin.Pin{builtin.Clock("clk"), builtin.InEdge("d", "N"), builtin.InEdge("we", "1"), builtin.Out("q", "N")},
 		Validate: func(p builtin.Params) error {
 			if !builtin.Fits(p.U64("INIT"), p.Int("N")) {
 				return fmt.Errorf("'INIT' (0x%x) does not fit in %d bits", p.U64("INIT"), p.Int("N"))

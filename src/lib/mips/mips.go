@@ -40,7 +40,7 @@ var (
 		Doc:    "data memory: 32-bit words at byte addresses, read while re is 1, written at the edge when we is 1",
 		Params: wordParams,
 		Pins: []builtin.Pin{
-			builtin.In("addr", "32"), builtin.In("re", "1"),
+			builtin.Clock("clk"), builtin.In("addr", "32"), builtin.In("re", "1"),
 			builtin.InEdge("wd", "32"), builtin.InEdge("we", "1"),
 			builtin.Out("rd", "32"),
 		},
@@ -75,7 +75,7 @@ var RegFile = &builtin.Spec{
 	Doc:    "two combinational read ports, one write port at the edge; $zero is hardwired",
 	Params: []builtin.Param{builtin.P("N", 32).Range(1, 64), builtin.P("NREGS", 32).Range(2, 1024)},
 	Pins: []builtin.Pin{
-		builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
+		builtin.Clock("clk"), builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
 		builtin.InEdge("wa", "clog2(NREGS)"), builtin.InEdge("wd", "N"), builtin.InEdge("we", "1"),
 		builtin.Out("rd1", "N"), builtin.Out("rd2", "N"),
 	},

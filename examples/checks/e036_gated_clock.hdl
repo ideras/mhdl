@@ -1,0 +1,14 @@
+// expect: E036  the clock 'clk' drives pin 'a' of And, a data input
+// A gated clock is a second clock domain, which the simulator does not have,
+// and a clock read as data has no single value during a cycle. The enable
+// of the Reg does what the gate meant to do.
+//   mhdl check examples/checks/e036_gated_clock.hdl --lib core
+chip GatedClock {
+    in clock clk;
+    in       en, d[8];
+    out      q[8];
+    impl {
+        And    gate(a <- clk, b <- en, y -> gclk);
+        Reg<8> r(clk <- gclk, d <- d, we <- true, q -> q);
+    }
+}

@@ -1,0 +1,4 @@
+examples/checks/w001_unused_clock.hdl:6:14: warning[W001]: the clock 'clk' is never used
+    6 |     in clock clk;
+      |              ^^^
+  help: connect it to the clock pins of the chips with state, as in 'clk <- clk', or remove 'in clock clk;' if chip UnusedClock has none

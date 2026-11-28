@@ -47,6 +47,7 @@ type pinInfo struct {
 	Dir    string `json:"dir"`   // in, out
 	Width  string `json:"width"` // as written: "1", "N", "clog2(NREGS)"
 	AtEdge bool   `json:"atEdge,omitempty"`
+	Clock  bool   `json:"clock,omitempty"` // the chip's clock: "in clock clk"
 	Doc    string `json:"doc,omitempty"`
 }
 
@@ -256,9 +257,9 @@ func builtinInfo(lib string, spec *builtin.Spec) chipInfo {
 		if p.Dir == builtin.DirOut {
 			dir = "out"
 		}
-		pin := pinInfo{Name: p.Name, Dir: dir, Width: p.Width, AtEdge: p.AtEdge}
+		pin := pinInfo{Name: p.Name, Dir: dir, Width: p.Width, AtEdge: p.AtEdge, Clock: p.Clock}
 		c.Pins = append(c.Pins, pin)
-		if n := len(c.lines); n > 0 && c.lines[n-1].dir == dir && c.lines[n-1].pins[0].AtEdge == p.AtEdge {
+		if n := len(c.lines); n > 0 && !p.Clock && c.lines[n-1].dir == dir && !c.lines[n-1].pins[0].Clock && c.lines[n-1].pins[0].AtEdge == p.AtEdge {
 			c.lines[n-1].pins = append(c.lines[n-1].pins, pin)
 			continue
 		}
@@ -354,7 +355,7 @@ func mhdlInfo(file string, ch *ast.Chip) chipInfo {
 			if d.Width != nil {
 				width = ast.ExprString(d.Width)
 			}
-			pin := pinInfo{Name: d.Name.Name, Dir: line.dir, Width: width, Doc: line.note}
+			pin := pinInfo{Name: d.Name.Name, Dir: line.dir, Width: width, Clock: port.Clock, Doc: line.note}
 			c.Pins = append(c.Pins, pin)
 			line.pins = append(line.pins, pin)
 		}
@@ -410,6 +411,9 @@ func noted(w io.Writer, text, note string) {
 }
 
 func pinText(p pinInfo) string {
+	if p.Clock {
+		return "clock " + p.Name
+	}
 	if p.Width == "1" {
 		return p.Name
 	}

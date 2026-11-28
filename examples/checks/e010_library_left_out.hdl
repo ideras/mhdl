@@ -2,9 +2,10 @@
 // RegFile is a chip of the mips library, and --lib core leaves it out.
 //   mhdl check examples/checks/e010_library_left_out.hdl --lib core
 chip LibraryLeftOut {
-    in  ra[5];
-    out rd[32];
+    in clock clk;
+    in       ra[5];
+    out      rd[32];
     impl {
-        RegFile rf(ra1 <- ra, ra2 <- ra, wa <- ra, wd <- '0, we <- false, rd1 -> rd, rd2 -> _);
+        RegFile rf(clk <- clk, ra1 <- ra, ra2 <- ra, wa <- ra, wd <- '0, we <- false, rd1 -> rd, rd2 -> _);
     }
 }

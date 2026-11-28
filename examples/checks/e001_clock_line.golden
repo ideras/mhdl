@@ -1,0 +1,4 @@
+examples/checks/e001_clock_line.hdl:6:17: error[E001]: the clock goes on a line of its own
+    6 |     in clock clk, rst;
+      |                 ^
+  help: write 'in clock clk;' and the other inputs on another line, as in 'in rst;'

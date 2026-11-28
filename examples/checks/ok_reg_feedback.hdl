@@ -3,9 +3,10 @@
 // This is the shape of every counter and of the PC.
 //   mhdl check examples/checks/ok_reg_feedback.hdl --lib core
 chip Toggle {
-    out q;
+    in clock clk;
+    out      q;
     impl {
-        Reg<1> r(d <- nq, we <- true, q -> q);
+        Reg<1> r(clk <- clk, d <- nq, we <- true, q -> q);
         Not    inv(x <- q, y -> nq);
     }
 }

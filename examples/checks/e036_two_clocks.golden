@@ -1,0 +1,4 @@
+examples/checks/e036_two_clocks.hdl:6:14: error[E036]: chip TwoClocks has two clocks, 'fast' and 'slow'
+    6 |     in clock slow;
+      |              ^^^^
+  help: a design runs on one clock; to slow part of it down, make 'slow' an ordinary input, 'in slow;', and use it as an enable

@@ -5,7 +5,8 @@
 //	func TestLibraries(t *testing.T) { testkit.Check(t, core.Library) }
 //
 // For every chip, with its defaults and with random parameter values, it
-// checks that the spec is well formed; that Eval writes every output, is
+// checks that the spec is well formed; that a chip has a clock pin exactly
+// when its state changes at the edge; that Eval writes every output, is
 // deterministic, ignores inputs sampled at the edge and changes no state;
 // that Tick reports exactly the changes it makes, through its result and
 // through Env.Wrote; that Poke and Peek agree; and that every memory the tool
@@ -111,10 +112,12 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 	var inW, outW []int
 	var edge []bool
 	for i, pin := range s.Pins {
-		if pin.Dir == builtin.DirIn {
+		switch {
+		case pin.Clock: // never passed to Eval or Tick
+		case pin.Dir == builtin.DirIn:
 			inW = append(inW, widths[i])
 			edge = append(edge, pin.AtEdge)
-		} else {
+		default:
 			outW = append(outW, widths[i])
 		}
 	}
@@ -122,6 +125,13 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 	c, err := s.New(p, env)
 	if err != nil {
 		return fmt.Errorf("%s: New: %v", name, err)
+	}
+	_, clocked := c.(builtin.Clocked)
+	if _, hasClock := s.ClockPin(); clocked != hasClock {
+		if clocked {
+			return fmt.Errorf("%s: the chip is Clocked, so it needs a clock pin (builtin.Clock)", name)
+		}
+		return fmt.Errorf("%s: the chip has a clock pin but is not Clocked", name)
 	}
 	mem, _ := c.(builtin.Memory)
 	if mem != nil {

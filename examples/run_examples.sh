@@ -82,7 +82,7 @@ shows 0 'mhdl '                       -- version
 echo "== core"
 expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
 expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --allow Nand
-for spec in gates/gates adders/adders parts/parts counter/counter counter/countto shiftreg/shiftreg \
+for spec in gates/gates adders/adders parts/parts counter/counter counter/drive counter/countto shiftreg/shiftreg \
             sevenseg/sevenseg memincrement/memincrement \
             behavioral/sevenseg_table behavioral/demux behavioral/minmax; do
     expect 0  -- test --spec $C/$spec.json
@@ -94,6 +94,11 @@ expect 0      -- run $C/behavioral/behavioral.hdl --top MinMax --set a=9 --set b
 expect 2 E060 -- check $C/behavioral/behavioral.hdl --lib core --allow Nand
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
+# the clock: the tool drives it; a waveform drives an input, at the start of a cycle
+shows 0 'after 6 cycles (60 ns)'     -- run $C/counter/counter.hdl --top Counter --drive 'en=0:1, 50ns:0'
+shows 0 'after 6 cycles (3 ns)'      -- run $C/counter/counter.hdl --top Counter --drive 'en=0:1, 2.5ns:0' --period 500ps
+shows 4 'is inside cycle 2'          -- run $C/counter/counter.hdl --top Counter --drive 'en=0:1, 25ns:0'
+shows 4 "'clk' is the clock"         -- run $C/counter/counter.hdl --top Counter --set clk=1
 
 echo "== mips"
 for spec in control/control control/alucontrol alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
@@ -132,6 +137,7 @@ shows 0 'std/mips.hdl'                -- chips
 shows 0 'Lt<N, SIGNED = 0>'           -- chips --lib core
 shows 0 '!library mips'               -- chips --lib core
 shows 0 'sampled at the clock edge'   -- chips RegFile
+shows 0 'in   clock clk'              -- chips Reg
 shows 0 'the read enable of DataMem'  -- chips MipsControl
 shows 4 "did you mean 'RegFile'?"     -- chips Regfile
 shows 4 'which --lib leaves out'      -- chips RegFile --lib core
@@ -153,6 +159,9 @@ expect 0      -- test --spec $M/cpu/sum.json --trace "$TMP/sum.vcd" --watch 'top
 vcd "$TMP/sum.vcd"
 expect 0      -- test --spec $M/regfile/regfile.json --trace "$TMP/regfile.vcd" --watch top
 vcd "$TMP/regfile.vcd"
+# a period of 500 ps: a trace in picoseconds, with the clock under its name
+expect 0      -- run $C/counter/counter.hdl --top Counter --drive 'en=0:1, 5:0' --period 500ps --trace "$TMP/fast.vcd"
+vcd "$TMP/fast.vcd"
 
 # --view: a program prints the values of a column or a dump; mips-disasm is
 # the reference MIPS disassembler (make builds it in build/)

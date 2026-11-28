@@ -1,0 +1,11 @@
+// expect: E013  pin 'clk' of Reg<8> is not connected
+// Every chip with state takes the clock, and this chip declares none: the
+// help writes both halves of the fix.
+//   mhdl check examples/checks/e013_clock_not_connected.hdl --lib core
+chip NoClock {
+    in  d[8];
+    out q[8];
+    impl {
+        Reg<8> r(d <- d, we <- true, q -> q);
+    }
+}

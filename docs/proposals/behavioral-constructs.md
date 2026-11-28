@@ -1,6 +1,6 @@
 # Mini-HDL Behavioral Constructs (Proposal)
 
-Status: proposal, Nov 27, 2026, revised Nov 28. Nothing here is implemented. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
+Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 and 2 of the build order (§12) are built; the rest is not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
 
 **Revisions, at the instructor's request** (2 to 5 on Nov 27, 2026, and 6 on Nov 28):
 
@@ -29,6 +29,7 @@ Status: proposal, Nov 27, 2026, revised Nov 28. Nothing here is implemented. It 
   - `init` and `names` are statements that name their memory, and can reach a memory inside an instance (§5, §6);
   - the instructor accepted the recommendations on the five points this revision opened, and on how `STRIDE` gives cells their addresses (§4, §13).
 - **Stage 1 (Nov 28), built:** operators, `select`, unsized literals, `Lt` and the `--allow` mapping (§12), with three more decisions: a `select` on more than one bit becomes a table multiplexer (§2), the constructs ignore `--lib` (§8), and an expression before `->` goes in parentheses (§1).
+- **Stage 2 (Nov 28), built:** the explicit clock, `--period` and waveforms (§7), with five more decisions on traces, tables, chip tests, waveform order and JSON (§13, 38 to 42).
 
 ## Goals and principles
 
@@ -466,8 +467,8 @@ Counter ticks(clk <- clk, rst <- rst, en <- go, count -> n);
   - a clock made by logic, gated or divided, would be a second domain, which it cannot run;
   - a clock as data has no single value during a cycle.
 - **Slow circuits.** To run part of a circuit more slowly, use an enable, as `tick` does in the traffic light (§10). That is also the practice in real designs.
-- **State needs a clock.** A chip whose state changes therefore declares a clock: its clock blocks and the `clk` of its clocked instances need one. A register array that nothing writes, a ROM, needs none. A clock input that nothing uses is W001, as an unused input is.
-- **In the top chip, the tool drives the clock**, from the period. Chip-test vectors, `--set` and `--drive` don't take it, and `tick` in a chip test advances it. The cycle column of `--table` is the clock. Traces show it under its declared name, in place of the `clk` the tool adds today.
+- **State needs a clock.** A chip whose state changes therefore declares a clock: its clock blocks and the `clk` of its clocked instances need one. A register array that nothing writes, a ROM, needs none. A clock input that nothing uses is W001 (an unused input gets no warning, but an unused clock is most likely a missing connection).
+- **In the top chip, the tool drives the clock**, from the period. Chip-test vectors, `--set`, `--drive` and `--until` don't take it, and `tick` in a chip test advances it. The cycle column of `--table` is the clock, so tables and JSON rows leave it out (decided at stage 2). Traces show it under its declared name, in place of the `clk` the tool added before; a design without a clock has none in its trace (decided at stage 2).
 - **The simulation does not change.** There is one rising edge per cycle, and a cycle is still settle, sample, edge. The elaborator checks the clock wiring and then drops it, because no chip reads its clock during a cycle; `sim` and the scheduler see what they see today.
 - **Words.** `clock` is a word only after `in`, so `in clock;` still declares an input called `clock`; `on rising` starts a clock block only at the start of a statement.
 
@@ -504,7 +505,7 @@ mhdl run traffic.hdl --top TrafficLight --drive 'rst=0ns:1, 10ns:0' --table
 ```
 
 - **Times.** A time with a unit (`20ns`, `500ps`, `1us`) counts from the start of the run. A plain number is a cycle (`"2": 0`), the numbers `--table` shows.
-- **Values** are written as everywhere in a spec, and must fit the input. Before its first time an input is 0, as today. Times must increase.
+- **Values** are written as everywhere in a spec, and must fit the input. Before its first time an input is 0, as today. Times must increase in the order they are written; two times on one cycle, and a change at or after the cycle ceiling, are errors (decided at stage 2).
 - **A change happens at the start of a cycle** (decided), just after an edge, where today's traces already put every change. A time that is not a multiple of the period is an error naming the two nearest cycle starts.
   - The reason is the simulator, which changes inputs only between cycles.
   - A change in the middle of a cycle would reach the registers at the same edge as one at its start, so the tool asks for the start rather than moving it silently.
@@ -522,7 +523,8 @@ mhdl run traffic.hdl --top TrafficLight --drive 'rst=0ns:1, 10ns:0' --table
 - `--period TIME` (`10ns`, `500ps`; default 10 ns, today's fixed trace step) and the spec key `"period"` give the length of a cycle.
 - The period belongs to the run, not to the design: in real flows it is a constraint given to the tools and the test bench, not a line of the circuit.
 - It sets the time in traces: each cycle is one period, and the clock rises at its start and falls at its middle. Waveform times count in it.
-- It also sets the time in the run's report, as in "stopped at a fixed point after 12 cycles (120 ns)"; `run --json` adds the time.
+- It also sets the time in the run's report, as in "stopped at a fixed point after 12 cycles (120 ns)"; `run --json` adds `"period": "10ns"` and `"time": "120ns"`, next to the number of cycles (decided at stage 2).
+- A chip test may give a `period` too, for the time of its trace (decided at stage 2).
 - With a period, a single-cycle and a multicycle CPU can be compared by the time a program takes, not only by its cycles.
 
 **Later: a timing check.** A period tests a design only when the tool knows how long its logic takes. The pieces:
@@ -567,7 +569,7 @@ The message names the construct: `error[E060]: '&' is an And, which is not allow
 | E023 | A bare integer as an operand (today's code) | `a bare integer is not a signal` | `write 'd1, which takes the width of 'count', or 8'd1` |
 | E024 | `select` does not cover every value | `select on 'state' does not cover 3` | `add a '_:' arm, or the missing values` |
 | E035 | `select` label given twice | `label 0x20 is given twice` | `keep one arm for each label` |
-| E036 | Clock wiring | `'en' is not a clock, so it cannot drive 'clk'`; `the clock 'clk' drives 'a' of top.and1, a data input`; `chip Cpu has two clocks`; `on rising en: 'en' is not the clock of chip Counter` | `slow a circuit down with an enable` |
+| E036 | Clock wiring | `'en' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; (stage 3) `on rising en: 'en' is not the clock of chip Counter` | `connect the clock of chip Cpu: 'clk <- clk'`; `to slow a circuit down, use an enable` |
 | E037 | A register written out of place | `'value' is a register: write it in an 'on rising clk' block`; `'r' is written twice, but a register array has one write port`; `'next' is a wire, and a clock block writes only registers` | `write each register in one statement of a clock block` |
 | E053 | Invalid `init` | `RegFile has no register 32`; `'$gq' is not a cell name of rf`; `Mux is not a memory, so it takes no init`; `a reg starts at 0, so 'pc' takes no init` | `did you mean '$gp'?` |
 | E054 | Invalid `names` | `'8' cannot name a cell: it reads as an address`; `'$t0' names cells 8 and 9`; `Reg has one cell, so it takes no names`; `the cells of rf.r are named twice, in MipsRegs and in Cpu` | `a name is an optional '$', then letters, digits and '_'` |
@@ -648,7 +650,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
   - the fixed-point stop after the last waveform change;
   - time in the run report and in `run --json`.
 - **`trace`:** the clock under its declared name, and the period as the time step; the elements of wire arrays as signals, and the cells of register arrays when watched.
-- **Unchanged:** `sim` (the cycle and the scheduler), `memfile`, the netlist format.
+- **Unchanged:** the cycle and the scheduler of `sim`, which gained only the waveform inputs and the fixed-point hold of stage 2; `memfile`.
 - **Examples:**
   - every design with state takes `in clock clk;` and connects it;
   - the worked CPU names its `RegFile` with `names rf { … }` and presets it with `init rf { "$gp": … }`, and its tests drop the `$gp` preset;
@@ -667,7 +669,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
 ## 12. Build order
 
 1. Operators, `select`, unsized literals, `Lt`, the `--allow` mapping (all combinational, one step). **Done** (Nov 28).
-2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`.
+2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`. **Done** (Nov 28).
 3. `reg` declarations and clock blocks.
 4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`.
 5. Arrays: arrays of signals, run-time indexes, and register arrays as memories, with a base and a stride.
@@ -678,7 +680,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 37 on Nov 28):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 42 on Nov 28):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -717,5 +719,10 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 35. A `select` on more than one bit becomes a table multiplexer made for it, not `Eq` and `Mux` chains (§2).
 36. The constructs use the `core` chips whatever `--lib` says; only `--allow` restricts them (§8).
 37. An expression before `->` goes in parentheses, `(a & b) -> y;` (§1).
+38. A design without a clock has no clock in its trace (§7).
+39. Tables and JSON rows leave the clock out; watching only the clock without a trace is W002 (§7).
+40. A chip test may give a `period`, for the time of its trace (§7).
+41. Waveform times are written in the order they happen; two times on one cycle, and a change at or after the cycle ceiling, are errors (§7).
+42. `mhdl run --json` gives `period` and `time` as times, `"10ns"` and `"120ns"`, next to `cycles` (§7).
 
-**Open:** none. Stage 1 of the build order (§12) is built; the next step is stage 2, the clock, after a discussion of how it will be built.
+**Open:** none. Stages 1 and 2 of the build order (§12) are built; the next step is stage 3, `reg` and clock blocks, after a discussion of how it will be built.

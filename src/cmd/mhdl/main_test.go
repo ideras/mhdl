@@ -67,16 +67,16 @@ func mhdl(args ...string) (code int, stdout, stderr string) {
 }
 
 const counter = `
-chip Counter<N = 4> { in en; out count[N]; impl {
+chip Counter<N = 4> { in clock clk; in en; out count[N]; impl {
 	const ONE = 1;
-	Reg<N> r(d <- next, we <- en, q -> count);
+	Reg<N> r(clk <- clk, d <- next, we <- en, q -> count);
 	Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
 } }
-chip CountTo<N = 8, LIMIT = 3> { out count[N]; impl {
+chip CountTo<N = 8, LIMIT = 3> { in clock clk; out count[N]; impl {
 	${LIMIT:N} -> limit;
 	Eq<N> atLimit(a <- count, b <- limit, y -> done);
 	Not stop(x <- done, y -> en);
-	Counter<N> c(en <- en, count -> count);
+	Counter<N> c(clk <- clk, en <- en, count -> count);
 	probe en;
 } }`
 
@@ -324,12 +324,12 @@ const memories = `
 chip Table { in digit[4]; out seg[7]; impl {
 	ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
 } }
-chip TwoRAMs { in a[4]; out x[8], y[8]; impl {
-	RAM<AW = 4, DW = 8, DEPTH = 16> m1(addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
-	RAM<AW = 4, DW = 8, DEPTH = 16> m2(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+chip TwoRAMs { in clock clk; in a[4]; out x[8], y[8]; impl {
+	RAM<AW = 4, DW = 8, DEPTH = 16> m1(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
+	RAM<AW = 4, DW = 8, DEPTH = 16> m2(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
 } }
-chip Cell { in a[8]; out y[8]; impl {
-	RAM<AW = 8, DW = 8, DEPTH = 4, BASE = 0x10, STRIDE = 4> m(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+chip Cell { in clock clk; in a[8]; out y[8]; impl {
+	RAM<AW = 8, DW = 8, DEPTH = 4, BASE = 0x10, STRIDE = 4> m(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
 } }`
 
 func TestMemoryFlags(t *testing.T) {
@@ -358,8 +358,8 @@ func TestMemoryFlags(t *testing.T) {
 	}
 	// --endian big.
 	big := write(t, dir, "big.bin", "\x00\x00\x00\x2a")
-	cpuish := write(t, dir, "w.hdl", `chip W { in a[32]; out y[32]; impl {
-		DataMem<4, 0x100> m(addr <- a, re <- true, wd <- '0, we <- false, rd -> y); } }`)
+	cpuish := write(t, dir, "w.hdl", `chip W { in clock clk; in a[32]; out y[32]; impl {
+		DataMem<4, 0x100> m(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> y); } }`)
 	if _, out, _ := mhdl("run", cpuish, "--load", "top.m="+big, "--endian", "big", "--cycles", "0", "--dump", "top.m@0x100:1"); !strings.HasSuffix(out, "0x00000100  w[0]  0x0000002a\n") {
 		t.Errorf("--endian big:\n%s", out)
 	}
@@ -485,9 +485,9 @@ func TestChanges(t *testing.T) {
 	// Cells: by name, by address in a word memory, by label otherwise. Loads
 	// and --set are not changes.
 	dir := t.TempDir()
-	src := write(t, dir, "m.hdl", `chip M { in a[32]; out y[32]; impl {
-		DataMem<4, 0x100> m(addr <- a, re <- true, wd <- 32'd7, we <- true, rd -> y);
-		RAM<AW = 2, DW = 4, DEPTH = 4> r(addr <- a[1..0], re <- true, wd <- 4'd3, we <- true, rd -> _);
+	src := write(t, dir, "m.hdl", `chip M { in clock clk; in a[32]; out y[32]; impl {
+		DataMem<4, 0x100> m(clk <- clk, addr <- a, re <- true, wd <- 32'd7, we <- true, rd -> y);
+		RAM<AW = 2, DW = 4, DEPTH = 4> r(clk <- clk, addr <- a[1..0], re <- true, wd <- 4'd3, we <- true, rd -> _);
 	} }`)
 	_, out, _ = mhdl("run", src, "--set", "a=0x104", "--set", "top.r.w[0]=5", "--changes", "--cycles", "1")
 	if !strings.HasPrefix(out, "cycle 0  top.m  0x00000104  0x00000000 -> 0x00000007\ncycle 0  top.r  w[0]  0x5 -> 0x3\n") {
@@ -503,8 +503,8 @@ func TestTrace(t *testing.T) {
 		t.Fatalf("exit %d %s", code, errOut)
 	}
 	got, _ := os.ReadFile(vcd)
-	for _, want := range []string{"$var wire 8 ! count [7:0] $end", "$var wire 1 \" en $end", "$scope module c $end",
-		"$var wire 8 # next [7:0] $end", "#30\n1$\nb11 !\n0\"\nb100 #\n#35\n0$\n#40\n"} {
+	for _, want := range []string{"$var wire 1 ! clk $end", "$var wire 8 \" count [7:0] $end", "$var wire 1 # en $end", "$scope module c $end",
+		"$var wire 8 $ next [7:0] $end", "#30\n1!\nb11 \"\n0#\nb100 $\n#35\n0!\n#40\n"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -513,7 +513,7 @@ func TestTrace(t *testing.T) {
 	if code, _, _ := mhdl("run", a, "--top", "CountTo", "--trace", vcd, "--trace-all"); code != 0 {
 		t.Fatal(code)
 	}
-	if got, _ := os.ReadFile(vcd); !strings.Contains(string(got), "$scope module inc $end") || !strings.Contains(string(got), "$var wire 8 $ limit [7:0] $end") {
+	if got, _ := os.ReadFile(vcd); !strings.Contains(string(got), "$scope module inc $end") || !strings.Contains(string(got), "$var wire 8 % limit [7:0] $end") {
 		t.Errorf("--trace-all:\n%s", got)
 	}
 	// mhdl test: a time step for each vector and for each tick after the first.
@@ -523,7 +523,7 @@ func TestTrace(t *testing.T) {
 		t.Fatalf("test: exit %d %s%s", code, out, errOut)
 	}
 	got, _ = os.ReadFile(vcd)
-	for _, want := range []string{"$var wire 4 # d [3:0] $end", "#0\n$dumpvars\n0$\n1!\nb0 \"\nb1 #\n$end\n#10\n1$\nb1 \"\nb10 #\n#15\n0$\n#20\n1$\nb10 \"\nb11 #\n#25\n0$\n#30\n"} {
+	for _, want := range []string{"$var wire 4 $ d [3:0] $end", "#0\n$dumpvars\n0!\n1\"\nb0 #\nb1 $\n$end\n#10\n1!\nb1 #\nb10 $\n#15\n0!\n#20\n1!\nb10 #\nb11 $\n#25\n0!\n#30\n"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -537,6 +537,8 @@ func TestRunJSON(t *testing.T) {
 		OK       bool
 		Stop     string
 		Cycles   int
+		Period   string
+		Time     string
 		Error    string
 		Errors   []struct{ Code string }
 		Warnings []struct{ Code string }
@@ -558,13 +560,13 @@ func TestRunJSON(t *testing.T) {
 	}
 	code, out, errOut := mhdl("run", a, "--top", "CountTo", "--json", "--table", "--changes")
 	d := parse(out)
-	if code != 0 || errOut != "" || !d.OK || d.Stop != "fixed-point" || d.Cycles != 4 || d.Signals["count"] != "0x03" ||
+	if code != 0 || errOut != "" || !d.OK || d.Stop != "fixed-point" || d.Cycles != 4 || d.Period != "10ns" || d.Time != "40ns" || d.Signals["count"] != "0x03" ||
 		d.State["top.c.r"] != "0x03" || len(d.Rows) != 4 || d.Rows[2].Values["count"] != "0x02" || len(d.Changes) != 3 {
 		t.Errorf("exit %d %s: %+v", code, errOut, d)
 	}
 	// Without --table or --watch, no rows; a runtime error is ok false.
 	code, out, _ = mhdl("run", a, "--top", "CountTo<8, 200>", "--json", "--cycles", "5")
-	if d := parse(out); code != 3 || d.OK || d.Stop != "cycle-limit" || d.Error != "reached the cycle ceiling of 5" || d.Rows != nil {
+	if d := parse(out); code != 3 || d.OK || d.Stop != "cycle-limit" || d.Error != "reached the cycle ceiling of 5 (50 ns)" || d.Rows != nil {
 		t.Errorf("exit %d: %+v", code, d)
 	}
 	// Compile errors, and warnings, as in check --json.
@@ -663,6 +665,7 @@ func TestChips(t *testing.T) {
 	want := `RegFile<N = 32, NREGS = 32>                        library mips
   two combinational read ports, one write port at the edge; $zero is hardwired
   where 1 <= N <= 64, 2 <= NREGS <= 1024
+  in   clock clk
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
@@ -803,5 +806,70 @@ func TestView(t *testing.T) {
 	}
 	if got, _ := splitCommand(`python3 "my disasm.py" -x C:\tools\a.exe`); strings.Join(got, "|") != `python3|my disasm.py|-x|C:\tools\a.exe` {
 		t.Errorf("splitCommand: %q", got)
+	}
+}
+
+// --drive changes inputs during a run, --period sets the time, and the clock
+// is the tool's: --set, --drive and --until cannot name it, and tables
+// leave it out.
+func TestDriveAndPeriod(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "c.hdl", counter)
+	code, out, errOut := mhdl("run", a, "--top", "Counter", "--drive", "en=0:1, 30ns:0", "--table")
+	if code != 0 || !strings.HasPrefix(out, "cycle   en  count\n0       1   0x0\n") || !strings.Contains(out, "3       0   0x3\n") ||
+		errOut != "mhdl run: stopped at a fixed point after 4 cycles (40 ns)\n" {
+		t.Errorf("--drive: exit %d\n%s%s", code, out, errOut)
+	}
+	if _, _, errOut := mhdl("run", a, "--top", "Counter", "--drive", "en=0:1,4:0", "--period", "2.5ns"); errOut != "mhdl run: stopped at a fixed point after 5 cycles (12.5 ns)\n" {
+		t.Errorf("--period: %s", errOut)
+	}
+	vcd := filepath.Join(dir, "p.vcd")
+	if code, _, errOut := mhdl("run", a, "--top", "Counter", "--drive", "en=0:1,2:0", "--period", "500ps", "--trace", vcd, "--watch", "clk"); code != 0 || errOut != "mhdl run: stopped at a fixed point after 3 cycles (1.5 ns)\n" {
+		t.Fatalf("trace: exit %d %s", code, errOut)
+	}
+	if got, _ := os.ReadFile(vcd); !strings.Contains(string(got), "$timescale 1ps $end") || !strings.Contains(string(got), "#500\n1!\n") {
+		t.Errorf("trace with 500ps:\n%s", got)
+	}
+	_, out, _ = mhdl("run", a, "--top", "Counter", "--drive", "en=0:1,2:0", "--json", "--period", "1us")
+	if !strings.Contains(out, `"period": "1us"`) || !strings.Contains(out, `"time": "3us"`) {
+		t.Errorf("--json:\n%s", out)
+	}
+	// Watching the clock: a warning without a trace, and no column.
+	code, out, errOut = mhdl("run", a, "--top", "Counter", "--cycles", "1", "--watch", "clk,r.clk")
+	if code != 0 || strings.Contains(out, "clk") || strings.Count(errOut, "warning[W002]: --watch '") != 2 || !strings.Contains(errOut, "is the clock, which has no value during a cycle") {
+		t.Errorf("--watch clk: exit %d\n%s%s", code, out, errOut)
+	}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--set", "clk=1"}, "--set clk=1: 'clk' is the clock of Counter<4>: the tool drives it, one rising edge per cycle, and --period sets the length of a cycle"},
+		{[]string{"--drive", "clk=0:1"}, "--drive clk: 'clk' is the clock of Counter<4>"},
+		{[]string{"--until", "clk==1"}, "--until: 'clk' is the clock, which has no value during a cycle"},
+		{[]string{"--drive", "en=15ns:1"}, "--drive en: '15ns' is inside cycle 1, which runs from 10 ns to 20 ns"},
+		{[]string{"--drive", "en=0:1", "--set", "en=1"}, "--drive en: --set also gives 'en'"},
+		{[]string{"--drive", "en=0:1", "--drive", "en=3:0"}, "--drive en: 'en' is driven twice"},
+		{[]string{"--drive", "count=0:1"}, "--drive count: 'count' is not an input of Counter<4>"},
+		{[]string{"--drive", "en=0:1,20:0", "--cycles", "20"}, "--drive en: '20' is cycle 20, but the run stops at its ceiling of 20 cycles (--cycles)"},
+		{[]string{"--drive", "en=0:1,1:0", "--cycles", "0"}, "--drive en: '1' is cycle 1, but --cycles 0 only settles the logic once"},
+		{[]string{"--drive", "en"}, "--drive: needs NAME=TIME:VALUE"},
+		{[]string{"--period", "10"}, "--period: '10' has no unit: write it as 10ns"},
+		{[]string{"--set", "inc.cout=1"}, "--set inc.cout=1: 'inc.cout' is neither an input of the top chip nor a memory cell"},
+	} {
+		code, _, errOut := mhdl(append([]string{"run", a, "--top", "Counter"}, tt.args...)...)
+		if code != 4 || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: exit %d %s\nwant %s", tt.args, code, errOut, tt.want)
+		}
+	}
+	// Without a clock, a pin connected to _ is not taken for one.
+	noClock := write(t, dir, "n.hdl", "chip N { in a; out y; impl { Add<1> s(a <- a, b <- a, cin <- false, sum -> y, cout -> _); } }")
+	if code, _, errOut := mhdl("run", noClock, "--set", "s.cout=1", "--cycles", "0"); code != 4 || strings.Contains(errOut, "clock") {
+		t.Errorf("--set on a discarded pin: exit %d %s", code, errOut)
+	}
+	// A run test reports the time; a chip test cannot set the clock.
+	spec := write(t, dir, "r.json", `{ "kind": "run", "top": "Counter", "files": ["c.hdl"], "period": "1ns",
+		"drive": { "en": { "0": 1, "3ns": 0 } }, "expect": { "signals": { "count": 3 } } }`)
+	if code, out, errOut := mhdl("test", "--spec", spec, "--json"); code != 0 || !strings.Contains(out, `"message": "stopped after 4 cycles (4 ns)"`) {
+		t.Errorf("run test: exit %d\n%s%s", code, out, errOut)
 	}
 }

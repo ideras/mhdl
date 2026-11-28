@@ -27,7 +27,7 @@ var (
 		Doc:    "rd is the cell at addr while re is 1, else 0; a write lands at the edge when we is 1",
 		Params: memParams,
 		Pins: []builtin.Pin{
-			builtin.In("addr", "AW"), builtin.In("re", "1"),
+			builtin.Clock("clk"), builtin.In("addr", "AW"), builtin.In("re", "1"),
 			builtin.InEdge("wd", "DW"), builtin.InEdge("we", "1"),
 			builtin.Out("rd", "DW"),
 		},

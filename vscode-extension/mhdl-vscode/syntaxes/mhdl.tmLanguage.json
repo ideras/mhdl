@@ -74,6 +74,18 @@
     "keywords": {
       "patterns": [
         {
+          "comment": "in clock clk; declares the clock; 'clock' is a word only between 'in' and a name",
+          "match": "\\b(in)\\s+(clock)(?=\\s+[A-Za-z_])",
+          "captures": {
+            "1": {
+              "name": "storage.type.port.mhdl"
+            },
+            "2": {
+              "name": "storage.modifier.clock.mhdl"
+            }
+          }
+        },
+        {
           "name": "keyword.control.mhdl",
           "match": "\\b(for|if|else|select)\\b"
         },

@@ -21,6 +21,7 @@ import (
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/stdlib"
+	"github.com/ideras/mhdl/wave"
 )
 
 // DefaultMaxCycles is the cycle ceiling of a run test without maxCycles.
@@ -36,6 +37,8 @@ type File struct {
 	Vectors         []Vector                   `json:"vectors"`
 	MaxCycles       int                        `json:"maxCycles"`
 	AllowCycleLimit bool                       `json:"allowCycleLimit"`
+	PeriodText      string                     `json:"period"` // the length of a cycle, "10ns"
+	Drive           map[string]json.RawMessage `json:"drive"`  // a run test: the waveform of each input
 	Init            map[string]json.RawMessage `json:"init"`
 	Load            map[string]string          `json:"load"`
 	Expect          *Expect                    `json:"expect"`
@@ -43,6 +46,16 @@ type File struct {
 	Dir      string     `json:"-"` // the spec's directory
 	Includes []string   `json:"-"` // the -I directories
 	Std      stdlib.Dir `json:"-"` // where "std/NAME.hdl" in "files" is found
+
+	period wave.Time
+}
+
+// Period returns the length of a cycle: the spec's "period", or 10 ns.
+func (f *File) Period() wave.Time {
+	if f.period == 0 {
+		return wave.DefaultPeriod
+	}
+	return f.period
 }
 
 // Options configure Run.
@@ -118,6 +131,16 @@ func Load(path string, includes []string, std stdlib.Dir) (*File, error) {
 		return nil, fmt.Errorf("%s: no \"kind\": use \"chip\" or \"run\"", path)
 	default:
 		return nil, fmt.Errorf("%s: unknown kind %q: use \"chip\" or \"run\"", path, f.Kind)
+	}
+	if f.PeriodText != "" {
+		t, err := wave.ParsePeriod(f.PeriodText)
+		if err != nil {
+			return nil, fmt.Errorf("%s: \"period\": %v", path, err)
+		}
+		f.period = t
+	}
+	if f.Kind == "chip" && f.Drive != nil {
+		return nil, fmt.Errorf("%s: \"drive\" is for run tests; a chip test sets its inputs in the vectors", path)
 	}
 	for _, p := range f.Files {
 		if _, _, err := f.Design(p); err != nil {
@@ -288,6 +311,7 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 		inputs[nl.Signals[i].Name] = i
 	}
 	var cases []Case
+	clock, hasClock := nl.ClockName()
 	for vi, v := range f.Vectors {
 		name := v.Name
 		if name == "" {
@@ -295,6 +319,9 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 		}
 		for _, k := range sortedKeys(v.Set) {
 			i, ok := inputs[strings.TrimPrefix(k, "top.")]
+			if hasClock && strings.TrimPrefix(k, "top.") == clock {
+				return nil, specErr("vector %q sets '%s', the clock of %s: \"tick\" advances it", name, k, nl.Top)
+			}
 			if !ok {
 				return nil, specErr("vector %q sets '%s', which is not an input of %s", name, k, nl.Top)
 			}
@@ -334,7 +361,11 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	if max == 0 {
 		max = DefaultMaxCycles
 	}
-	r := s.Run(sim.RunOptions{MaxCycles: max, HaltOnLoop: true,
+	inputs, err := driven(f, s, max)
+	if err != nil {
+		return nil, err
+	}
+	r := s.Run(sim.RunOptions{MaxCycles: max, Inputs: inputs, HaltOnLoop: true,
 		Sample: func(int) { opt.sample() }, Edge: func(int) { opt.edge() }})
 	if r.Stop == sim.Faulted {
 		return nil, &RuntimeError{s.Fault().Error()}
@@ -358,9 +389,71 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 		c.OK = false
 		c.Message = fmt.Sprintf("the run did not stop within %d cycles", max)
 	} else {
-		c.Message = fmt.Sprintf("stopped after %d cycles", r.Cycles)
+		c.Message = fmt.Sprintf("stopped after %d cycles (%s)", r.Cycles, f.Period().Of(r.Cycles).Text())
 	}
 	return []Case{c}, nil
+}
+
+// driven reads "drive": the waveform of each input, with its changes in the
+// order they are written.
+func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
+	nl := s.Netlist()
+	inputs := map[string]int{}
+	for _, i := range nl.Inputs {
+		inputs[nl.Signals[i].Name] = i
+	}
+	clock, hasClock := nl.ClockName()
+	var out []sim.Input
+	for _, name := range sortedKeys(f.Drive) {
+		short := strings.TrimPrefix(name, "top.")
+		i, ok := inputs[short]
+		switch {
+		case hasClock && short == clock:
+			return nil, specErr("drive '%s': '%s' is the clock of %s; the tool drives it, and \"period\" sets the length of a cycle", name, name, nl.Top)
+		case !ok:
+			return nil, specErr("drive '%s': '%s' is not an input of %s", name, name, nl.Top)
+		}
+		points, err := orderedPoints(f.Drive[name])
+		if err != nil {
+			return nil, specErr("drive '%s': %v", name, err)
+		}
+		if len(points) == 0 {
+			return nil, specErr("drive '%s' has no changes: give it at least one, such as {\"0\": 1}", name)
+		}
+		w, err := wave.New(points, f.Period(), nl.Signals[i].Width)
+		if err != nil {
+			return nil, specErr("drive '%s': %v", name, err)
+		}
+		if w.Last() >= max {
+			return nil, specErr("drive '%s': '%s' is cycle %d, but the run stops at its ceiling of %d cycles (\"maxCycles\")",
+				name, points[len(points)-1].Key, w.Last(), max)
+		}
+		out = append(out, sim.Input{Op: elab.Operand{Sig: i, Width: nl.Signals[i].Width}, Wave: w})
+	}
+	return out, nil
+}
+
+// orderedPoints reads a waveform object, {"0ns": 1, "10ns": 0}, keeping its
+// keys in the order they are written, since that order is checked.
+func orderedPoints(raw json.RawMessage) ([]wave.Point, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("give an object of times and values, such as {\"0ns\": 1, \"10ns\": 0}")
+	}
+	var points []wave.Point
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key := t.(string)
+		var v Value
+		if err := dec.Decode(&v); err != nil {
+			return nil, fmt.Errorf("at '%s': %v", key, err)
+		}
+		points = append(points, wave.Point{Key: key, Value: v.V})
+	}
+	return points, nil
 }
 
 func merge(c *Case, other Case) {
@@ -380,6 +473,9 @@ func compareSignals(s *sim.Sim, name string, expect map[string]Value) (Case, err
 		op, ok := nl.Lookup(k)
 		if !ok {
 			return c, specErr("%q expects '%s', which %s does not have", name, k, nl.Top)
+		}
+		if s.IsClock(sim.Watch{Op: op}) {
+			return c, specErr("%q expects '%s', the clock, which has no value during a cycle", name, k)
 		}
 		want := expect[k].V
 		if !builtin.Fits(want, op.Width) {

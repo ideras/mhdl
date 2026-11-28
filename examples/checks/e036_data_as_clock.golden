@@ -1,0 +1,4 @@
+examples/checks/e036_data_as_clock.hdl:10:25: error[E036]: 'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>
+   10 |         Reg<8> r(clk <- tick, d <- d, we <- true, q -> q);
+      |                         ^^^^
+  help: connect the clock of chip SlowRegister: 'clk <- clk'

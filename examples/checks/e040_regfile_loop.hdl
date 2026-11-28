@@ -4,9 +4,10 @@
 // sequential chip is fine") would have missed it.
 //   mhdl check examples/checks/e040_regfile_loop.hdl
 chip RegFileLoop {
-    out y[32];
+    in clock clk;
+    out      y[32];
     impl {
-        RegFile<32, 32> rf(ra1 <- y[4..0], ra2 <- 5'd0, wa <- 5'd0, wd <- '0, we <- false,
+        RegFile<32, 32> rf(clk <- clk, ra1 <- y[4..0], ra2 <- 5'd0, wa <- 5'd0, wd <- '0, we <- false,
                            rd1 -> y, rd2 -> _);
     }
 }

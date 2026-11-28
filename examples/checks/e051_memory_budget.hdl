@@ -2,9 +2,10 @@
 // The parameters are valid, but building this RAM would exhaust the machine.
 //   mhdl check examples/checks/e051_memory_budget.hdl --lib core
 chip HugeMemory {
-    in  addr[40];
-    out y[32];
+    in clock clk;
+    in       addr[40];
+    out      y[32];
     impl {
-        RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
+        RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(clk <- clk, addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
     }
 }

@@ -79,16 +79,16 @@ func TestRippleAdder(t *testing.T) {
 }
 
 const counter = `
-chip Counter<N = 4> { in en; out count[N]; impl {
+chip Counter<N = 4> { in clock clk; in en; out count[N]; impl {
 	const ONE = 1;
-	Reg<N> r(d <- next, we <- en, q -> count);
+	Reg<N> r(clk <- clk, d <- next, we <- en, q -> count);
 	Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
 } }
-chip CountTo<N = 8, LIMIT = 10> { out count[N]; impl {
+chip CountTo<N = 8, LIMIT = 10> { in clock clk; out count[N]; impl {
 	${LIMIT:N} -> limit;
 	Eq<N> atLimit(a <- count, b <- limit, y -> done);
 	Not stop(x <- done, y -> en);
-	Counter<N> c(en <- en, count -> count);
+	Counter<N> c(clk <- clk, en <- en, count -> count);
 } }`
 
 func TestCounterAndFixedPoint(t *testing.T) {
@@ -211,8 +211,8 @@ func TestFormat(t *testing.T) {
 // A memory over the storage budget is E051 when the chips are built, which
 // mhdl check does too.
 func TestStorageBudget(t *testing.T) {
-	src := `chip Huge { in addr[40]; out y[32]; impl {
-		RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
+	src := `chip Huge { in clock clk; in addr[40]; out y[32]; impl {
+		RAM<AW = 40, DW = 32, DEPTH = 1 << 40> big(clk <- clk, addr <- addr, re <- true, wd <- '0, we <- false, rd -> y);
 	} }`
 	f, _ := parser.ParseFile(source.NewFile("t.hdl", []byte(src)))
 	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
@@ -225,9 +225,9 @@ func TestStorageBudget(t *testing.T) {
 		t.Errorf("diagnostics: %v", diags)
 	}
 	// Two memories that fit alone but not together.
-	src = `chip Two { in a[22]; out x[8], y[8]; impl {
-		RAM<AW = 22, DW = 8, DEPTH = 1 << 22> m1(addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
-		RAM<AW = 22, DW = 8, DEPTH = 1>       m2(addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
+	src = `chip Two { in clock clk; in a[22]; out x[8], y[8]; impl {
+		RAM<AW = 22, DW = 8, DEPTH = 1 << 22> m1(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> x);
+		RAM<AW = 22, DW = 8, DEPTH = 1>       m2(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> y);
 	} }`
 	f, _ = parser.ParseFile(source.NewFile("t.hdl", []byte(src)))
 	d = elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})

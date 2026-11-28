@@ -13,6 +13,7 @@ import (
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/trace"
+	"github.com/ideras/mhdl/wave"
 )
 
 // watchFlag is one entry of --watch: a path or pattern, and a view.
@@ -63,11 +64,31 @@ func (s *session) watchedColumns(sm *sim.Sim) []column {
 			s.diags = append(s.diags, d)
 			continue
 		}
+		clocks := 0
 		for _, w := range ws {
 			cols = append(cols, newColumn(w, s.view(wf.view)))
+			if sm.IsClock(w) {
+				clocks++
+			}
+		}
+		if clocks == len(ws) && s.opts.trace == "" {
+			s.diags = append(s.diags, diag.Warningf("W002", source.Span{}, "--watch '%s' is the clock, which has no value during a cycle", wf.path).
+				WithHelp("the cycle column counts the clock's edges, and a trace (--trace FILE) draws it"))
 		}
 	}
 	return cols
+}
+
+// withoutClock leaves the clock out of a table: it has no value during a
+// cycle. Traces draw it.
+func withoutClock(sm *sim.Sim, cols []column) []column {
+	var out []column
+	for _, c := range cols {
+		if !sm.IsClock(c.w) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // dedup keeps the first column of each name.
@@ -159,7 +180,7 @@ func (c change) String() string {
 
 // openTrace starts --trace: the default columns (or, with --trace-all,
 // every signal and pin), then the watches.
-func (s *session) openTrace(sm *sim.Sim, watched []column) (*trace.Recorder, func() error, error) {
+func (s *session) openTrace(sm *sim.Sim, watched []column, period wave.Time) (*trace.Recorder, func() error, error) {
 	var ws []sim.Watch
 	if s.opts.traceAll {
 		ws = sm.Everything()
@@ -175,7 +196,7 @@ func (s *session) openTrace(sm *sim.Sim, watched []column) (*trace.Recorder, fun
 	if err != nil {
 		return nil, nil, fmt.Errorf("--trace: cannot write '%s': %v", s.opts.trace, unwrapPath(err))
 	}
-	rec := trace.NewRecorder(f, sm, ws)
+	rec := trace.NewRecorder(f, sm, ws, period)
 	return rec, func() error {
 		err := rec.Close()
 		if cerr := f.Close(); err == nil {
@@ -193,6 +214,8 @@ type runJSON struct {
 	OK       bool              `json:"ok"`
 	Stop     string            `json:"stop,omitempty"` // settled, fixed-point, until, cycle-limit, timeout, fault
 	Cycles   int               `json:"cycles"`
+	Period   string            `json:"period,omitempty"` // the length of a cycle: "10ns"
+	Time     string            `json:"time,omitempty"`   // the time the cycles take: "120ns"
 	Error    string            `json:"error,omitempty"`
 	Errors   []diag.Record     `json:"errors"`
 	Warnings []diag.Record     `json:"warnings"`

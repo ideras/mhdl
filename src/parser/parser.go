@@ -252,9 +252,39 @@ func (p *parser) port() *ast.Port {
 		dir = ast.Output
 	}
 	p.next()
+	// "in clock clk;": 'clock' is a word only between 'in' and a name, so
+	// "in clock;" still declares an input called clock.
+	if dir == ast.Input && p.tok.Kind == lexer.Ident && p.tok.Text == "clock" && p.peek(1).Kind == lexer.Ident {
+		return p.clockPort(start)
+	}
 	decls := p.decls("a port name", false)
+	if t := p.tok; dir == ast.Output && t.Kind == lexer.Ident && len(decls) > 0 && decls[len(decls)-1].Name.Name == "clock" {
+		p.fail(p.errAt(p.afterPrev(), "expected %s after the port list", lexer.Semi).
+			WithHelp("a clock is an input: in clock %s;", t.Text))
+	}
 	end := p.expect(lexer.Semi, "after the port list")
 	return &ast.Port{At: start.To(end.Span), Dir: dir, Decls: decls}
+}
+
+// clockPort parses the rest of "in clock NAME;", the chip's clock: one name,
+// 1 bit, on a line of its own.
+func (p *parser) clockPort(start source.Span) *ast.Port {
+	p.next()
+	name := p.ident("the name of the clock")
+	switch p.tok.Kind {
+	case lexer.LBrack:
+		p.fail(p.errHere("the clock is 1 bit, so it has no width").
+			WithHelp("write 'in clock %s;'", name.Name))
+	case lexer.Comma:
+		other := "rst"
+		if t := p.peek(1); t.Kind == lexer.Ident {
+			other = t.Text
+		}
+		p.fail(p.errHere("the clock goes on a line of its own").
+			WithHelp("write 'in clock %s;' and the other inputs on another line, as in 'in %s;'", name.Name, other))
+	}
+	end := p.expect(lexer.Semi, fmt.Sprintf("after 'in clock %s'", name.Name))
+	return &ast.Port{At: start.To(end.Span), Dir: ast.Input, Clock: true, Decls: []*ast.Decl{{At: name.At, Name: name}}}
 }
 
 func (p *parser) decls(what string, wire bool) []*ast.Decl {

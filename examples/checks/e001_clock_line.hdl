@@ -1,0 +1,11 @@
+// expect: E001  the clock goes on a line of its own
+// A chip's clock is declared alone, "in clock clk;", and the other inputs on
+// another line.
+//   mhdl check examples/checks/e001_clock_line.hdl
+chip ClockLine {
+    in clock clk, rst;
+    out      q;
+    impl {
+        DFF f(clk <- clk, d <- rst, q -> q);
+    }
+}

@@ -8,7 +8,7 @@ Each built-in chip becomes a plain Go type that implements a few small interface
 
 - **Four interfaces.** `Component` evaluates the chip. `Clocked` updates its state at the clock edge. `Memory` lets the tool read its cells. `Loadable` lets the tool write them too.
 - **Import and export are generic.** They are functions over `Memory` and `Loadable`, not methods on each chip. The register file, the memories and even the PC register can be loaded from and dumped to every file format without extra code.
-- **Pins carry timing.** Each input is marked as either read by `Eval` or only sampled at the clock edge. This makes evaluation order and loop detection exact for `RegFile` and `DataMem`, which the draft cannot order correctly (see *Pin timing*).
+- **Pins carry timing.** Each input is marked as either read by `Eval` or only sampled at the clock edge. This makes evaluation order and loop detection exact for `RegFile` and `DataMem`, which the draft cannot order correctly (see *Pin timing*). A chip with state also declares a clock pin, which the design connects and the Go code never sees (see *The clock pin*).
 - **MIPS is a library.** `core` holds the generic chips. `mips` configures them as `InstrMem`, `DataMem`, `RegFile` and `ALU`, and adds register names and a disassembler. The chip names students use stay the same.
 - **One conformance suite** checks every registered chip against the interface contracts, so adding a chip is low-risk.
 
@@ -50,7 +50,8 @@ package builtin
 // Component is implemented by every built-in chip.
 //
 // Eval computes the outputs for the current cycle. in and out follow the
-// spec's pin order, with inputs and outputs counted separately. Inputs arrive
+// spec's pin order, with inputs and outputs counted separately and the clock
+// pin left out. Inputs arrive
 // masked to their pin widths, and outputs are masked on the way out, so Eval
 // never masks. Eval may read only inputs that are not AtEdge, must write every
 // output, and must not change state.
@@ -59,9 +60,10 @@ type Component interface {
 }
 
 // Clocked is implemented by chips whose state changes at the clock edge.
+// Such a chip declares a clock pin (builtin.Clock), and only such a chip does.
 //
-// Tick receives every input, already settled, and updates only the chip's own
-// state. It has no outputs to write, so no tick can see another tick's effect
+// Tick receives every input but the clock, already settled, and updates only
+// the chip's own state. It has no outputs to write, so no tick can see another tick's effect
 // and their order never matters. It reports whether any state changed, which
 // is how the simulator detects the end-of-program fixed point.
 type Clocked interface {
@@ -132,10 +134,12 @@ type Pin struct {
 	Dir    Dir
 	Width  string // "N", "clog2(NREGS)", "1 << K"
 	AtEdge bool   // input read only by Tick, never by Eval
+	Clock  bool   // the chip's clock: an input of 1 bit, left out of Eval and Tick
 }
 
 func In(name, width string) Pin     { return Pin{Name: name, Dir: DirIn, Width: width} }
 func InEdge(name, width string) Pin { return Pin{Name: name, Dir: DirIn, Width: width, AtEdge: true} }
+func Clock(name string) Pin         { return Pin{Name: name, Dir: DirIn, Width: "1", Clock: true} }
 func Out(name, width string) Pin    { return Pin{Name: name, Dir: DirOut, Width: width} }
 
 type Param struct {
@@ -179,6 +183,7 @@ $ mhdl chips RegFile
 RegFile<N = 32, NREGS = 32>                        library mips
   two combinational read ports, one write port at the edge; $zero is hardwired
   where 1 <= N <= 64, 2 <= NREGS <= 1024
+  in   clock clk
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
@@ -197,6 +202,10 @@ The draft sorts "combinational chips" and allows any loop that passes through a 
 Marking each input as `AtEdge` or not makes the rule exact. The scheduler draws a dependency edge only into inputs that `Eval` reads. `rf.wd` is `AtEdge`, so the first loop disappears. `rf.ra1` is not, so the second loop is E040. `Reg` and `DFF` have only `AtEdge` inputs. Together these give the old rule, "a loop must pass through a register", applied pin by pin.
 
 The scheduler places a component once per cycle, after all of its combinational inputs. A future chip whose outputs had independent combinational paths would have to be split into two specs. None of the planned chips needs that.
+
+### The clock pin
+
+A chip with state declares a clock pin, `builtin.Clock("clk")`, first in its pins. The design connects it, `clk <- clk`, so the clock shows in the design as in a schematic, and the elaborator checks the wiring: only the chip's clock drives a clock pin, and the clock drives nothing else (E036). Then it leaves the clock out of the netlist. There is one clock, and `Tick` is its rising edge, so no chip reads the clock during a cycle: `Eval` and `Tick` never receive it, and their input indexes count the other inputs only. Adding the clock pin changed no chip's Go code, only its pin list.
 
 ## Storage in one line: `state.Array`
 
@@ -298,14 +307,15 @@ var Mux = &builtin.Spec{
 }
 ```
 
-**A register: `Clocked` and a one-cell `Memory`.** Both inputs are `AtEdge`, so `Reg` has no combinational inputs. The scheduler runs it first, and any loop through it is legal. Because it is a memory, `--set top.pcReg=0x00400100` and test checks on `top.pcReg` work.
+**A register: `Clocked` and a one-cell `Memory`.** Its clock pin comes first and is left out of `in`, and both other inputs are `AtEdge`, so `Reg` has no combinational inputs. The scheduler runs it first, and any loop through it is legal. Because it is a memory, `--set top.pcReg=0x00400100` and test checks on `top.pcReg` work.
 
 ```go
 var Reg = &builtin.Spec{
 	Name:   "Reg",
 	Doc:    "loads d at the edge when we is 1; starts at INIT",
 	Params: []builtin.Param{builtin.P("N", 32), builtin.P("INIT", 0)},
-	Pins:   []builtin.Pin{builtin.InEdge("d", "N"), builtin.InEdge("we", "1"), builtin.Out("q", "N")},
+	Pins: []builtin.Pin{builtin.Clock("clk"), builtin.InEdge("d", "N"), builtin.InEdge("we", "1"),
+		builtin.Out("q", "N")},
 	Validate: func(p builtin.Params) error {
 		if !builtin.Fits(p.U64("INIT"), p.Int("N")) {
 			return fmt.Errorf("INIT does not fit in %d bits", p.Int("N"))
@@ -327,7 +337,7 @@ func newReg(p builtin.Params, env builtin.Env) (builtin.Component, error) {
 
 func (r *reg) Eval(_, out []uint64) { out[0] = r.Read(0) }
 
-func (r *reg) Tick(in []uint64) bool {
+func (r *reg) Tick(in []uint64) bool { // in: d, we; the clock is not passed
 	if in[1] == 0 { // we
 		return false
 	}
@@ -345,7 +355,7 @@ type RegFileOptions struct {
 	Names  []string // cell names for dumps and tests
 }
 
-// Pin order. Inputs: ra1, ra2, wa, wd, we. Outputs: rd1, rd2.
+// Pin order. Inputs, after the clock: ra1, ra2, wa, wd, we. Outputs: rd1, rd2.
 const (
 	rfRA1 = iota
 	rfRA2
@@ -397,7 +407,7 @@ var RegFile = &builtin.Spec{
 	Doc:    "two combinational read ports, one write port at the edge; $zero is hardwired",
 	Params: []builtin.Param{builtin.P("N", 32), builtin.P("NREGS", 32).Range(2, 1024)},
 	Pins: []builtin.Pin{
-		builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
+		builtin.Clock("clk"), builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
 		builtin.InEdge("wa", "clog2(NREGS)"), builtin.InEdge("wd", "N"), builtin.InEdge("we", "1"),
 		builtin.Out("rd1", "N"), builtin.Out("rd2", "N"),
 	},
@@ -413,12 +423,12 @@ var RegNames = []string{"$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3"
 	"$t8", "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"}
 ```
 
-**ROM and RAM.** These are the same storage with and without `Tick`. `InstrMem` is a ROM preset whose pin is named `instr` instead of `rd`. The implementation reads pins by position, so the name does not matter to it.
+**ROM and RAM.** These are the same storage with and without `Tick`, so a `RAM` has a clock pin and a `ROM` has none. `InstrMem` is a ROM preset whose pin is named `instr` instead of `rd`. The implementation reads pins by position, so the name does not matter to it.
 
 ```go
 // lib/core
 type rom struct{ *state.Array } // in: addr              out: rd
-type ram struct{ *state.Array } // in: addr, re, wd, we  out: rd   (wd and we are AtEdge)
+type ram struct{ *state.Array } // in: addr, re, wd, we  out: rd   (after clk; wd and we are AtEdge)
 
 func (m *rom) Eval(in, out []uint64) { out[0] = m.ReadAddr(in[0]) }
 
@@ -451,7 +461,7 @@ var InstrMem = &builtin.Spec{
 
 **Adding a chip** takes three steps:
 
-1. Write a type with `Eval`, and add `Tick` if its state changes at the edge.
+1. Write a type with `Eval`, and add `Tick` if its state changes at the edge; such a chip also declares `builtin.Clock("clk")`.
 2. Embed `*state.Array` if it holds data.
 3. Add its `Spec` to a library.
 
@@ -622,7 +632,7 @@ Keys are resolved by `Layout.Lookup`: a cell name first, then a number read as a
 func TestLibraries(t *testing.T) { testkit.Check(t, core.Library, mips.Library) }
 ```
 
-1. The spec is well formed: pin names are unique, width expressions parse and use only declared parameters, and default widths are between 1 and 64.
+1. The spec is well formed: pin names are unique, width expressions parse and use only declared parameters, default widths are between 1 and 64, and there is at most one clock pin, an input of 1 bit. A chip has a clock pin exactly when it is `Clocked`.
 2. `Eval` writes every output (the output buffer is poisoned first).
 3. `Eval` ignores `AtEdge` inputs: randomizing them leaves the outputs unchanged. This is what keeps the scheduler honest.
 4. `Eval` changes no state (`Peek` before and after).
@@ -657,3 +667,4 @@ These changes are now part of the language spec.
 - Each chip has at most one memory. A chip with two arrays, such as a cache with tags and data, would need a later extension.
 - A chip decides which of its accesses `--strict` checks, by whether it reads at all: `RAM` and `DataMem` read only while `re` is 1.
 - Memories are named only by their path. A `Layout` has no role, and there are no shortcuts such as `--rom`.
+- A chip with state declares its clock pin, and `Eval` and `Tick` never receive it: the design shows the clock, and the Go code of a chip does not need it.

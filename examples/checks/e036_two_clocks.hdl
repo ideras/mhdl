@@ -1,0 +1,12 @@
+// expect: E036  chip TwoClocks has two clocks, 'fast' and 'slow'
+// A design runs on one clock.
+//   mhdl check examples/checks/e036_two_clocks.hdl --lib core
+chip TwoClocks {
+    in clock fast;
+    in clock slow;
+    in       d;
+    out      q;
+    impl {
+        DFF f(clk <- fast, d <- d, q -> q);
+    }
+}

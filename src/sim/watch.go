@@ -36,6 +36,13 @@ func (s *Sim) Value(w Watch) uint64 {
 	return s.Get(w.Op)
 }
 
+// IsClock reports whether a watch shows the clock: the top chip's, a clock
+// port inside, or a clock pin. The clock has no value during a cycle, so
+// tables leave it out, and traces draw it.
+func (s *Sim) IsClock(w Watch) bool {
+	return w.Mem == nil && w.Op.Sig >= 0 && s.nl.Signals[w.Op.Sig].Clock
+}
+
 // SignalWatch returns the watch of a whole signal.
 func (s *Sim) SignalWatch(sig int) Watch {
 	return Watch{Path: s.nl.Signals[sig].Path, Width: s.nl.Signals[sig].Width,
@@ -60,9 +67,12 @@ func (s *Sim) builtinPins() []pin {
 		in, out := 0, 0
 		for _, p := range n.Spec.Pins {
 			var op elab.Operand
-			if p.Dir == builtin.DirIn {
+			switch {
+			case p.Clock:
+				op = n.Clock
+			case p.Dir == builtin.DirIn:
 				op, in = n.Inputs[in], in+1
-			} else {
+			default:
 				op, out = n.Outputs[out], out+1
 			}
 			s.pins = append(s.pins, pin{path: n.Path + "." + p.Name, op: op,

@@ -1,0 +1,14 @@
+{
+  "kind": "run",
+  "top": "Counter<8>",
+  "files": ["counter.hdl"],
+  "lib": ["core"],
+  "period": "10ns",
+  "drive": {
+    "en": { "0ns": 1, "50ns": 0, "80ns": 1, "100ns": 0 }
+  },
+  "expect": {
+    "state":   { "top.r": 7 },
+    "signals": { "top.count": 7 }
+  }
+}

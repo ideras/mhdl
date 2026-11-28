@@ -1,0 +1,12 @@
+// expect: E036  'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>
+// A clock pin takes only the chip's clock. To make a register change less
+// often, keep the clock and use the slow signal as the enable: we <- tick.
+//   mhdl check examples/checks/e036_data_as_clock.hdl --lib core
+chip SlowRegister {
+    in clock clk;
+    in       tick, d[8];
+    out      q[8];
+    impl {
+        Reg<8> r(clk <- tick, d <- d, we <- true, q -> q);
+    }
+}
