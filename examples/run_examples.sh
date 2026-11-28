@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Runs every example and compares the exit code, and for diagnostics the
 # error or warning code, with what the language spec requires. Run it from
-# the repository root once mhdl is built:
+# the repository root, where `make examples` builds the programs and runs it:
 #
-#   MHDL=./mhdl examples/run_examples.sh
+#   make examples
+#   MHDL=build/mhdl DISASM=build/mips-disasm examples/run_examples.sh
+#
+# Single quotes keep $gp, $t0, $zero and the other MIPS register names away
+# from the shell, so SC2016 (no expansion inside single quotes) is intended.
+# shellcheck disable=SC2016
 set -u
-MHDL=${MHDL:-mhdl}
+MHDL=${MHDL:-build/mhdl}
 pass=0
 fail=0
 TMP=$(mktemp -d)
@@ -67,8 +72,12 @@ vcd() {
 
 C=examples/core
 M=examples/mips
-CPU="$M/cpu/cpu.hdl std/mips.hdl"
+CPU=("$M/cpu/cpu.hdl" std/mips.hdl)
 SEG=$C/sevenseg
+
+echo "== help and version"
+shows 0 'Commands:'                   -- help
+shows 0 'mhdl '                       -- version
 
 echo "== core"
 expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
@@ -87,19 +96,19 @@ for spec in control/control alu/alu regfile/regfile cpu/sum cpu/aluops cpu/array
     expect 0  -- test --spec $M/$spec.json
 done
 P=$M/cpu/programs
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --load top.rf=$P/regs.hex --dump top.rf
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.rf=$P/regs.hex --dump top.rf
 # the same preset on the command line; the quotes keep $gp and [ ] from the shell
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
                      --set 'top.rf.r[$gp]=0x10010000' --dump top.dmem@0x10010000:6
-expect 4      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
+expect 4      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
 # --strict checks only the accesses the circuit asks for: with $gp preset, every
 # lw and sw is inside DataMem, and the ALU results that reach dmem.addr on other
 # instructions do not count (re is 0) ...
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
                      --set 'top.rf.r[$gp]=0x10010000' --strict
 # ... but without the preset, the first lw reads address 0: a runtime error
-expect 3      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
-expect 2 E010 -- check $CPU --lib core
+expect 3      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
+expect 2 E010 -- check "${CPU[@]}" --lib core
 
 echo "== the std folder"
 # From another directory, std/mips.hdl is the file of the std folder next to
@@ -107,11 +116,11 @@ echo "== the std folder"
 ROOT=$PWD
 SAVED=$MHDL
 MHDL=$(realpath "$(command -v "$MHDL")")
-pushd "$TMP" >/dev/null
+pushd "$TMP" >/dev/null || exit 1
 expect 0      -- check "$ROOT/$M/cpu/cpu.hdl" std/mips.hdl
 expect 0      -- test --spec "$ROOT/$M/cpu/sum.json"
 expect 4      -- check "$ROOT/$M/cpu/cpu.hdl" std/mips.hdl --no-std
-popd >/dev/null
+popd >/dev/null || exit 1
 MHDL=$SAVED
 
 echo "== mhdl chips"
@@ -125,15 +134,15 @@ shows 0 'RippleAdder<N = 32>'         -- chips $C/adders/adders.hdl
 
 echo "== observing a run"
 # --watch adds signals, pins and cells, with views; a path that matches nothing is W002
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --table --watch 'aluY:signed,top.alu.*,top.rf.r[$t*]'
-expect 0 W002 -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --watch top.alu.carry
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --changes
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --json --changes
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --table --watch 'aluY:signed,top.alu.*,top.rf.r[$t*]'
+expect 0 W002 -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --watch top.alu.carry
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --changes
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --json --changes
 # traces for GTKWave: the default one with every register, everything, and a test's run
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
                      --set 'top.rf.r[$gp]=0x10010000' --trace "$TMP/arraysum.vcd" --watch top.rf
 vcd "$TMP/arraysum.vcd"
-expect 0      -- run $CPU --top Cpu --load top.imem=$P/aluops.hex --trace "$TMP/all.vcd" --trace-all
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --trace "$TMP/all.vcd" --trace-all
 vcd "$TMP/all.vcd"
 expect 0      -- test --spec $M/cpu/sum.json --trace "$TMP/sum.vcd" --watch 'top.rf.r[$v0]'
 vcd "$TMP/sum.vcd"
@@ -141,21 +150,21 @@ expect 0      -- test --spec $M/regfile/regfile.json --trace "$TMP/regfile.vcd" 
 vcd "$TMP/regfile.vcd"
 
 # --view: a program prints the values of a column or a dump; mips-disasm is
-# the reference MIPS disassembler (go build -o mips-disasm ./cmd/mips-disasm)
-DISASM=${DISASM:-./mips-disasm}
+# the reference MIPS disassembler (make builds it in build/)
+DISASM=${DISASM:-build/mips-disasm}
 if [[ -x $DISASM ]]; then
-    shows 0 'beq  $t0, $zero, 5'          -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
-                                              --set 'top.rf.r[$gp]=0x10010000' --view asm=$DISASM --watch inst:asm --table
-    shows 0 '0x1000fffa  beq  $zero, $zero, 0x0040000c' -- run $CPU --top Cpu --load top.imem=$P/arraysum.hex \
-                                              --view asm=$DISASM --cycles 0 --dump top.imem:asm@0x00400000:11
-    shows 4 'unknown view' -- run $CPU --top Cpu --load top.imem=$P/sum.hex --watch inst:asm
+    shows 0 'beq  $t0, $zero, 5'          -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                                              --set 'top.rf.r[$gp]=0x10010000' --view asm="$DISASM" --watch inst:asm --table
+    shows 0 '0x1000fffa  beq  $zero, $zero, 0x0040000c' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex \
+                                              --view asm="$DISASM" --cycles 0 --dump top.imem:asm@0x00400000:11
+    shows 4 'unknown view' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --watch inst:asm
 else
-    echo "SKIP  --view asm=$DISASM (build it with: go build -o mips-disasm ./cmd/mips-disasm)"
+    echo "SKIP  --view asm=$DISASM (build it with: make)"
 fi
 
 echo "== checks"
 # Each file runs the command it documents ("//   mhdl check FILE --allow Nand"),
-# or "check FILE"; cmd/mhdl's TestGolden compares the full text of each.
+# or "check FILE"; src/cmd/mhdl's TestGolden compares the full text of each.
 for f in examples/checks/*.hdl; do
     want=$(sed -n 's|^// expect: \([A-Za-z0-9]*\).*|\1|p' "$f" | head -1)
     read -r -a cmd <<< "$(sed -n 's|^//   mhdl \(.*\)|\1|p' "$f" | head -1)"
@@ -169,13 +178,13 @@ done
 expect 0      -- run examples/checks/ok_regfile_feedback.hdl --top RegFeedback --until 'top.t0==4'
 
 echo "== hiding warnings"
-WARN="examples/checks/w003_shadow.hdl examples/checks/w001_unused_wire.hdl"
-expect 0 W003   -- check $WARN
-expect 0 W001   -- check $WARN
-expect 0 '!W003' -- check $WARN -Wno-W003
-expect 0 W001   -- check $WARN -Wno-W003
-expect 0 '!W001' -- check $WARN -Wnone
-expect 0 '!W003' -- check $WARN -Wnone
+WARN=(examples/checks/w003_shadow.hdl examples/checks/w001_unused_wire.hdl)
+expect 0 W003   -- check "${WARN[@]}"
+expect 0 W001   -- check "${WARN[@]}"
+expect 0 '!W003' -- check "${WARN[@]}" -Wno-W003
+expect 0 W001   -- check "${WARN[@]}" -Wno-W003
+expect 0 '!W001' -- check "${WARN[@]}" -Wnone
+expect 0 '!W003' -- check "${WARN[@]}" -Wnone
 
 echo "== $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

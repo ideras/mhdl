@@ -1,12 +1,12 @@
 # MHDL examples
 
-These circuits exercise the `core` and `mips` libraries of the language spec, and double as the acceptance tests of the implementation. Each example has a folder with its `.hdl` files, its test specs and its data. Each `.hdl` file starts with the command that runs it, and each test spec lists its own design files (`files`). The MIPS examples use the reference chips of the std folder, `std/mips.hdl`, at the root of the repository. `run_examples.sh` runs everything and checks the exit codes, the diagnostic codes and some of the text:
+These circuits exercise the `core` and `mips` libraries of the language spec, and double as the acceptance tests of the implementation. Each example has a folder with its `.hdl` files, its test specs and its data. Each `.hdl` file starts with the command that runs it, and each test spec lists its own design files (`files`). The MIPS examples use the reference chips of the std folder, `std/mips.hdl`, at the root of the repository. `run_examples.sh` runs everything and checks the exit codes, the diagnostic codes and some of the text. From the root of the repository:
 
 ```
-go build -o mhdl ./cmd/mhdl
-go build -o mips-disasm ./cmd/mips-disasm   # for the --view checks
-MHDL=./mhdl examples/run_examples.sh
+make examples      # builds build/mhdl and build/mips-disasm, then runs examples/run_examples.sh
 ```
+
+The script uses `build/mhdl` and `build/mips-disasm`; `MHDL=...` and `DISASM=...` choose other programs.
 
 The machine code in `mips/cpu/programs/*.hex` was assembled and run on a reference model of the worked-example CPU, so its encodings, branch offsets and expected registers have been checked.
 
@@ -44,7 +44,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `mhdl chips` lists the built-ins and std chips, `--lib` limits it, a name describes one chip, an unknown name suggests one | `run_examples.sh` ("mhdl chips") |
 | A `//` block above `chip` and a comment after a port line are documentation | `std/*.hdl`, through `mhdl chips MipsControl` |
 | `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `src/cmd/mips-disasm` tests |
-| Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `src/cmd/mhdl` |
+| Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `src/cmd/mhdl` (`make golden` rewrites them) |
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |

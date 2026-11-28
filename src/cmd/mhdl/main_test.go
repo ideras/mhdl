@@ -312,6 +312,12 @@ func TestUsageErrors(t *testing.T) {
 	if code, out, _ := mhdl("help"); code != 0 || !strings.Contains(out, "test [files...] --spec FILE") {
 		t.Errorf("help: exit %d", code)
 	}
+	// A test binary records no commit, so the version is "dev".
+	for _, arg := range []string{"version", "--version"} {
+		if code, out, _ := mhdl(arg); code != 0 || out != "mhdl dev\n" {
+			t.Errorf("%s: exit %d, %q; want 0 and \"mhdl dev\\n\"", arg, code, out)
+		}
+	}
 }
 
 const memories = `

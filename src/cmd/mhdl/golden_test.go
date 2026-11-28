@@ -18,7 +18,8 @@ var commandLine = regexp.MustCompile(`(?m)^//   mhdl (.+)$`)
 // TestGolden runs the command of every file in examples/checks and compares
 // what it prints on stderr, diagnostics with their source line, caret and
 // help line, with the file's .golden file. A file that prints nothing has no
-// .golden file. go test ./cmd/mhdl -run TestGolden -update rewrites them.
+// .golden file. make golden rewrites them (in src/, go test ./cmd/mhdl
+// -run TestGolden -update).
 func TestGolden(t *testing.T) {
 	t.Chdir("../../..")
 	files, _ := filepath.Glob("examples/checks/*.hdl")

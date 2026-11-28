@@ -1,7 +1,5 @@
-# Build output
-/mhdl
-/mips-disasm
-/bin/
+# Build output (make)
+/build/
 *.test
 *.out
 

@@ -485,6 +485,8 @@ RegFile<N = 32, NREGS = 32>                        library mips
 
 The `is` line describes the instance with the default parameters, where a required parameter takes its smallest value. An unknown name is exit code 4, with "did you mean" or the library that `--lib` leaves out.
 
+`mhdl help` prints every command and flag, and `mhdl version` (or `mhdl --version`) prints the version of the build. The Makefile stamps it with `git describe`: `mhdl v0.2.0-3-g1a2b3c4` (the third commit after the tag `v0.2.0`), or the commit alone while the repository has no tag. A plain `go build` gives the commit (`mhdl 1a2b3c4`). Either way, `-dirty` marks a build with uncommitted changes.
+
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
 **Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
@@ -601,7 +603,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | W002 | Watch path matches nothing | `--watch 'top.add.carry' not found` | `the pins of top.add are a, b, cin, sum and cout` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
 
-Each code has an example in `examples/checks/`, one file per code or case, whose comment names the command that shows it. Next to it, a `.golden` file holds the exact text the tool prints, caret and help line included, and a test compares the two, so the messages stay stable (`go test ./cmd/mhdl -run TestGolden -update` rewrites them after a deliberate change). A misspelled pin (E011) hides the E013 of the input pin it most likely stands for.
+Each code has an example in `examples/checks/`, one file per code or case, whose comment names the command that shows it. Next to it, a `.golden` file holds the exact text the tool prints, caret and help line included, and a test compares the two, so the messages stay stable (`make golden` rewrites them after a deliberate change). A misspelled pin (E011) hides the E013 of the input pin it most likely stands for.
 
 Warnings never change the exit code. `-Wnone` hides every warning. `-Wno-CODE` hides one code and can be repeated, for example `-Wno-W003` in a lab where students replace the built-in gates on purpose. Hidden warnings are left out of `--json` output too. The first 20 errors are shown, and checking stops early after a syntax error, since later messages would only be noise.
 

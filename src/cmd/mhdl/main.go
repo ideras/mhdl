@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ Commands:
                                 and the std chips; or the chips of the files;
                                 or describe the chip NAME
   help                          show this help
+  version                       print the version of mhdl
 
 Files named std/NAME.hdl, such as std/mips.hdl, are the reference chips of
 the std folder when there is no such file: the folder next to mhdl, or
@@ -110,6 +112,37 @@ Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 
 var libraries = map[string]*builtin.Library{"core": core.Library, "mips": mips.Library}
 
+// version is set by the Makefile, from git describe:
+// go build -ldflags '-X main.version=v0.1.0' ./cmd/mhdl.
+var version string
+
+// versionText is the version of this build: the one the Makefile set, else
+// the commit that go build recorded, else "dev".
+func versionText() string {
+	if version != "" {
+		return version
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
+	}
+	if rev == "" {
+		return "dev"
+	}
+	return rev[:min(len(rev), 7)] + dirty
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -123,6 +156,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
+		return exitOK
+	case "version", "--version":
+		fmt.Fprintf(stdout, "mhdl %s\n", versionText())
 		return exitOK
 	case "check", "run", "test", "chips":
 	default:

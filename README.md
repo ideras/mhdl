@@ -1,0 +1,109 @@
+# Mini-HDL
+
+Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
+
+```mhdl
+// Counts up by one at every clock edge while en is 1.
+chip Counter<N = 8> {
+    in  en;
+    out count[N];
+    impl {
+        const ONE = 1;
+        Reg<N> r(d <- next, we <- en, q -> count);
+        Add<N> inc(a <- count, b <- $ONE, cin <- false, sum -> next, cout -> _);
+    }
+}
+
+// Counts to LIMIT and holds.
+chip CountTo<N = 8, LIMIT = 10> {
+    out count[N];
+    impl {
+        ${LIMIT:N} -> limit;
+        Eq<N>      atLimit(a <- count, b <- limit, y -> done);
+        Not        stop(x <- done, y -> en);
+        Counter<N> c(en <- en, count -> count);
+    }
+}
+```
+
+```text
+$ mhdl run examples/core/counter/counter.hdl --top "CountTo<4, 5>" --table
+cycle   count
+0       0x0
+1       0x1
+2       0x2
+3       0x3
+4       0x4
+5       0x5
+mhdl run: stopped at a fixed point after 6 cycles
+```
+
+The worked example is a single-cycle MIPS32 CPU. Here it runs a program, with each instruction disassembled by `mips-disasm`:
+
+```text
+$ mhdl run examples/mips/cpu/cpu.hdl std/mips.hdl --top Cpu \
+      --load top.imem=examples/mips/cpu/programs/sum.hex \
+      --load top.rf=examples/mips/cpu/programs/regs.hex \
+      --view asm=mips-disasm --watch inst:asm --table
+cycle   pc_out      pc          inst        aluY        regWrite  inst:asm
+0       0x00400000  0x00400000  0x00851020  0x0000000c  1         add  $v0, $a0, $a1
+1       0x00400004  0x00400004  0xaf820000  0x10010000  0         sw   $v0, 0($gp)
+2       0x00400008  0x00400008  0x1000ffff  0x00000000  0         beq  $zero, $zero, -1
+mhdl run: stopped at a fixed point after 3 cycles
+```
+
+## Build
+
+You need Go 1.27 or later and `make`. The tool has no other dependencies.
+
+```bash
+make                         # build/mhdl, build/mips-disasm and build/std
+./build/mhdl help
+```
+
+| Target | What it does |
+| --- | --- |
+| `make` | builds `build/mhdl` and `build/mips-disasm`, and links `build/std` to the std folder |
+| `make test` | `go vet`, a `gofmt` check and `go test` |
+| `make examples` | builds, then runs every example with `examples/run_examples.sh` |
+| `make check` | `test` and `examples`: everything to run before a commit |
+| `make golden` | rewrites `examples/checks/*.golden` after a deliberate change to a message |
+| `make install` | installs `mhdl` and `mips-disasm` in `PREFIX/bin` and the std folder in `PREFIX/share/mhdl/std` (default `PREFIX` is `/usr/local`) |
+| `make uninstall` | removes what `make install` put in `PREFIX` |
+| `make vsix` | packages the VS Code extension in `build/` (needs Node.js) |
+| `make clean` | removes `build/` |
+
+To install without `sudo`, use a folder of your own: `make install PREFIX=~/.local`, with `~/.local/bin` in your `PATH`. With the default `PREFIX`, run `make` first, then `sudo make install`, which then builds nothing as root.
+
+`mhdl version` prints the version of the build: the output of `git describe` when built with `make`.
+
+## Use
+
+```text
+mhdl check files...                  parse and check a design
+mhdl run files... [--top NAME]       simulate a design
+mhdl test [files...] --spec FILE     run a JSON test spec
+mhdl chips [files...] [NAME]         list the chips a design can use, or describe one
+```
+
+`mhdl help` lists every flag. `--table`, `--watch`, `--dump`, `--changes` and `--json` show what a run did, and `--trace FILE` writes a VCD trace for GTKWave. Files named `std/NAME.hdl`, such as `std/mips.hdl`, are the reference chips of the std folder, which `mhdl` finds next to itself (`build/std`), in `../share/mhdl/std` from it, or in `$MHDL_STD`.
+
+## Repository layout
+
+| Folder | What it holds |
+| --- | --- |
+| `src/` | The Go sources: one module, `github.com/ideras/mhdl`. `src/cmd/mhdl` is the tool and `src/cmd/mips-disasm` the reference disassembler |
+| `std/` | The reference chips written in MHDL: `core.hdl` and `mips.hdl` |
+| `examples/` | Example circuits with their test specs, which double as the acceptance tests (see [examples/README.md](examples/README.md)) |
+| `docs/` | The language spec, the component model and design proposals |
+| `vscode-extension/` | Syntax highlighting for VS Code ([its README](vscode-extension/mhdl-vscode/README.md)) |
+
+## Documentation
+
+- [Mini-HDL Language Specification](docs/language-spec.md): the language, the command line, test specs and diagnostics.
+- [Mini-HDL Component Model](docs/component-model.md): how the built-in chips are written in Go, and their libraries.
+- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the proposal for operators, `select`, `reg`, `init`, `names` and an explicit clock.
+
+## License
+
+MIT; see [LICENSE](LICENSE).
