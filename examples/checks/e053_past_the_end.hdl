@@ -1,0 +1,16 @@
+// expect: E053  0x00 would go to cell 16, past the end of table (0 to 15)
+// A list fills consecutive cells from the first; a ROM of 16 cells takes 16
+// values.
+//   mhdl check examples/checks/e053_past_the_end.hdl --lib core
+chip SevenSeg {
+    in  digit[4];
+    out seg[7];
+    impl {
+        ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
+        init table {
+            0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
+            0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71,
+            0x00
+        }
+    }
+}

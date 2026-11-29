@@ -396,8 +396,7 @@ func (l *Lexer) punct(start int) Token {
 			l.off++
 			return l.token(DotDot, start)
 		}
-		return l.illegal(start, "unexpected '.'",
-			"use '..' for a range, as in x[7..4]; dotted paths such as top.alu.y are for the command line")
+		return l.token(Dot, start) // the parser allows it only in a path: init cpu.rf
 	case '!':
 		if l.at(0) == '=' {
 			l.off++
@@ -441,9 +440,26 @@ func (l *Lexer) punct(start int) Token {
 	case '#':
 		return l.illegal(start, "unexpected '#'", "comments start with '//'")
 	case '"':
-		return l.illegal(start, "unexpected '\"'", "Mini-HDL has no strings")
+		return l.str(start)
 	}
 	return l.illegal(start, fmt.Sprintf("unexpected character '%c'", c), "")
+}
+
+// str reads a string: one line, no escapes. The parser allows it only as a
+// cell name, in init and names.
+func (l *Lexer) str(start int) Token {
+	for l.off < len(l.src) && l.src[l.off] != '"' && l.src[l.off] != '\n' {
+		l.off++
+	}
+	if l.off >= len(l.src) || l.src[l.off] != '"' {
+		l.off = start + 1
+		return l.illegal(start, "unterminated string", "a string ends with '\"' on the same line")
+	}
+	l.off++
+	if !utf8.Valid(l.src[start:l.off]) {
+		return l.illegal(start, "the file is not valid UTF-8 here", "")
+	}
+	return l.token(String, start)
 }
 
 func isLetter(c byte) bool   { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

@@ -136,8 +136,7 @@ func (m *ram) Tick(in []uint64) bool {
 // The engine is generic, but only ISA libraries register it as a chip: its
 // port shape and the register 0 rule are choices of the instruction set.
 type RegFileOptions struct {
-	ZeroR0 bool     // register 0 always reads 0 and ignores writes (MIPS, RISC-V)
-	Names  []string // cell names for dumps and tests
+	ZeroR0 bool // register 0 always reads 0 and ignores writes (MIPS, RISC-V)
 }
 
 // Pin order of a register file. Inputs: ra1, ra2, wa, wd, we. Outputs: rd1, rd2.
@@ -160,7 +159,7 @@ type regFile struct {
 // past nregs (only possible when nregs is not a power of two) is a fault
 // under --strict.
 func NewRegFile(n, nregs int, opt RegFileOptions, env builtin.Env) (builtin.Component, error) {
-	l := builtin.Layout{Cell: "r", Width: n, Depth: nregs, Stride: 1, Names: opt.Names}
+	l := builtin.Layout{Cell: "r", Width: n, Depth: nregs, Stride: 1}
 	a, err := state.New(l, env, 0)
 	if err != nil {
 		return nil, err

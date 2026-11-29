@@ -64,7 +64,9 @@ func TestCheckExamples(t *testing.T) {
 		}
 		if m := commandLine.FindStringSubmatch(string(src)); m != nil && len(strings.Fields(m[1])) != 2 {
 			// A command with flags or more files, such as --allow or
-			// std/mips.hdl: TestGolden in cmd/mhdl runs it.
+			// std/mips.hdl, or a problem found when the chips are built,
+			// such as an init outside its memory: TestGolden in cmd/mhdl
+			// runs it.
 			continue
 		}
 		if strings.Contains(string(src), "memories need more than") {
@@ -103,6 +105,7 @@ func TestExamples(t *testing.T) {
 		{"../../examples/core/behavioral/behavioral.hdl"},
 		{"../../examples/mips/control/alucontrol.hdl"},
 		{"../../examples/mips/cpu/cpu.hdl", "../../std/mips.hdl"},
+		{"../../examples/mips/regfile/toy.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

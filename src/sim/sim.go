@@ -52,8 +52,10 @@ type node struct {
 	outBuf  []uint64
 }
 
-// Build creates every chip of the netlist in its power-on state. Running
-// out of storage budget is E051, reported at the chip that asked.
+// Build creates every chip of the netlist in its power-on state, with the
+// design's names and init statements applied. Running out of storage budget
+// is E051, reported at the chip that asked; a problem with names or init is
+// E053 or E054.
 func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
 	if opts.MaxCells == 0 {
 		opts.MaxCells = DefaultMaxCells
@@ -87,6 +89,9 @@ func Build(nl *elab.Netlist, opts Options) (*Sim, diag.List) {
 			}
 		}
 		s.nodes = append(s.nodes, nd)
+	}
+	if diags := s.applyMems(); len(diags) > 0 {
+		return nil, diags
 	}
 	return s, nil
 }

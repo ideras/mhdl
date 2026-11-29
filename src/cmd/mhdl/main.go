@@ -405,6 +405,7 @@ type session struct {
 	files          []*source.File
 	order          map[*source.File]int // the position of each file on the command line
 	diags          diag.List
+	built          map[string]bool                                // the diagnostics of building a design, which tops share
 	onWrite        func(path string, cell int, prev, next uint64) // circuit writes: --changes
 	filters        map[string]*filter                             // the running programs of --view
 }
@@ -595,7 +596,18 @@ func (s *session) netlist(d *elab.Design, top string) (*elab.Netlist, *sim.Sim, 
 				s.onWrite(path, cell, prev, next)
 			}
 		}})
-	s.diags = append(s.diags, diags...)
+	// mhdl check builds every top: a chip inside several of them reports a
+	// bad init once.
+	if s.built == nil {
+		s.built = map[string]bool{}
+	}
+	for _, d := range diags {
+		key := fmt.Sprintf("%s|%p|%d|%d|%s", d.Code, d.Span.File, d.Span.Start, d.Span.End, d.Message)
+		if !s.built[key] {
+			s.built[key] = true
+			s.diags = append(s.diags, d)
+		}
+	}
 	if sm == nil {
 		return nil, nil, exitCompile
 	}

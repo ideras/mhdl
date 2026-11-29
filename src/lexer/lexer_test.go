@@ -42,6 +42,9 @@ func TestTokens(t *testing.T) {
 		{"~a & b | c ^ d && e || f", "'~' name '&' name '|' name '^' name '&&' name '||' name end of file"},
 		{"'d1 'h3F 'b101 'D9 '0 '1", "unsized literal unsized literal unsized literal unsized literal fill literal fill literal end of file"},
 		{"select", "'select' end of file"},
+		// The parser allows strings and '.' only in init and names.
+		{`"$gp": 0x10, "a b"`, "string ':' integer ',' string end of file"},
+		{"cpu.rf fa[2].rom", "name '.' name name '[' integer ']' '.' name end of file"},
 	}
 	for _, tt := range tests {
 		toks, msgs := lex(t, tt.src)
@@ -131,10 +134,11 @@ func TestIllegal(t *testing.T) {
 		{"$ LIMIT", "expected a name or '{' after '$'", "no space after '$'"},
 		{"$1", "expected a name or '{' after '$'", ""},
 		{"$_", "'_' is not a name", ""},
-		{"top.alu", "unexpected '.'", "x[7..4]"},
 		{"!a", "unexpected '!'", "the NOT of a signal is '~'"},
 		{"# comment", "unexpected '#'", "'//'"},
-		{`"text"`, "unexpected '\"'", "no strings"},
+		{"\"$gp\n\"", "unterminated string", "on the same line"},
+		{`"$gp`, "unterminated string", "on the same line"},
+		{"\"\xff\"", "the file is not valid UTF-8 here", ""},
 		{"@", "unexpected character '@'", ""},
 		{"señal", "unexpected character 'ñ'", "A to Z"},
 		{"a \xff", "the file is not valid UTF-8 here", ""},

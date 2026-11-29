@@ -1,0 +1,20 @@
+{
+  "kind": "chip",
+  "top": "ToyRegs",
+  "files": ["toy.hdl"],
+  "init": { "top.rf": { "r1": 5 } },
+  "vectors": [
+    { "name": "sp starts at the top of the stack (init in the design)",
+      "set": { "ra": 7, "wa": 0, "wd": 0, "we": 0 },
+      "expect": { "rd": "0x7FF0" } },
+    { "name": "r1 is 5 (init in the spec)",
+      "set": { "ra": 1 },
+      "expect": { "rd": 5 } },
+    { "name": "write r2: a read in the same cycle sees the old value",
+      "set": { "ra": 2, "wa": 2, "wd": "0xBEEF", "we": 1 },
+      "expect": { "rd": 0 }, "tick": 1 },
+    { "name": "after the edge r2 holds the value",
+      "set": { "ra": 2, "we": 0 },
+      "expect": { "rd": "0xBEEF" } }
+  ]
+}

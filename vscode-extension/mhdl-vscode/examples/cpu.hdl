@@ -20,6 +20,13 @@ chip Cpu {
         Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
         RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
                            rd1 -> rd1, rd2 -> rd2);
+        names rf {
+            "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+            "$t0",   "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+            "$s0",   "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+            "$t8",   "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"
+        }
+        init rf { "$gp": 0x10010000 }   // the base of DataMem
         SignExt<16, 32> sx(x <- inst[15..0], y -> imm32);
 
         // ---- execute ----

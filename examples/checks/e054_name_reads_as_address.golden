@@ -1,0 +1,4 @@
+examples/checks/e054_name_reads_as_address.hdl:10:64: error[E054]: '8' cannot name a cell: it reads as an address
+   10 |         names rf { "zero", "r1", "r2", "r3", "r4", "r5", "r6", "8" }
+      |                                                                ^^^
+  help: a key such as 8 already means an address; start the name with a letter, as in "r8"

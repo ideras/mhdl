@@ -23,8 +23,9 @@ type chipType struct {
 	insts   []*inst
 	copies  []*copyOp
 	probes  []probe
-	portsOK bool // the ports are known, so instances can be checked against them
-	ok      bool // no errors here or in any chip it uses
+	mems    []*memStmt // init and names, in source order
+	portsOK bool       // the ports are known, so instances can be checked against them
+	ok      bool       // no errors here or in any chip it uses
 }
 
 type sigKind uint8
@@ -106,6 +107,7 @@ type ctx struct {
 	hiddenN  map[string]int
 	clock    *signal   // the chip's clock, or nil
 	regs     []*signal // the registers, in declaration order
+	mems     []*pendMem
 }
 
 type pinInfo struct {
@@ -253,6 +255,7 @@ func elaborate(d *Design, t *chipType) {
 	c.stmts(t.chip.Body, sc, false)
 	c.implicit()
 	c.build()
+	c.resolveMems()
 	c.checkDrivers()
 	t.ok = !c.failed
 }
@@ -402,6 +405,8 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 				c.assigns = append(c.assigns, &pendAssign{stmt: a, target: c.ref(a.Target, sc), src: c.value(a.Source, sc),
 					block: s, blockOK: ok})
 			}
+		case *ast.MemStmt:
+			c.memStmt(s, sc)
 		case *ast.ProbeStmt:
 			var refs []rRef
 			for _, r := range s.Refs {

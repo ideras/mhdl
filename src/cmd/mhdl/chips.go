@@ -52,12 +52,11 @@ type pinInfo struct {
 }
 
 type memoryInfo struct {
-	Cell   string   `json:"cell,omitempty"`
-	Depth  int      `json:"depth"`
-	Width  int      `json:"width"`
-	Base   uint64   `json:"base"`
-	Stride uint64   `json:"stride"`
-	Names  []string `json:"names,omitempty"`
+	Cell   string `json:"cell,omitempty"`
+	Depth  int    `json:"depth"`
+	Width  int    `json:"width"`
+	Base   uint64 `json:"base"`
+	Stride uint64 `json:"stride"`
 }
 
 // portLine is one line of pins in the text form, with a note on the right.
@@ -297,7 +296,7 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 	}
 	if m, ok := comp.(builtin.Memory); ok {
 		l := m.Layout()
-		c.Memory = &memoryInfo{Cell: l.Cell, Depth: l.Depth, Width: l.Width, Base: l.Base, Stride: max(l.Stride, 1), Names: l.Names}
+		c.Memory = &memoryInfo{Cell: l.Cell, Depth: l.Depth, Width: l.Width, Base: l.Base, Stride: max(l.Stride, 1)}
 		text := fmt.Sprintf("Memory %s[%d] of %s", l.Cell, l.Depth, bits(l.Width))
 		if l.Depth == 1 {
 			text = "Memory: one cell of " + bits(l.Width)
@@ -307,9 +306,6 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 		}
 		if !l.Indexed() {
 			text += ", at " + l.Bounds()
-		}
-		if len(l.Names) > 1 {
-			text += fmt.Sprintf(", named %s to %s", l.Names[0], l.Names[len(l.Names)-1])
 		}
 		parts = append(parts, text)
 	}
@@ -370,11 +366,11 @@ const noteColumn = 50
 // writeChip prints one chip in full:
 //
 //	RegFile<N = 32, NREGS = 32>                        library mips
-//	  two combinational read ports, one write port at the edge; $zero is hardwired
+//	  two combinational read ports, one write port at the edge; register 0 is hardwired to 0
 //	  in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
 //	  in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
 //	  out  rd1[N], rd2[N]
-//	  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
+//	  is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
 func writeChip(w io.Writer, c chipInfo) {
 	where := "library " + c.Library
 	if c.Library == "" {

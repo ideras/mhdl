@@ -3,6 +3,7 @@
 //   mhdl test --spec examples/core/sevenseg/sevenseg.json
 //   mhdl run  examples/core/sevenseg/sevenseg.hdl --top SevenSeg \
 //       --load top.table=examples/core/sevenseg/seg7.hex --set digit=0xA --cycles 0 --dump top.table
+//   mhdl test --spec examples/core/sevenseg/sevenseg_init.json
 
 // Hex digit to seven-segment pattern (bits g f e d c b a, active high). The
 // table is a 16 x 7-bit ROM loaded from seg7.hex, one 7-bit cell per line.
@@ -11,5 +12,20 @@ chip SevenSeg {
     out seg[7];
     impl {
         ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
+    }
+}
+
+// The same table, written in the design: init gives the ROM its contents at
+// power-on, so nothing is loaded. --load and a spec's "load" still replace
+// the cells they give.
+chip SevenSegInit {
+    in  digit[4];
+    out seg[7];
+    impl {
+        ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);
+        init table {
+            0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
+            0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71
+        }
     }
 }

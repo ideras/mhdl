@@ -1,0 +1,12 @@
+// expect: E054  '8' cannot name a cell: it reads as an address
+// A name must not read as a number: a key such as 8 already means cell 8.
+chip Regs {
+    in clock clk;
+    in       ra[3];
+    out      rd[8];
+    impl {
+        RegFile<8, 8> rf(clk <- clk, ra1 <- ra, ra2 <- '0, wa <- '0, wd <- '0, we <- false,
+                         rd1 -> rd, rd2 -> _);
+        names rf { "zero", "r1", "r2", "r3", "r4", "r5", "r6", "8" }
+    }
+}

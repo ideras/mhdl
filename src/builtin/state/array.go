@@ -7,8 +7,9 @@ import (
 	"github.com/ideras/mhdl/builtin"
 )
 
-// Array holds a chip's cells. Embedding *Array gives a chip Layout, Peek and
-// Poke, so it is a builtin.Loadable with no more code. Read and Write (by
+// Array holds a chip's cells. Embedding *Array gives a chip Layout, Peek,
+// Poke and SetNames, so it is a builtin.Loadable and a builtin.Nameable with
+// no more code. Read and Write (by
 // cell) and ReadAddr and WriteAddr (by address) are the circuit's access, for
 // Eval and Tick: they check the range, apply --strict and report changes.
 type Array struct {
@@ -37,6 +38,9 @@ func New(l builtin.Layout, env builtin.Env, init uint64) (*Array, error) {
 
 // Layout describes the array (builtin.Memory).
 func (a *Array) Layout() builtin.Layout { return a.layout }
+
+// SetNames gives the cells their names, from the design (builtin.Nameable).
+func (a *Array) SetNames(names []string) { a.layout.Names = names }
 
 // Peek reads cell i from outside the circuit. The caller checks i.
 func (a *Array) Peek(i int) uint64 { return a.cells[i] }

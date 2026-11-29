@@ -83,7 +83,7 @@ echo "== core"
 expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
 expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --allow Nand
 for spec in gates/gates adders/adders parts/parts counter/counter counter/drive counter/countto shiftreg/shiftreg \
-            sevenseg/sevenseg memincrement/memincrement \
+            sevenseg/sevenseg sevenseg/sevenseg_init memincrement/memincrement \
             behavioral/sevenseg_table behavioral/demux behavioral/minmax \
             behavioral/regcounter behavioral/traffic; do
     expect 0  -- test --spec $C/$spec.json
@@ -107,22 +107,25 @@ shows 4 'is inside cycle 2'          -- run $C/counter/counter.hdl --top Counter
 shows 4 "'clk' is the clock"         -- run $C/counter/counter.hdl --top Counter --set clk=1
 
 echo "== mips"
-for spec in control/control control/alucontrol alu/alu regfile/regfile cpu/sum cpu/aluops cpu/arraysum; do
+for spec in control/control control/alucontrol alu/alu regfile/regfile regfile/toy cpu/sum cpu/aluops cpu/arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
+# a register file with names of its own, and a preset, from the design
+shows 0 'r[7]  sp    0x7ff0'  -- run $M/regfile/toy.hdl --top ToyRegs --cycles 0 --dump top.rf
 P=$M/cpu/programs
 expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.rf=$P/regs.hex --dump top.rf
-# the same preset on the command line; the quotes keep $gp and [ ] from the shell
-expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
-                     --set 'top.rf.r[$gp]=0x10010000' --dump top.dmem@0x10010000:6
+# cpu.hdl presets $gp with init, and names its registers: the dump shows $gp
+shows 0 '$gp    0x10010000' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                     --dump top.dmem@0x10010000:6 --dump top.rf
 expect 4      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
 # --strict checks only the accesses the circuit asks for: with $gp preset, every
 # lw and sw is inside DataMem, and the ALU results that reach dmem.addr on other
 # instructions do not count (re is 0) ...
-expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
-                     --set 'top.rf.r[$gp]=0x10010000' --strict
-# ... but without the preset, the first lw reads address 0: a runtime error
-expect 3      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict
+# ... but --set overrides the design's init (the quotes keep $gp and [ ] from
+# the shell): with $gp at 0, the first lw reads address 0, a runtime error
+expect 3      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex --strict \
+                     --set 'top.rf.r[$gp]=0'
 expect 2 E010 -- check "${CPU[@]}" --lib core
 
 echo "== the std folder"
@@ -153,11 +156,11 @@ echo "== observing a run"
 # --watch adds signals, pins and cells, with views; a path that matches nothing is W002
 expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --table --watch 'aluY:signed,top.alu.*,top.rf.r[$t*]'
 expect 0 W002 -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --watch top.alu.carry
-expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --changes
-expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$gp]=0x10010000' --json --changes
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$a0]=5' --changes
+expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --set 'top.rf.r[$a0]=5' --json --changes
 # traces for GTKWave: the default one with every register, everything, and a test's run
 expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
-                     --set 'top.rf.r[$gp]=0x10010000' --trace "$TMP/arraysum.vcd" --watch top.rf
+                     --trace "$TMP/arraysum.vcd" --watch top.rf
 vcd "$TMP/arraysum.vcd"
 expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/aluops.hex --trace "$TMP/all.vcd" --trace-all
 vcd "$TMP/all.vcd"
@@ -174,7 +177,7 @@ vcd "$TMP/fast.vcd"
 DISASM=${DISASM:-build/mips-disasm}
 if [[ -x $DISASM ]]; then
     shows 0 'beq  $t0, $zero, 5'          -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
-                                              --set 'top.rf.r[$gp]=0x10010000' --view asm="$DISASM" --watch inst:asm --table
+                                              --view asm="$DISASM" --watch inst:asm --table
     shows 0 '0x1000fffa  beq  $zero, $zero, 0x0040000c' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex \
                                               --view asm="$DISASM" --cycles 0 --dump top.imem:asm@0x00400000:11
     shows 4 'unknown view' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --watch inst:asm

@@ -1,0 +1,3 @@
+examples/checks/e001_string_outside.hdl:6:14: error[E001]: a string names a memory cell, in 'names' or 'init'
+    6 |         y <- "A";
+      |              ^^^

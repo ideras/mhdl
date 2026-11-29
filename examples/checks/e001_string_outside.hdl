@@ -1,0 +1,8 @@
+// expect: E001  a string names a memory cell, in 'names' or 'init'
+// Mini-HDL has strings only to name memory cells. A value is a literal.
+chip Letter {
+    out y[8];
+    impl {
+        y <- "A";
+    }
+}

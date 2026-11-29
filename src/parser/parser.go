@@ -56,6 +56,8 @@ type parser struct {
 	diags    diag.List
 	fatal    *diag.Diagnostic
 	bare     map[*ast.IntValue]*diag.Diagnostic // the E023 of each bare integer value
+	strs     bool                               // inside the braces of init or names: strings are cell names
+	paths    bool                               // in the target of init or names: '.' joins labels
 }
 
 // bailout unwinds the parser after the first syntax error.
@@ -105,13 +107,25 @@ func (p *parser) peek(n int) lexer.Token {
 	return p.toks[min(p.pos+n, len(p.toks)-1)]
 }
 
+// checkIllegal stops at an Illegal token, and at a string or a '.' outside
+// init and names, the only places they mean something.
 func (p *parser) checkIllegal() {
-	if p.tok.Kind == lexer.Illegal {
+	switch p.tok.Kind {
+	case lexer.Illegal:
 		d := p.errHere("%s", p.tok.Msg)
 		if p.tok.Help != "" {
 			d.WithHelp("%s", p.tok.Help)
 		}
 		p.fail(d)
+	case lexer.String:
+		if !p.strs {
+			p.fail(p.errHere("a string names a memory cell, in 'names' or 'init'"))
+		}
+	case lexer.Dot:
+		if !p.paths {
+			p.fail(p.errHere("unexpected '.'").
+				WithHelp("use '..' for a range, as in x[7..4]; dotted paths, such as top.alu.y, are for the command line and the target of 'init' and 'names'"))
+		}
 	}
 }
 
@@ -379,6 +393,9 @@ func (p *parser) stmt() ast.Stmt {
 		return p.probe()
 	case lexer.Ident:
 		next := p.peek(1)
+		if (t.Text == "init" || t.Text == "names") && p.memStmtAhead() {
+			return p.memStmt()
+		}
 		if t.Text == "on" && next.Kind == lexer.Ident && (next.Text == "rising" || next.Text == "falling") &&
 			p.peek(2).Kind == lexer.Ident && p.peek(3).Kind == lexer.LBrace {
 			return p.clockBlock()
@@ -448,6 +465,176 @@ func (p *parser) clockBlock() *ast.ClockBlock {
 	end := p.expect(lexer.RBrace, fmt.Sprintf("to close 'on rising %s'", b.Clock.Name))
 	b.At = start.To(end.Span)
 	return b
+}
+
+// memStmtAhead reports whether the statement at 'init' or 'names' is one:
+// the word, a path (rf, fa[i], cpu.rf) and anything but '(', which would make
+// it an instance of a chip called init.
+func (p *parser) memStmtAhead() bool {
+	i := 1
+	for {
+		if p.peek(i).Kind != lexer.Ident {
+			return false
+		}
+		i++
+		if p.peek(i).Kind == lexer.LBrack {
+			for depth := 0; ; i++ {
+				switch p.peek(i).Kind {
+				case lexer.LBrack:
+					depth++
+				case lexer.RBrack:
+					depth--
+				case lexer.EOF:
+					return false
+				}
+				if depth == 0 {
+					break
+				}
+			}
+			i++
+		}
+		if p.peek(i).Kind != lexer.Dot {
+			return p.peek(i).Kind != lexer.LParen
+		}
+		i++
+	}
+}
+
+// memStmt parses "init TARGET { ENTRY, ... }" or "names TARGET { ENTRY, ...
+// }". The words mean this only at the start of a statement.
+func (p *parser) memStmt() *ast.MemStmt {
+	start := p.tok.Span
+	s := &ast.MemStmt{Names: p.tok.Text == "names"}
+	kw := s.Keyword()
+	p.paths = true
+	p.next()
+	for {
+		l := &ast.Label{Name: p.ident(fmt.Sprintf("the label of a memory after '%s'", kw))}
+		l.At = l.Name.At
+		if p.tok.Kind == lexer.LBrack {
+			p.next()
+			l.Index = p.expr(false)
+			end := p.expect(lexer.RBrack, "to close the label index")
+			l.At = l.Name.At.To(end.Span)
+		}
+		s.Target = append(s.Target, l)
+		if p.tok.Kind != lexer.Dot {
+			break
+		}
+		p.next()
+	}
+	p.paths = false
+	head := kw + " " + p.textSince(s.Target[0].At)
+	if p.tok.Kind != lexer.LBrace {
+		d := p.errAt(p.afterPrev(), "expected '{' after '%s'", head)
+		if s.Names {
+			d.WithHelp("list the names of the cells in braces, as in names rf { \"zero\", \"r1\" }")
+		} else {
+			d.WithHelp("list the values of the cells in braces, as in init table { 0x3F, 0x06 }")
+		}
+		p.fail(d)
+	}
+	p.strs = true
+	p.next()
+	for p.tok.Kind != lexer.RBrace {
+		e := p.entry(s.Names)
+		s.Entries = append(s.Entries, e)
+		if p.tok.Kind == lexer.Comma {
+			p.next()
+			continue
+		}
+		if p.tok.Kind != lexer.RBrace {
+			p.fail(p.errAt(p.afterPrev(), "expected ',' or '}' after '%s'", e.At.Text()))
+		}
+	}
+	if len(s.Entries) == 0 {
+		d := p.errHere("'%s' is empty", head)
+		if s.Names {
+			d.WithHelp("give the names of the cells, as in names rf { \"zero\", \"r1\" }, or leave the statement out")
+		} else {
+			d.WithHelp("give the values of the cells, as in init table { 0x3F, 0x06 }, or leave the statement out: every cell starts at 0")
+		}
+		p.fail(d)
+	}
+	p.strs = false
+	end := p.tok.Span
+	p.next()
+	s.At = start.To(end)
+	return s
+}
+
+// entry parses one entry of init or names: a value or a name, after an
+// optional position and ':'.
+func (p *parser) entry(names bool) *ast.Entry {
+	e := &ast.Entry{Value: p.memItem(names)}
+	if p.tok.Kind == lexer.Colon {
+		e.Pos = e.Value
+		switch pos := e.Pos.(type) {
+		case *ast.SizedLit:
+			p.fail(p.errAt(pos.At, "an address is a number, not a sized literal").
+				WithHelp("write %d", pos.Value))
+		case *ast.StringLit:
+			if names {
+				p.fail(p.errAt(pos.At, "a position in 'names' is an address").
+					WithHelp("write the cell's number before the name, as in 0: \"zero\""))
+			}
+		}
+		p.next()
+		e.Value = p.memItem(names)
+	}
+	switch v := e.Value.(type) {
+	case *ast.StringLit:
+		if !names {
+			p.fail(p.errAt(v.At, "'%s' is a cell name, not a value", v.At.Text()).
+				WithHelp("write the cell's value after it, as in %s: 0x10010000", v.At.Text()))
+		}
+	default:
+		if names {
+			p.fail(p.errAt(v.Span(), "expected a cell name, found '%s'", v.Span().Text()).
+				WithHelp("a name is a string, as in \"r%s\"", v.Span().Text()))
+		}
+	}
+	e.At = e.Value.Span()
+	if e.Pos != nil {
+		e.At = e.Pos.Span().To(e.Value.Span())
+	}
+	return e
+}
+
+// memItem parses a position, a value or a name of an entry: an integer, a
+// sized literal, a compile-time value with '$', or a string.
+func (p *parser) memItem(names bool) ast.Value {
+	t := p.tok
+	switch t.Kind {
+	case lexer.Int:
+		p.next()
+		return &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
+	case lexer.Sized:
+		p.next()
+		return &ast.SizedLit{At: t.Span, Text: t.Text, Width: t.Width, Value: t.Value}
+	case lexer.DollarName, lexer.DollarLBrace:
+		return p.primaryValue()
+	case lexer.String:
+		p.next()
+		return &ast.StringLit{At: t.Span, Value: t.Text[1 : len(t.Text)-1]}
+	}
+	if names {
+		d := p.errHere("expected a cell name, found %s", t.Describe())
+		if t.Kind == lexer.Ident {
+			d.WithHelp("a name is a string: write \"%s\"", t.Text)
+		}
+		p.fail(d)
+	}
+	d := p.errHere("expected a value, found %s", t.Describe())
+	switch t.Kind {
+	case lexer.Ident:
+		d.WithHelp("a constant is written with '$', as in $%s", t.Text)
+	case lexer.Unsized, lexer.Fill, lexer.True, lexer.False:
+		d.Message = fmt.Sprintf("'%s' cannot be a value of init", t.Text)
+		d.WithHelp("a value is a number, a sized literal such as 8'hFF, or a constant such as $BASE")
+	}
+	p.fail(d)
+	return nil
 }
 
 func (p *parser) constStmt() *ast.ConstStmt {

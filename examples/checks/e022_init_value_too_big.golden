@@ -1,0 +1,4 @@
+examples/checks/e022_init_value_too_big.hdl:11:55: error[E022]: 0xBF does not fit in the 7 bits of a cell of table
+   11 |             0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0xBF
+      |                                                       ^^^^
+  help: 7 bits hold 0 to 127

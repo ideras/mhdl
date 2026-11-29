@@ -6,10 +6,10 @@ Nov 26, 2026 · Companion to [*Mini-HDL Language Specification (Draft v0.1)*](la
 
 Each built-in chip becomes a plain Go type that implements a few small interfaces. The tool checks which interfaces a chip implements to find out what it can do. The simulator, the CLI and the test runner no longer refer to any MIPS chip by name.
 
-- **Four interfaces.** `Component` evaluates the chip. `Clocked` updates its state at the clock edge. `Memory` lets the tool read its cells. `Loadable` lets the tool write them too.
+- **Five interfaces.** `Component` evaluates the chip. `Clocked` updates its state at the clock edge. `Memory` lets the tool read its cells. `Loadable` lets the tool write them too, and `Nameable` lets the design name them.
 - **Import and export are generic.** They are functions over `Memory` and `Loadable`, not methods on each chip. The register file, the memories and even the PC register can be loaded from and dumped to every file format without extra code.
 - **Pins carry timing.** Each input is marked as either read by `Eval` or only sampled at the clock edge. This makes evaluation order and loop detection exact for `RegFile` and `DataMem`, which the draft cannot order correctly (see *Pin timing*). A chip with state also declares a clock pin, which the design connects and the Go code never sees (see *The clock pin*).
-- **MIPS is a library.** `core` holds the generic chips. `mips` configures them as `InstrMem`, `DataMem`, `RegFile` and `ALU`, and adds register names and a disassembler. The chip names students use stay the same.
+- **MIPS is a library.** `core` holds the generic chips. `mips` configures them as `InstrMem`, `DataMem`, `RegFile` and `ALU`, with a disassembler beside it. The register names are in the design, in a `names` statement. The chip names students use stay the same.
 - **One conformance suite** checks every registered chip against the interface contracts, so adding a chip is low-risk.
 
 ## What ties the draft to MIPS
@@ -17,7 +17,7 @@ Each built-in chip becomes a plain Go type that implements a few small interface
 | Draft v0.1 | Why it is MIPS-specific | In this design |
 | --- | --- | --- |
 | `RegFile`: register 0 reads 0 | `$zero` | An option of the generic register file; the `mips` library turns it on |
-| Dumps print MIPS register names; tests use `"$t2"` | Names are hard-coded in the tool | Names are data in the memory's `Layout`; any memory can have them |
+| Dumps print MIPS register names; tests use `"$t2"` | Names are hard-coded in the tool | Names are data in the memory's `Layout`, given by the design's `names` statement; any memory can have them, and no built-in has names of its own |
 | `InstrMem`, `DataMem`: 32-bit words, byte addresses, low two bits ignored | The MIPS memory model | Generic `ROM` and `RAM` with `DW`, `DEPTH`, `BASE`, `STRIDE`; `InstrMem` and `DataMem` are presets |
 | `--rom`, `--ram`, `regs`, `mem` mean "the only InstrMem / DataMem / RegFile" | The tool knows chip names | Removed: every memory is named by its path (`--load top.imem=...`, `--dump top.rf`, `state` by path) |
 | `top.rf.r[8]`, `top.dmem.w[4]` | Paths special-cased per chip | A cell label in the `Layout`; works for any memory |
@@ -87,6 +87,13 @@ type Loadable interface {
 	Poke(i int, v uint64)
 }
 
+// Nameable memories take the names of their cells from the design, from a
+// names statement. No built-in has names of its own.
+type Nameable interface {
+	Memory
+	SetNames(names []string) // one per cell; "" for a cell with no name
+}
+
 // Layout describes a Memory to the tool.
 type Layout struct {
 	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
@@ -94,12 +101,13 @@ type Layout struct {
 	Depth  int      // number of cells
 	Base   uint64   // address of cell 0
 	Stride uint64   // addresses per cell: 4 for byte-addressed words, 1 for registers
-	Names  []string // optional cell names ("$zero", "$at", ...), used by dumps and tests
+	Names  []string // the names a names statement gives ("$zero", "$at", ...); "" for none
 }
 
 func (l Layout) Addr(i int) uint64              // Base + i*Stride
 func (l Layout) Index(addr uint64) (int, bool)  // (addr-Base)/Stride; false outside the memory
 func (l Layout) Lookup(key string) (int, error) // "$t2", or a number read as an address
+func (l Layout) Named(name string) (int, bool)  // the cell with the name
 
 // Env is what the simulator gives a chip when it builds it. Most chips never
 // call it directly, because state.Array does.
@@ -181,13 +189,13 @@ A library brings chips only. Views of values, such as a disassembly, are not Go 
 ```
 $ mhdl chips RegFile
 RegFile<N = 32, NREGS = 32>                        library mips
-  two combinational read ports, one write port at the edge; $zero is hardwired
+  two combinational read ports, one write port at the edge; register 0 is hardwired to 0
   where 1 <= N <= 64, 2 <= NREGS <= 1024
   in   clock clk
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
-  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
+  is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
 ```
 
 A chip written in MHDL, such as a std chip, shows its documentation instead: the `//` block above `chip`, and the comment after each port line.
@@ -209,7 +217,7 @@ A chip with state declares a clock pin, `builtin.Clock("clk")`, first in its pin
 
 ## Storage in one line: `state.Array`
 
-Every chip that holds data embeds a `*state.Array`, which gives it `Layout`, `Peek` and `Poke`, so it is a `Loadable` with no extra code. The array's own `Read` and `Write` methods are the circuit-side access for `Eval` and `Tick`. They check the range, apply `--strict`, and report changes.
+Every chip that holds data embeds a `*state.Array`, which gives it `Layout`, `Peek`, `Poke` and `SetNames`, so it is a `Loadable` and a `Nameable` with no extra code. The array's own `Read` and `Write` methods are the circuit-side access for `Eval` and `Tick`. They check the range, apply `--strict`, and report changes.
 
 ```go
 package state
@@ -351,8 +359,7 @@ func (r *reg) Tick(in []uint64) bool { // in: d, we; the clock is not passed
 // lib/core: the generic engine.
 
 type RegFileOptions struct {
-	ZeroR0 bool     // register 0 always reads 0 and ignores writes (MIPS, RISC-V)
-	Names  []string // cell names for dumps and tests
+	ZeroR0 bool // register 0 always reads 0 and ignores writes (MIPS, RISC-V)
 }
 
 // Pin order. Inputs, after the clock: ra1, ra2, wa, wd, we. Outputs: rd1, rd2.
@@ -370,7 +377,7 @@ type regFile struct {
 }
 
 func NewRegFile(n, nregs int, opt RegFileOptions, env builtin.Env) (builtin.Component, error) {
-	l := builtin.Layout{Cell: "r", Width: n, Depth: nregs, Stride: 1, Names: opt.Names}
+	l := builtin.Layout{Cell: "r", Width: n, Depth: nregs, Stride: 1}
 	a, err := state.New(l, env, 0)
 	if err != nil {
 		return nil, err
@@ -404,7 +411,7 @@ func (r *regFile) Poke(i int, v uint64) {
 
 var RegFile = &builtin.Spec{
 	Name:   "RegFile",
-	Doc:    "two combinational read ports, one write port at the edge; $zero is hardwired",
+	Doc:    "two combinational read ports, one write port at the edge; register 0 is hardwired to 0",
 	Params: []builtin.Param{builtin.P("N", 32), builtin.P("NREGS", 32).Range(2, 1024)},
 	Pins: []builtin.Pin{
 		builtin.Clock("clk"), builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
@@ -412,16 +419,12 @@ var RegFile = &builtin.Spec{
 		builtin.Out("rd1", "N"), builtin.Out("rd2", "N"),
 	},
 	New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
-		return core.NewRegFile(p.Int("N"), p.Int("NREGS"),
-			core.RegFileOptions{ZeroR0: true, Names: RegNames}, env)
+		return core.NewRegFile(p.Int("N"), p.Int("NREGS"), core.RegFileOptions{ZeroR0: true}, env)
 	},
 }
-
-var RegNames = []string{"$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
-	"$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
-	"$s0", "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
-	"$t8", "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"}
 ```
+
+The registers have no names: the design gives them, as the worked CPU does with `names rf { "$zero", "$at", ... }`. A `RegFile<16, 8>` in a toy CPU takes names of its own (`"zero"`, ..., `"sp"`), where the MIPS names would be wrong. `mips-disasm` keeps its own copy of the MIPS names, for assembly.
 
 **ROM and RAM.** These are the same storage with and without `Tick`, so a `RAM` has a clock pin and a `ROM` has none. `InstrMem` is a ROM preset whose pin is named `instr` instead of `rd`. The implementation reads pins by position, so the name does not matter to it.
 
@@ -472,12 +475,12 @@ The conformance suite then covers it automatically. The exam platform can regist
 | Library | Chips | Also brings |
 | --- | --- | --- |
 | `core` | `Nand` `Not` `And` `Or` `Xor` `Nor` `AndReduce` `OrReduce` `Eq` `Lt` `Mux` `Mux4` `Decoder` `Add` `SignExt` `ZeroExt` `ShiftL` `DFF` `Reg` `ROM` `RAM` | `std/core.hdl`: `HalfAdder`, `FullAdder` |
-| `mips` | `InstrMem` `DataMem` `RegFile` `ALU` | Register names; `std/mips.hdl`: `ALUControl`, `MipsControl` |
+| `mips` | `InstrMem` `DataMem` `RegFile` `ALU` | `std/mips.hdl`: `ALUControl`, `MipsControl` |
 
 - The std files are MHDL, not Go: files of the std folder, which a design names (`std/mips.hdl`). They come with the tool but are not built into it. The reference disassembler, `mips-disasm`, is a separate program for `--view`.
 
 - `--lib core,mips` is the default, so the course sees the same chip names as in the draft. A gate-level lab can use `--lib core`.
-- The register-file and ALU engines live in `core`'s Go package, but only ISA libraries register them. Their port shape, the register 0 rule and the op encoding are ISA choices. A later RISC-V library would register its own `RegFile` (ABI names, `x0` hardwired) and `ALU` over the same engines.
+- The register-file and ALU engines live in `core`'s Go package, but only ISA libraries register them. Their port shape, the register 0 rule and the op encoding are ISA choices. A later RISC-V library would register its own `RegFile` (`x0` hardwired) and `ALU` over the same engines; its ABI names would come from the design, as the MIPS names do.
 - The ALU engine takes its encoding as data, so the textbook table from the language spec is the only MIPS-specific part:
 
   ```go
@@ -540,7 +543,7 @@ func Load(dst builtin.Loadable, img Image) error                       // check 
 func Snapshot(src builtin.Memory, from uint64, count int) (Image, error) // read cells into an image
 ```
 
-Because the format follows the cell width, `.hex` is no longer tied to 32-bit words. An 8-bit `RAM` reads one byte per line. A `RegFile` file holds one register per line, in order from `$zero`, or with `@8` to start at `$t0`. The language spec has the rules of each format. In short: a `.hex` value is always hex, an `@` address is a number as elsewhere in the tool, and every error names its line.
+Because the format follows the cell width, `.hex` is no longer tied to 32-bit words. An 8-bit `RAM` reads one byte per line. A `RegFile` file holds one register per line, in order from register 0, or with `@8` to start at register 8 (`$t0` in the worked CPU). The language spec has the rules of each format. In short: a `.hex` value is always hex, an `@` address is a number as elsewhere in the tool, and every error names its line.
 
 ## How the simulator uses the interfaces
 
@@ -562,6 +565,7 @@ for _, inst := range netlist.Instances {
 		s.memories[inst.Path] = m // --load, --dump, --set, watches, test state
 	}
 }
+s.applyMems() // the design's names (SetNames), then its init (Poke), inner chips first
 s.order = schedule(s.nodes) // topological over non-AtEdge inputs; a cycle is E040
 
 // One clock cycle, steps (a) to (c) of the language spec.
@@ -637,8 +641,9 @@ func TestLibraries(t *testing.T) { testkit.Check(t, core.Library, mips.Library) 
 3. `Eval` ignores `AtEdge` inputs: randomizing them leaves the outputs unchanged. This is what keeps the scheduler honest.
 4. `Eval` changes no state (`Peek` before and after).
 5. The `changed` result of `Tick` matches the `Peek` difference, and every changed cell was reported through `Env.Wrote`.
-6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable. A cell may be hardwired, as register 0 of a MIPS register file is: then it must ignore every `Poke`, and some other cell must take them.
-7. Every `Loadable` round-trips through every `memfile` format.
+6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable. A cell may be hardwired, as register 0 of a MIPS register file is: then it must ignore every `Poke`, and some other cell must take them. The design's `init` reports a write to such a cell (E053).
+7. A memory names no cells of its own, and a `Nameable` memory finds a cell by the name `SetNames` gave it.
+8. Every `Loadable` round-trips through every `memfile` format.
 
 ## Alternatives considered
 

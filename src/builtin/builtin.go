@@ -8,6 +8,7 @@
 //   - Clocked: state that changes at the clock edge. Tick updates it.
 //   - Memory: state the tool can read, as an array of cells.
 //   - Loadable: a Memory the tool can also write (load files, --set).
+//   - Nameable: a Memory whose cells take names from the design (names).
 //
 // See "Mini-HDL Component Model" in docs/ for the design.
 package builtin
@@ -56,6 +57,13 @@ type Loadable interface {
 	Poke(i int, v uint64)
 }
 
+// Nameable memories take the names of their cells from the design, from a
+// names statement. No built-in has names of its own.
+type Nameable interface {
+	Memory
+	SetNames(names []string) // one per cell; "" for a cell with no name
+}
+
 // Layout describes a Memory to the tool.
 type Layout struct {
 	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
@@ -63,7 +71,7 @@ type Layout struct {
 	Depth  int      // number of cells
 	Base   uint64   // address of cell 0
 	Stride uint64   // addresses per cell: 4 for byte-addressed words, 1 for registers
-	Names  []string // optional cell names ("$zero", "$at", ...)
+	Names  []string // the cell names a names statement gives ("$zero", "$at", ...); "" for none
 }
 
 // Addr returns the address of cell i.
@@ -126,19 +134,38 @@ func (l Layout) CellIndex(addr uint64) (int, error) {
 // Lookup returns the cell that key names: a cell name such as "$t2", or a
 // number read as an address, such as "0x10010000" or "8".
 func (l Layout) Lookup(key string) (int, error) {
-	for i, n := range l.Names {
-		if n == key && i < l.Depth {
-			return i, nil
-		}
+	if i, ok := l.Named(key); ok {
+		return i, nil
 	}
 	addr, err := ParseUint(key)
 	if err != nil {
-		if len(l.Names) > 0 {
+		if l.HasNames() {
 			return 0, fmt.Errorf("'%s' is neither a cell name nor an address", key)
 		}
-		return 0, fmt.Errorf("'%s' is not an address", key)
+		return 0, fmt.Errorf("no cell is named '%s': the cells of this memory have no names "+
+			"(name them in the design with a 'names' statement, or use a cell number)", key)
 	}
 	return l.CellIndex(addr)
+}
+
+// Named returns the cell that has the name, if one has it.
+func (l Layout) Named(name string) (int, bool) {
+	for i, n := range l.Names {
+		if n == name && n != "" && i < l.Depth {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// HasNames reports whether any cell has a name.
+func (l Layout) HasNames() bool {
+	for _, n := range l.Names {
+		if n != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseUint reads a number the way the tool takes it on the command line

@@ -1,0 +1,4 @@
+examples/checks/e054_named_twice.hdl:22:15: error[E054]: the cells of regs.rf are named twice, in Regs and in Cpu
+   22 |         names regs.rf { 7: "stack" }
+      |               ^^^^^^^
+  help: a memory is named once in a design: keep one of the two 'names' statements

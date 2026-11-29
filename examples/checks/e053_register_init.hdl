@@ -1,0 +1,15 @@
+// expect: E053  a reg starts at 0, so 'state' takes no init
+// A register starts at 0, as Reg does. A start value comes from a reset.
+chip Light {
+    in clock clk;
+    in       rst;
+    out      red;
+    reg      state[2];
+    impl {
+        on rising clk {
+            state <- select rst { 1: 2'd2, 0: state + 'd1 };
+        }
+        init state { 2 }
+        red <- state == 2'd2;
+    }
+}

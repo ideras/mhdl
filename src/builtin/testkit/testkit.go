@@ -9,8 +9,9 @@
 // when its state changes at the edge; that Eval writes every output, is
 // deterministic, ignores inputs sampled at the edge and changes no state;
 // that Tick reports exactly the changes it makes, through its result and
-// through Env.Wrote; that Poke and Peek agree; and that every memory the tool
-// can load round-trips through every memfile format.
+// through Env.Wrote; that Poke and Peek agree; that a memory names no cells
+// of its own and takes the names a design gives; and that every memory the
+// tool can load round-trips through every memfile format.
 package testkit
 
 import (
@@ -138,6 +139,9 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 		if l := mem.Layout(); l.Width < 1 || l.Width > 64 || l.Depth < 1 {
 			return fmt.Errorf("%s: bad layout %+v", name, l)
 		}
+		if mem.Layout().HasNames() {
+			return fmt.Errorf("%s: the memory names its cells, but names come from the design (a names statement)", name)
+		}
 	}
 
 	for range 25 {
@@ -188,6 +192,24 @@ func checkInstance(s *builtin.Spec, p builtin.Params, rng *rand.Rand) error {
 		if err := checkRoundTrip(name, l, rng); err != nil {
 			return err
 		}
+	}
+	if n, ok := c.(builtin.Nameable); ok {
+		if err := checkNames(name, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNames checks that the names SetNames gives reach the layout, where
+// dumps, paths and specs find them.
+func checkNames(name string, n builtin.Nameable) error {
+	depth := n.Layout().Depth
+	names := make([]string, depth)
+	names[depth-1] = "last"
+	n.SetNames(names)
+	if i, err := n.Layout().Lookup("last"); err != nil || i != depth-1 {
+		return fmt.Errorf("%s: after SetNames, 'last' is cell %d (%v), want %d", name, i, err, depth-1)
 	}
 	return nil
 }

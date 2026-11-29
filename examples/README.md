@@ -19,13 +19,13 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `core/parts/` | `SignExt`, `ZeroExt`, `ShiftL`, `Decoder`, `Mux4`, `OrReduce`, `AndReduce`, `Eq`, and the same width changes written with slices, concatenation and repetition |
 | `core/counter/` | `Counter` (a `Reg` in a loop, tested with `tick`, and in `drive.json` with a waveform on `en`) and `CountTo<N, LIMIT>`, which halts at the fixed point. Both declare `in clock clk;` and pass it down |
 | `core/shiftreg/` | A chain of `DFF`s |
-| `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
+| `core/sevenseg/` | The generic `ROM` with 7-bit cells: `SevenSeg` loaded from `seg7.hex`, and `SevenSegInit`, whose table is an `init` statement, with no file |
 | `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
 | `core/behavioral/` | Behavioral shorthand: `SevenSegTable` (the seven-segment ROM as a `select` table, with no file), `Demux4` (one `select` per output) and `MinMax<N>` (comparisons, `select` on one bit, `-`); in `registers.hdl`, `RegCounter<N>` (a register with a hold and a reset, tested with `tick`) and `TrafficLight` (a Moore machine, run with waveforms on `rst` and `tick`). The structural versions stay as the exercises |
 | `../std/` | The reference chips: `std/core.hdl` (`HalfAdder`, `FullAdder`) and `std/mips.hdl` (`ALUControl`, `MipsControl`), named by `control/` and `cpu/` as `std/mips.hdl` |
 | `mips/control/` | The control unit's 18 vectors, `memRead` included, run against `std/mips.hdl`; and `alucontrol.hdl`, the `ALUControl` of `std/mips.hdl` written as a nested `select`, with every `aluOp` and `funct` case |
-| `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper |
-| `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp` |
+| `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper (so its registers have no names, and `regfile.json` uses their numbers); `regfile/toy.hdl`, the register file of a toy CPU, `RegFile<16, 8>` with names of its own (`zero` to `sp`) and `sp` preset by `init` |
+| `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by a spec's `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp`. `cpu.hdl` names its registers (`names rf`) and presets `$gp` (`init rf`) |
 | `checks/` | One file per diagnostic code or case (`// expect: E040`, `// expect: W003`), with the command that shows it (`//   mhdl check ...`) and the exact output in a `.golden` file next to it, plus `ok_*` files the checker must accept |
 
 ## Where each spec rule is tested
@@ -61,22 +61,27 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | A register is declared after the ports and written in one statement of a clock block on the chip's clock (E037, E036); a register nothing writes is W006; arrays of registers are E001 | `checks/e037_*.hdl`, `checks/e036_block_not_clock.hdl`, `checks/w006_register_never_written.hdl`, `checks/e001_register_array.hdl`, `TestRegErrors` in `src/elab` |
 | A hold arm, at any depth of nested `select`s, keeps the register's value and becomes its `Reg`'s enable | `behavioral/regcounter.json`, `behavioral/traffic.json`, `TestRegisters` in `src/sim` (random inputs against a model), `TestRegNetlist` in `src/elab` |
 | A register is a one-cell memory under its own name: `--dump top.value`, `expect.state` | `behavioral/traffic.json` (`top.state`), `run_examples.sh` (`--dump top.value`) |
+| `init` gives a memory its power-on contents, and `names` the names of its cells; a target that is not a memory is E053 or E054 | `sevenseg/` (`SevenSegInit`), `cpu/cpu.hdl`, `regfile/toy.hdl`, `checks/e053_*.hdl`, `checks/e054_*.hdl`, `TestMemErrors` in `src/elab`, `TestMemBuildErrors` in `src/sim` |
+| A value in `init` fits its cell (E022) and has its width (E020); a list does not run past the memory (E053); names have a form (E054) | `checks/e022_init_value_too_big.hdl`, `checks/e053_past_the_end.hdl`, `checks/e054_name_reads_as_address.hdl` |
+| A memory is named once in a design; an enclosing chip's `init` wins, cell by cell; `--set` and a spec's `init` win over the design's | `checks/e054_named_twice.hdl`, `TestMemApplied` in `src/sim`, `run_examples.sh` (`--set 'top.rf.r[$gp]=0'` under `--strict`) |
+| A string outside `names` and `init` is E001 | `checks/e001_string_outside.hdl` |
+| No built-in names its cells: a name the design does not give is an error that says so | `regfile/regfile.json` (register numbers), `TestRegFile` in `src/lib/mips`, the testkit contract |
 | A construct counts as the chips it stands for under `--allow` (E060) | `checks/e060_operator_not_allowed.hdl`, `run_examples.sh` (`behavioral.hdl` with `--allow Nand`) |
 | The `select` version of `ALUControl` matches the structural one | `mips/control/alucontrol.json` (the same 17 vectors pass on `std/mips.hdl`) |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |
 | Load any memory by path, in its own cell width | `sevenseg/` (7-bit ROM), `mips/cpu/programs/regs.hex` (`@` is a register number) |
 | In `.hex`, values are always hex; `@` addresses are decimal or `0x` | `sevenseg/seg7.hex`, `cpu/programs/regs.hex` (`@28`), `cpu/programs/arraysum-data.hex` (`@0x10010000`) |
 | `RAM` and `DataMem` read only while `re` is 1; `MipsControl` drives it with `memRead` | `memincrement/`, `control/`, `cpu/` |
-| `--strict` checks only the accesses the circuit asks for: a `lw` outside `DataMem` stops the run, the ALU results of other instructions do not | `run_examples.sh` (`arraysum.hex` with and without the `$gp` preset) |
+| `--strict` checks only the accesses the circuit asks for: a `lw` outside `DataMem` stops the run, the ALU results of other instructions do not | `run_examples.sh` (`arraysum.hex` with the design's `$gp`, and with `--set 'top.rf.r[$gp]=0'`) |
 | `--dump` prints a table with cell names and, for word memories, addresses | `run_examples.sh` (the CPU runs) |
 | A value wider than the cell is an error | `sevenseg/seg7_bad.hex` in `run_examples.sh` (exit code 4) |
-| `init` presets cells, also in chip tests | `regfile/`, `cpu/sum.json`, `cpu/arraysum.json` |
+| A spec's `init` presets cells, also in chip tests | `regfile/`, `regfile/toy.json` (by name), `cpu/sum.json` |
 | `load` in chip tests | `sevenseg/` |
 | `expect.state` by path, including a register as a one-cell memory | `counter/countto.json` (`top.c.r`), `cpu/sum.json` |
 | Memories are named by path everywhere: `--load`, `--set`, `--dump`, `load`, `init`, `expect.state` | `cpu/*.json`, `run_examples.sh` |
 | A built-in as the top chip; its memory is `top` | `alu/`, `regfile/` |
 | Binary values in a spec | `control/` |
-| `--set` on a top input or a memory cell | `run_examples.sh` (`SevenSeg`, the CPU's `$gp`) |
+| `--set` on a top input or a memory cell | `run_examples.sh` (`SevenSeg`, the CPU's `$a0` and `$gp`) |
 | An unknown memory path is exit code 4, and the message lists the memories | `run_examples.sh` (`top.nothing`) |
 | `--watch` adds signals, pins and memory cells, with `*` patterns and the views `:dec` and `:signed`; a path that matches nothing is W002 | `run_examples.sh` ("observing a run") |
 | `--changes` prints every cell the circuit writes, PC included | `run_examples.sh` ("observing a run") |
@@ -85,4 +90,4 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `--lib core` hides the `mips` chips | `run_examples.sh` (E010 on the CPU) |
 | `RegFile` register 0 is hardwired and writes land at the edge | `regfile/` |
 | The memory budget is checked by `mhdl check` | `checks/e051_memory_budget.hdl` |
-| Without `lui`, a `$gp` preset reaches `DataMem` | `cpu/sum.json`, `cpu/arraysum.json`, `cpu/programs/regs.hex` (`@28`), and the quoted `--set 'top.rf.r[$gp]=...'` in `run_examples.sh` |
+| Without `lui`, a `$gp` preset reaches `DataMem` | `cpu/cpu.hdl` (`init rf { "$gp": 0x10010000 }`), so `cpu/sum.json` and `cpu/arraysum.json` preset nothing; `cpu/programs/regs.hex` (`@28`) is the same preset as a file |

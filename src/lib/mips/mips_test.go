@@ -113,9 +113,19 @@ func TestRegFile(t *testing.T) {
 	if rf.Poke(0, 5); rf.Peek(0) != 0 {
 		t.Error("a Poke of $zero took")
 	}
+	// The registers have no names until the design gives them.
 	l := rf.Layout()
-	if i, err := l.Lookup("$gp"); err != nil || i != 28 || l.Cell != "r" {
-		t.Errorf("$gp = %d %v, layout %+v", i, err, l)
+	if _, err := l.Lookup("$gp"); err == nil || l.Cell != "r" || l.HasNames() {
+		t.Errorf("$gp: %v, layout %+v", err, l)
+	}
+	names := make([]string, 32)
+	names[28] = "$gp"
+	rf.(builtin.Nameable).SetNames(names)
+	if i, err := rf.Layout().Lookup("$gp"); err != nil || i != 28 {
+		t.Errorf("$gp after SetNames = %d %v", i, err)
+	}
+	if _, err := rf.Layout().Lookup(""); err == nil {
+		t.Errorf("an empty key names a cell with no name")
 	}
 	if len(env.Faults) != 0 {
 		t.Errorf("faults: %v", env.Faults)

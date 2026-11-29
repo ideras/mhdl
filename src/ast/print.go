@@ -157,6 +157,32 @@ func (p *printer) stmt(s Stmt) {
 		}
 		p.indent--
 		p.line("}")
+	case *MemStmt:
+		head := s.Keyword() + " " + target(s.Target) + " {"
+		var es []string
+		for _, e := range s.Entries {
+			t := value(e.Value)
+			if e.Pos != nil {
+				t = value(e.Pos) + ": " + t
+			}
+			es = append(es, t)
+		}
+		// A short list goes on one line; a longer one, eight entries a line.
+		if len(es) <= 4 {
+			p.line(head, " ", strings.Join(es, ", "), " }")
+			break
+		}
+		p.line(head)
+		p.indent++
+		for i := 0; i < len(es); i += 8 {
+			line := strings.Join(es[i:min(i+8, len(es))], ", ")
+			if i+8 < len(es) {
+				line += ","
+			}
+			p.line(line)
+		}
+		p.indent--
+		p.line("}")
 	case *ProbeStmt:
 		var rs []string
 		for _, r := range s.Refs {
@@ -164,6 +190,19 @@ func (p *printer) stmt(s Stmt) {
 		}
 		p.line("probe ", strings.Join(rs, ", "), ";")
 	}
+}
+
+// target writes the target of init or names: cpu.rf, fa[2].
+func target(ls []*Label) string {
+	var parts []string
+	for _, l := range ls {
+		s := l.Name.Name
+		if l.Index != nil {
+			s += "[" + expr(l.Index, ctx{compact: true}) + "]"
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ".")
 }
 
 func decls(ds []*Decl) string {
@@ -239,6 +278,8 @@ func value(v Value) string {
 		return "{" + value(v.Count) + "{" + values(v.Parts) + "}}"
 	case *UnsizedLit:
 		return v.Text
+	case *StringLit:
+		return `"` + v.Value + `"`
 	case *Not:
 		return "~" + value(v.X)
 	case *Operation:

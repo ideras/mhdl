@@ -8,7 +8,8 @@ from Nand gates up to a single-cycle MIPS32 processor.
 
 - Highlighting for chips, generics, `in` / `out` / `wire` / `const`, the clock
   line `in clock clk;`, `reg` lines and `on rising clk { ... }` clock blocks, `for` / `if`,
-  `select`, sized, unsized (`'d1`, `'h3F`) and fill literals, compile-time values
+  `select`, `init` and `names` statements with their cell names (`"$gp"`),
+  sized, unsized (`'d1`, `'h3F`) and fill literals, compile-time values
   (`$LIMIT`, `${LIMIT}`, `${LIMIT:N}`), the operators on signals (`~ & | ^ + - ==`
   ...), and the `<-` / `->` connection arrows
 - Built-in chips of the `core` and `mips` libraries (`Mux`, `ROM`, `RAM`, `RegFile`,
@@ -22,4 +23,4 @@ installed, VS Code may pick it for `.hdl` files; use `.mhdl` to avoid the clash.
 
 ## Install
 
-Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.6.0.vsix`.
+Extensions view, `...` menu, **Install from VSIX...**, then pick `mhdl-0.7.0.vsix`.

@@ -10,6 +10,9 @@
       "include": "#chip-declaration"
     },
     {
+      "include": "#strings"
+    },
+    {
       "include": "#keywords"
     },
     {
@@ -98,6 +101,15 @@
           }
         },
         {
+          "comment": "init rf { ... } and names cpu.rf { ... }: the words mean this only before a memory's path and '{'",
+          "match": "\\b(init|names)(?=\\s+[A-Za-z_][A-Za-z0-9_.\\[\\] +\\-*/]*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.mhdl"
+            }
+          }
+        },
+        {
           "name": "keyword.control.mhdl",
           "match": "\\b(for|if|else|select)\\b"
         },
@@ -114,6 +126,11 @@
           "match": "\\b(true|false)\\b"
         }
       ]
+    },
+    "strings": {
+      "comment": "a cell name, in init and names: one line, no escapes",
+      "name": "string.quoted.double.mhdl",
+      "match": "\"[^\"\\n]*\""
     },
     "literals": {
       "patterns": [

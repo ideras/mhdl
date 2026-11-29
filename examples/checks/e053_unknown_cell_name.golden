@@ -1,0 +1,4 @@
+examples/checks/e053_unknown_cell_name.hdl:18:19: error[E053]: '$gq' is not a cell name of rf
+   18 |         init rf { "$gq": 0x10010000 }
+      |                   ^^^^^
+  help: did you mean '$gp'?

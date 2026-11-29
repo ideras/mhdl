@@ -1,0 +1,4 @@
+examples/checks/e053_past_the_end.hdl:13:13: error[E053]: 0x00 would go to cell 16, past the end of table (0 to 15)
+   13 |             0x00
+      |             ^^^^
+  help: table has 16 cells

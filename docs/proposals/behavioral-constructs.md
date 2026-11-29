@@ -1,6 +1,6 @@
 # Mini-HDL Behavioral Constructs (Proposal)
 
-Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 3 of the build order (§12) are built; the rest is not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
+Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 4 of the build order (§12) are built; arrays (stage 5) are not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
 
 **Revisions, at the instructor's request** (2 to 5 on Nov 27, 2026, and 6 on Nov 28):
 
@@ -31,6 +31,7 @@ Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 3 of the build order
 - **Stage 1 (Nov 28), built:** operators, `select`, unsized literals, `Lt` and the `--allow` mapping (§12), with three more decisions: a `select` on more than one bit becomes a table multiplexer (§2), the constructs ignore `--lib` (§8), and an expression before `->` goes in parentheses (§1).
 - **Stage 2 (Nov 28), built:** the explicit clock, `--period` and waveforms (§7), with five more decisions on traces, tables, chip tests, waveform order and JSON (§13, 38 to 42).
 - **Stage 3 (Nov 28), built:** `reg` declarations and clock blocks (§3), with eight more decisions on the details (§13, 43 to 50).
+- **Stage 4 (Nov 28), built:** `init` and `names` statements, with strings; `RegNames` removed; the worked CPU names its registers and presets `$gp` (§5, §6), with five more decisions (§13, 51 to 55). Register arrays as targets come with stage 5.
 
 ## Goals and principles
 
@@ -672,7 +673,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
 1. Operators, `select`, unsized literals, `Lt`, the `--allow` mapping (all combinational, one step). **Done** (Nov 28).
 2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`. **Done** (Nov 28).
 3. `reg` declarations and clock blocks. **Done** (Nov 28).
-4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`.
+4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`. **Done** (Nov 28).
 5. Arrays: arrays of signals, run-time indexes, and register arrays as memories, with a base and a stride.
 
 Each step: discuss the open decisions first, then code, tests, golden files, docs, `run_examples.sh`. Step 2 is the largest change for existing designs, so it is better done before more examples and exams are written against the implicit clock.
@@ -681,7 +682,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 50 on Nov 28):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 55 on Nov 28):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -733,5 +734,10 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 48. Arrays of registers (`reg r[8][32];`) are E001 until stage 5 (§4).
 49. `on falling` is E001: registers change at the rising edge (§3).
 50. A hold arm leaves the data: the data is the `select` without its hold arms, and with one arm left it is that arm's value, with no multiplexer; the enable is a `select` on the same selector (§3).
+51. A value in `init` is written as a `select` label is: an integer, a sized literal of the cell's width, or `$NAME` (§5).
+52. An `init` of a cell that ignores writes, such as register 0 of `RegFile`, is E053, not a value silently dropped (§5).
+53. `init` and `names` may sit anywhere a statement goes, inside `if` and `for` included. Their target is a path of instance labels from the chip (`rf`, `fa[2]`, `cpu.rf`); a `reg`, a signal and an instance of a user chip are not targets (§5, §6).
+54. The elaborator checks what the source shows (the target, the form of each name, a statement written twice in a chip); what needs the built memory (its cells, their width and names, a memory named in two chips, a hardwired cell) is checked when the chips are built, which `mhdl check` does too. A chip used many times reports each mistake once (§5, §6).
+55. The lecture follows the worked CPU: `sum.json` without `$gp`, and `cpu.hdl`'s `init rf` mentioned where the slides explain `$gp` (§5).
 
-**Open:** none. Stages 1 to 3 of the build order (§12) are built; the next step is stage 4, `init` and `names`, after a discussion of how it will be built.
+**Open:** none. Stages 1 to 4 of the build order (§12) are built; the next step is stage 5, arrays, after a discussion of how it will be built.

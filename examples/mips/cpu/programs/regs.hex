@@ -1,5 +1,6 @@
 // Register file image for sum.hex, the file form of the "init" block in
-// sum.json:
+// sum.json. It also gives $gp, as the init of cpu.hdl does; a load replaces
+// only the cells it gives:
 //
 //   mhdl run examples/mips/cpu/cpu.hdl std/mips.hdl --top Cpu \
 //       --load top.imem=examples/mips/cpu/programs/sum.hex --load top.rf=examples/mips/cpu/programs/regs.hex \

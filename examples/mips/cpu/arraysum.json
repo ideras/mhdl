@@ -3,7 +3,6 @@
   "top": "Cpu",
   "files": ["cpu.hdl", "std/mips.hdl"],
   "load": { "top.imem": "programs/arraysum.hex", "top.dmem": "programs/arraysum-data.hex" },
-  "init": { "top.rf": { "$gp": "0x10010000" } },
   "maxCycles": 1000,
   "expect": {
     "state": {

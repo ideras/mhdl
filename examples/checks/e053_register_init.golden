@@ -1,0 +1,4 @@
+examples/checks/e053_register_init.hdl:12:14: error[E053]: a reg starts at 0, so 'state' takes no init
+   12 |         init state { 2 }
+      |              ^^^^^
+  help: give it a start value with a reset, as in 'state <- select rst { 1: ..., 0: ... };' in its clock block, or use Reg<N, INIT>

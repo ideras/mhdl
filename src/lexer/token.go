@@ -16,6 +16,7 @@ const (
 	DollarName   // $LIMIT
 	DollarLBrace // ${
 	Discard      // _
+	String       // "$gp": a cell name, valid only in init and names
 
 	keywordStart
 	Chip
@@ -37,6 +38,7 @@ const (
 	LArrow // <-
 	RArrow // ->
 	DotDot // ..
+	Dot    // ., valid only in the target of init and names: cpu.rf
 	LBrack
 	RBrack
 	LParen
@@ -77,11 +79,11 @@ var keywords = map[string]Kind{
 var kindNames = [...]string{
 	EOF: "end of file", Illegal: "illegal token", Ident: "name", Int: "integer",
 	Sized: "sized literal", Fill: "fill literal", Unsized: "unsized literal", DollarName: "compile-time value",
-	DollarLBrace: "'${'", Discard: "'_'",
+	DollarLBrace: "'${'", Discard: "'_'", String: "string",
 	Chip: "'chip'", In: "'in'", Out: "'out'", Impl: "'impl'", Wire: "'wire'", Const: "'const'",
 	For: "'for'", If: "'if'", Else: "'else'", Probe: "'probe'", True: "'true'", False: "'false'",
 	Select: "'select'", Reg: "'reg'",
-	LArrow: "'<-'", RArrow: "'->'", DotDot: "'..'", LBrack: "'['", RBrack: "']'",
+	LArrow: "'<-'", RArrow: "'->'", DotDot: "'..'", Dot: "'.'", LBrack: "'['", RBrack: "']'",
 	LParen: "'('", RParen: "')'", LBrace: "'{'", RBrace: "'}'", Lt: "'<'", Gt: "'>'",
 	Le: "'<='", Ge: "'>='", Comma: "','", Semi: "';'", Colon: "':'", Assign: "'='",
 	Plus: "'+'", Minus: "'-'", Star: "'*'", Slash: "'/'", Percent: "'%'", Shl: "'<<'",

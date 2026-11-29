@@ -1,0 +1,18 @@
+// The register file of a toy CPU: 8 registers of 16 bits, with names of its
+// own. names gives them, so a test says "sp" and a dump shows sp; the MIPS
+// names would be wrong here. init presets sp, the top of the stack.
+//
+//   mhdl test --spec examples/mips/regfile/toy.json
+//   mhdl run  examples/mips/regfile/toy.hdl --top ToyRegs --cycles 0 --dump top.rf
+
+chip ToyRegs {
+    in clock clk;
+    in       ra[3], wa[3], wd[16], we;
+    out      rd[16];
+    impl {
+        RegFile<16, 8> rf(clk <- clk, ra1 <- ra, ra2 <- '0, wa <- wa, wd <- wd, we <- we,
+                          rd1 -> rd, rd2 -> _);
+        names rf { "zero", "r1", "r2", "r3", "r4", "r5", "r6", "sp" }
+        init rf { "sp": 0x7FF0 }
+    }
+}

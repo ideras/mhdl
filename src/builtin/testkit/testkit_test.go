@@ -41,6 +41,11 @@ func TestVerifyCatchesBrokenChips(t *testing.T) {
 				a, err := state.New(builtin.Layout{Width: p.Int("N"), Depth: 1}, env, 0)
 				return &stuck{lying{a}}, err
 			}}, "the chip is Clocked, so it needs a clock pin"},
+		{"names of its own", &builtin.Spec{Name: "X", Params: params, Pins: clocked,
+			New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
+				a, err := state.New(builtin.Layout{Width: p.Int("N"), Depth: 2, Names: []string{"a", "b"}}, env, 0)
+				return &lying{a}, err
+			}}, "names come from the design"},
 		{"a clock pin without state", &builtin.Spec{Name: "X", Params: params, Pins: clocked,
 			New: func(builtin.Params, builtin.Env) (builtin.Component, error) {
 				return builtin.Func(func(in, out []uint64) { out[0] = in[0] }), nil

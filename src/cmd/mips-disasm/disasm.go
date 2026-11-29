@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"strings"
-
-	"github.com/ideras/mhdl/lib/mips"
 )
 
 // Disasm returns the MIPS32 assembly of one instruction word, in the style
@@ -95,7 +93,14 @@ func special(w uint32, rs, rt, rd string, sh uint32) string {
 	return word(w)
 }
 
-func reg(field uint32) string { return mips.RegNames[field&31] }
+// regNames are the assembler's names of the 32 MIPS registers. The mips
+// library has none: a design names its register file with a names statement.
+var regNames = [32]string{"$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+	"$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+	"$s0", "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+	"$t8", "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"}
+
+func reg(field uint32) string { return regNames[field&31] }
 
 // asm writes a mnemonic, padded to 4 characters, and its operands.
 func asm(mnemonic string, operands ...string) string {

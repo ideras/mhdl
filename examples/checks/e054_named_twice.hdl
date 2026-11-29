@@ -1,0 +1,24 @@
+// expect: E054  the cells of regs.rf are named twice, in Regs and in Cpu
+// A memory is named once in a design: where it is declared, or by a chip
+// above it, through its path.
+//   mhdl check examples/checks/e054_named_twice.hdl --lib core,mips
+chip Regs {
+    in clock clk;
+    in       ra[3];
+    out      rd[8];
+    impl {
+        RegFile<8, 8> rf(clk <- clk, ra1 <- ra, ra2 <- '0, wa <- '0, wd <- '0, we <- false,
+                         rd1 -> rd, rd2 -> _);
+        names rf { "zero", "r1", "r2", "r3", "r4", "r5", "r6", "sp" }
+    }
+}
+
+chip Cpu {
+    in clock clk;
+    in       ra[3];
+    out      rd[8];
+    impl {
+        Regs regs(clk <- clk, ra <- ra, rd -> rd);
+        names regs.rf { 7: "stack" }
+    }
+}

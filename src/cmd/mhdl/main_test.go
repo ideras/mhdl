@@ -663,13 +663,13 @@ func TestChips(t *testing.T) {
 	}
 
 	want := `RegFile<N = 32, NREGS = 32>                        library mips
-  two combinational read ports, one write port at the edge; $zero is hardwired
+  two combinational read ports, one write port at the edge; register 0 is hardwired to 0
   where 1 <= N <= 64, 2 <= NREGS <= 1024
   in   clock clk
   in   ra1[clog2(NREGS)], ra2[clog2(NREGS)]
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
-  is   Clocked; Memory r[32] of 32 bits with the defaults, named $zero to $ra; Loadable
+  is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
 `
 	if _, out, _ := mhdl("chips", "RegFile"); out != want {
 		t.Errorf("chips RegFile:\n%s\nwant:\n%s", out, want)

@@ -52,6 +52,19 @@ type Probe struct {
 	Op   Operand
 }
 
+// MemStmt is an init or names statement of the design, for one memory.
+// sim.Build applies every names statement, then every init, in netlist
+// order: a chip's statements come after those of the chips inside it, so an
+// enclosing chip's init wins, cell by cell.
+type MemStmt struct {
+	Names   bool        // names; otherwise init
+	Path    string      // the memory: "top.cpu.rf"
+	Target  string      // the memory as the statement names it: "rf", "cpu.rf", "fa[2]"
+	Chip    string      // the chip that holds the statement: "Cpu"
+	At      source.Span // the target in the statement
+	Entries []MemEntry
+}
+
 // Netlist is a flattened design: signals, and built-in chips and copies
 // between them.
 type Netlist struct {
@@ -61,7 +74,8 @@ type Netlist struct {
 	Outputs []int // the top chip's out ports
 	Clock   int   // the top chip's clock, which the tool drives, or -1
 	Probes  []Probe
-	Nodes   []*Node // in evaluation order: every node after the nodes it reads
+	Nodes   []*Node   // in evaluation order: every node after the nodes it reads
+	Mems    []MemStmt // init and names, inner chips first
 	paths   map[string]int
 	pins    map[string]Operand
 }
@@ -240,6 +254,11 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 	}
 	for _, pr := range t.probes {
 		nl.Probes = append(nl.Probes, Probe{Name: strings.TrimPrefix(path+"."+pr.text, "top."), Op: op(pr.op)})
+	}
+	for _, m := range t.mems {
+		target := strings.Join(m.target, ".")
+		nl.Mems = append(nl.Mems, MemStmt{Names: m.stmt.Names, Path: path + "." + target, Target: target,
+			Chip: t.chip.Name.Name, At: m.stmt.TargetSpan(), Entries: m.entries})
 	}
 	return sigs
 }

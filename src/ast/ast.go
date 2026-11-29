@@ -146,6 +146,40 @@ type ClockBlock struct {
 	Body  []*AssignStmt
 }
 
+// MemStmt is "init TARGET { ... }", the power-on contents of a memory, or,
+// when Names is set, "names TARGET { ... }", the names of its cells. The
+// target is an instance of a memory, or a memory inside an instance, by its
+// path: rf, fa[2], cpu.rf.
+type MemStmt struct {
+	At      source.Span
+	Names   bool
+	Target  []*Label // the labels of the path, outermost first
+	Entries []*Entry
+}
+
+// TargetSpan returns the span of the target: "cpu.rf".
+func (s *MemStmt) TargetSpan() source.Span {
+	return s.Target[0].At.To(s.Target[len(s.Target)-1].At)
+}
+
+// Keyword returns "init" or "names".
+func (s *MemStmt) Keyword() string {
+	if s.Names {
+		return "names"
+	}
+	return "init"
+}
+
+// Entry is one entry of init or names: a value (init: an *IntValue, a
+// *SizedLit or a *CompValue) or a name (names: a *StringLit), after an
+// optional position. Pos is nil, an *IntValue or a *CompValue (an address),
+// or, in init, a *StringLit (a cell name).
+type Entry struct {
+	At    source.Span
+	Pos   Value
+	Value Value
+}
+
 // ProbeStmt is "probe pc, inst;".
 type ProbeStmt struct {
 	At   source.Span
@@ -244,6 +278,13 @@ type Repeat struct {
 // value" of a select arm.
 type Discard struct {
 	At source.Span
+}
+
+// StringLit is a string, "$gp": the name of a memory cell, in init and
+// names only.
+type StringLit struct {
+	At    source.Span
+	Value string // without the quotes
 }
 
 // UnsizedLit is a number with a base and no width, such as 'd1, 'h3F or
@@ -434,6 +475,9 @@ func (x *InstanceStmt) Span() source.Span { return x.At }
 func (x *ForStmt) Span() source.Span      { return x.At }
 func (x *IfStmt) Span() source.Span       { return x.At }
 func (x *ProbeStmt) Span() source.Span    { return x.At }
+func (x *MemStmt) Span() source.Span      { return x.At }
+func (x *Entry) Span() source.Span        { return x.At }
+func (x *StringLit) Span() source.Span    { return x.At }
 func (x *RegLine) Span() source.Span      { return x.At }
 func (x *ClockBlock) Span() source.Span   { return x.At }
 func (x *Label) Span() source.Span        { return x.At }
@@ -482,6 +526,7 @@ func (*ForStmt) stmtNode()      {}
 func (*IfStmt) stmtNode()       {}
 func (*ProbeStmt) stmtNode()    {}
 func (*ClockBlock) stmtNode()   {}
+func (*MemStmt) stmtNode()      {}
 
 func (*Ref) valueNode()        {}
 func (*SizedLit) valueNode()   {}
@@ -497,6 +542,7 @@ func (*Not) valueNode()        {}
 func (*Operation) valueNode()  {}
 func (*ParenValue) valueNode() {}
 func (*Select) valueNode()     {}
+func (*StringLit) valueNode()  {}
 
 func (*Ident) exprNode()  {}
 func (*IntLit) exprNode() {}

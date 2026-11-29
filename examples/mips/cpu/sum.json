@@ -3,7 +3,7 @@
   "top": "Cpu",
   "files": ["cpu.hdl", "std/mips.hdl"],
   "load": { "top.imem": "programs/sum.hex" },
-  "init": { "top.rf": { "$a0": 5, "$a1": 7, "$gp": "0x10010000" } },
+  "init": { "top.rf": { "$a0": 5, "$a1": 7 } },
   "maxCycles": 100,
   "expect": {
     "state": {

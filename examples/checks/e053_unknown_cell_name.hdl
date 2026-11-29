@@ -1,0 +1,20 @@
+// expect: E053  '$gq' is not a cell name of rf
+// A position in init may be a cell name, one that the memory's names give.
+// Unknown names are found when the chips are built, as mhdl check does.
+//   mhdl check examples/checks/e053_unknown_cell_name.hdl --lib core,mips
+chip Regs {
+    in clock clk;
+    in       ra[5];
+    out      rd[32];
+    impl {
+        RegFile<32, 32> rf(clk <- clk, ra1 <- ra, ra2 <- '0, wa <- '0, wd <- '0, we <- false,
+                           rd1 -> rd, rd2 -> _);
+        names rf {
+            "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+            "$t0",   "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+            "$s0",   "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+            "$t8",   "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"
+        }
+        init rf { "$gq": 0x10010000 }
+    }
+}

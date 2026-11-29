@@ -1,6 +1,6 @@
 // The single-cycle MIPS32 datapath from the worked example of the language
-// spec, unchanged. It uses every chip of the mips library (InstrMem, DataMem,
-// RegFile, ALU) and the MipsControl of std/mips.hdl.
+// spec. It uses every chip of the mips library (InstrMem, DataMem, RegFile,
+// ALU) and the MipsControl of std/mips.hdl.
 //
 //   mhdl test --spec examples/mips/cpu/sum.json
 //
@@ -10,9 +10,11 @@
 // is not a combinational loop, because wd is sampled at the edge. The
 // checker must accept this file.
 //
-// The datapath has no lui (an exercise), so a program cannot build the address
-// 0x10010000 by itself. Every test presets $gp with the base of DataMem:
-// "init" in a spec, --set 'top.rf.r[$gp]=0x10010000', or programs/regs.hex.
+// names gives the registers their MIPS names, so a test or a dump says $gp,
+// not r[28]. The datapath has no lui (an exercise), so a program cannot build
+// the address 0x10010000 by itself: init presets $gp with the base of DataMem
+// at power-on. A test can still change it, with --set 'top.rf.r[$gp]=...' or
+// a spec's "init".
 
 chip Cpu {
     in clock clk;
@@ -35,6 +37,13 @@ chip Cpu {
         Mux<5>          dstMux(a <- rt, b <- rd, sel <- regDst, y -> wa);
         RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite,
                            rd1 -> rd1, rd2 -> rd2);
+        names rf {
+            "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+            "$t0",   "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+            "$s0",   "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+            "$t8",   "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"
+        }
+        init rf { "$gp": 0x10010000 }   // the base of DataMem
         SignExt<16, 32> sx(x <- inst[15..0], y -> imm32);
 
         // ---- execute ----

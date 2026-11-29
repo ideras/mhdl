@@ -1,8 +1,9 @@
 // Package mips is the library of chips for the single-cycle MIPS32 course:
 // InstrMem, DataMem, RegFile and ALU. It has no simulation code of its own:
 // each chip configures a generic engine of the core library, and the MIPS
-// parts are data (the register names, the ALU operation codes, the memory
-// presets).
+// parts are data (register 0 hardwired, the ALU operation codes, the memory
+// presets). The register names are not here: a design gives them, with a
+// names statement.
 package mips
 
 import (
@@ -14,12 +15,6 @@ import (
 
 // Library holds every chip of the mips library.
 var Library = builtin.NewLibrary("mips", InstrMem, DataMem, RegFile, ALU)
-
-// RegNames are the names of the 32 MIPS registers, for dumps and tests.
-var RegNames = []string{"$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
-	"$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
-	"$s0", "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
-	"$t8", "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"}
 
 // The memories: 32-bit words at byte addresses (STRIDE 4), so the low two
 // bits of an address pick no other word.
@@ -68,11 +63,11 @@ func wordAligned(p builtin.Params) error {
 	return nil
 }
 
-// RegFile is the MIPS register file: register 0 is hardwired to 0, and the
-// registers are named $zero to $ra.
+// RegFile is the MIPS register file: register 0 is hardwired to 0. Its
+// registers have no names until the design gives them ($zero to $ra).
 var RegFile = &builtin.Spec{
 	Name:   "RegFile",
-	Doc:    "two combinational read ports, one write port at the edge; $zero is hardwired",
+	Doc:    "two combinational read ports, one write port at the edge; register 0 is hardwired to 0",
 	Params: []builtin.Param{builtin.P("N", 32).Range(1, 64), builtin.P("NREGS", 32).Range(2, 1024)},
 	Pins: []builtin.Pin{
 		builtin.Clock("clk"), builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
@@ -80,7 +75,7 @@ var RegFile = &builtin.Spec{
 		builtin.Out("rd1", "N"), builtin.Out("rd2", "N"),
 	},
 	New: func(p builtin.Params, env builtin.Env) (builtin.Component, error) {
-		return core.NewRegFile(p.Int("N"), p.Int("NREGS"), core.RegFileOptions{ZeroR0: true, Names: RegNames}, env)
+		return core.NewRegFile(p.Int("N"), p.Int("NREGS"), core.RegFileOptions{ZeroR0: true}, env)
 	},
 }
 
