@@ -123,7 +123,21 @@ Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 4 usage or I/O error.
 `
 
+// libraries are the built-in libraries --lib can name: a new library is one
+// more entry here. defaultLibs is the --lib of a command that gives none.
 var libraries = map[string]*builtin.Library{"core": core.Library, "mips": mips.Library}
+
+const defaultLibs = "core,mips"
+
+// libraryNames returns the names of the libraries, sorted.
+func libraryNames() []string {
+	names := make([]string, 0, len(libraries))
+	for n := range libraries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
 
 // version is set by the Makefile, from git describe:
 // go build -ldflags '-X main.version=v0.1.0' ./cmd/mhdl.
@@ -499,14 +513,16 @@ func (s *session) readNamed() bool {
 // ask for.
 func (s *session) libraries(lib string, allow []string) ([]*builtin.Library, []string, error) {
 	if lib == "" {
-		lib = "core,mips"
+		lib = defaultLibs
 	}
 	var libs []*builtin.Library
 	known := map[string]bool{}
 	for _, name := range strings.Split(lib, ",") {
 		l, ok := libraries[strings.TrimSpace(name)]
 		if !ok {
-			return nil, nil, fmt.Errorf("unknown library '%s' in --lib; the libraries are core and mips", name)
+			names := libraryNames()
+			list := strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+			return nil, nil, fmt.Errorf("unknown library '%s' in --lib; the libraries are %s", name, list)
 		}
 		libs = append(libs, l)
 		for _, n := range l.Names() {
@@ -585,7 +601,7 @@ func (s *session) elsewhere(libs []*builtin.Library) map[string]string {
 	for _, l := range libs {
 		used[l] = true
 	}
-	for _, name := range sortedKeys(map[string]string{"core": "", "mips": ""}) {
+	for _, name := range libraryNames() {
 		if l := libraries[name]; !used[l] {
 			for _, n := range l.Names() {
 				where[n] = fmt.Sprintf("the %s library, which --lib leaves out", name)

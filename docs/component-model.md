@@ -4,6 +4,8 @@ Nov 26, 2026 · Companion to [*Mini-HDL Language Specification (Draft v0.1)*](la
 
 ## Summary
 
+This document is the design. To add a chip, follow [Adding a built-in chip in Go](guides/adding-a-chip.md).
+
 Each built-in chip becomes a plain Go type that implements a few small interfaces. The tool checks which interfaces a chip implements to find out what it can do. The simulator, the CLI and the test runner no longer refer to any MIPS chip by name.
 
 - **Five interfaces.** `Component` evaluates the chip. `Clocked` updates its state at the clock edge. `Memory` lets the tool read its cells. `Loadable` lets the tool write them too, and `Nameable` lets the design name them.

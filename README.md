@@ -130,6 +130,8 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 
 - [Mini-HDL Language Specification](docs/language-spec.md): the language, the command line, test specs and diagnostics.
 - [Mini-HDL Component Model](docs/component-model.md): how the built-in chips are written in Go, and their libraries.
+- [Adding a built-in chip in Go](docs/guides/adding-a-chip.md): a new chip, with its pins, its state and its tests, and a new library.
+- [Writing a view program](docs/guides/view-programs.md): the protocol of `--view`, for a disassembler or any other view of values.
 - [Behavioral constructs](docs/proposals/behavioral-constructs.md): the design of operators, `select`, the explicit clock, `reg`, `init`, `names` and arrays (all built).
 
 ## License
