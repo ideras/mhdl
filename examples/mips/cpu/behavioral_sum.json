@@ -1,8 +1,8 @@
 {
   "kind": "run",
   "top": "BehavioralCpu",
-  "files": ["cpu.hdl"],
-  "load": { "top.imem": "../cpu/programs/sum.hex" },
+  "files": ["behavioral.hdl"],
+  "load": { "top.imem": "programs/sum.hex" },
   "init": { "top.rf": { "$a0": 5, "$a1": 7 } },
   "drive": { "rst": { "0ns": 1, "10ns": 0 } },
   "maxCycles": 100,

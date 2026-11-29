@@ -56,7 +56,7 @@ cycle   en  count
 mhdl run: stopped at a fixed point after 6 cycles (60 ns)
 ```
 
-The worked example is a single-cycle MIPS32 CPU, built from chips; `examples/mips/cpu_behavioral/` is the same CPU written with the behavioral constructs. Here the worked example runs a program, with each instruction disassembled by `mips-disasm`:
+The worked example is a single-cycle MIPS32 CPU, built from chips; `examples/mips/cpu/behavioral.hdl` is the same CPU written with the behavioral constructs. Here the worked example runs a program, with each instruction disassembled by `mips-disasm`:
 
 ```text
 $ mhdl run examples/mips/cpu/cpu.hdl std/mips.hdl --top Cpu \
