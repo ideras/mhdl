@@ -10,6 +10,7 @@ import (
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/trace"
@@ -273,8 +274,5 @@ func finalState(sm *sim.Sim) map[string]any {
 }
 
 func unwrapPath(err error) error {
-	if pe, ok := err.(*os.PathError); ok {
-		return pe.Err
-	}
-	return err
+	return memfile.OSError(err)
 }

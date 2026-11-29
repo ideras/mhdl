@@ -161,12 +161,15 @@ type Record struct {
 	File    string `json:"file"`
 	Line    int    `json:"line"`
 	Col     int    `json:"col"`
+	EndLine int    `json:"endLine"` // where the span ends, just after its last character
+	EndCol  int    `json:"endCol"`
 	Message string `json:"message"`
 	Help    string `json:"help"`
 }
 
 // Record returns the JSON form of d.
 func (d *Diagnostic) Record() Record {
-	pos := d.Span.Position()
-	return Record{Code: d.Code, File: pos.File, Line: pos.Line, Col: pos.Col, Message: d.Message, Help: d.Help}
+	pos, end := d.Span.Position(), d.Span.EndPosition()
+	return Record{Code: d.Code, File: pos.File, Line: pos.Line, Col: pos.Col, EndLine: end.Line, EndCol: end.Col,
+		Message: d.Message, Help: d.Help}
 }

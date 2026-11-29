@@ -233,13 +233,16 @@ func (f *File) allowed(path string) bool {
 }
 
 // realPath returns the absolute path of p with symbolic links resolved, so
-// that a link cannot lead outside the allowed directories.
+// that a link cannot lead outside the allowed directories. The path is made
+// absolute first, so that the links above the current directory resolve
+// too: on macOS /var is a link to /private/var, and on Windows a folder may
+// have a short name (RUNNER~1).
 func realPath(p string) (string, error) {
-	r, err := filepath.EvalSymlinks(p)
+	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(r)
+	return filepath.EvalSymlinks(abs)
 }
 
 // Result is the outcome of a spec, in the shape of the --json output.

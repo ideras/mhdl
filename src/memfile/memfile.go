@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -208,9 +209,22 @@ func located(path string, err error) error {
 }
 
 func ioError(op, path string, err error) error {
+	return fmt.Errorf("cannot %s '%s': %v", op, path, OSError(err))
+}
+
+// OSError is what a message says of an error of the system: the same words
+// on every system for a missing file and a forbidden one, which Windows
+// words its own way, and the error without its path otherwise.
+func OSError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errors.New("no such file or directory")
+	case errors.Is(err, fs.ErrPermission):
+		return errors.New("permission denied")
+	}
 	var pe *os.PathError
 	if errors.As(err, &pe) {
-		err = pe.Err
+		return pe.Err
 	}
-	return fmt.Errorf("cannot %s '%s': %v", op, path, err)
+	return err
 }

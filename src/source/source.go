@@ -80,6 +80,15 @@ func (s Span) Position() Position {
 	return s.File.Position(s.Start)
 }
 
+// EndPosition returns where the span ends: the place just after its last
+// character.
+func (s Span) EndPosition() Position {
+	if s.File == nil {
+		return Position{}
+	}
+	return s.File.Position(s.End)
+}
+
 // Text returns the source text the span covers.
 func (s Span) Text() string {
 	if s.File == nil {

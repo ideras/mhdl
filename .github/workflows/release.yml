@@ -1,0 +1,135 @@
+# Publishes a release when a version tag is pushed:
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# After the checks pass on Linux, Windows and macOS, it builds the archives
+# (Windows x64, Linux x64, a universal macOS binary) and the VS Code
+# extension, runs each archive from a folder of its own, and publishes them
+# with their checksums as the release of the tag. A tag with a '-', such as
+# v0.2.0-rc1, makes a pre-release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  linux-windows:
+    name: Linux and Windows archives, VS Code extension
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: make dist-linux dist-windows vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-windows
+          path: |
+            build/dist/*.tar.gz
+            build/dist/*.zip
+            build/*.vsix
+          if-no-files-found: error
+
+  macos:
+    name: macOS archive
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - run: make dist-macos
+      # From another folder, so that std/mips.hdl is the archive's.
+      - name: Run it natively and under Rosetta
+        run: |
+          dir=$(cd build/dist/mhdl-*-macos-universal && pwd)
+          lipo -archs "$dir/mhdl"
+          cd "$RUNNER_TEMP"
+          "$dir/mhdl" version
+          "$dir/mhdl" check "$GITHUB_WORKSPACE/examples/mips/cpu/cpu.hdl" std/mips.hdl
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$dir/mhdl" test --spec "$GITHUB_WORKSPACE/examples/mips/cpu/sum.json"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: build/dist/*.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    name: Run the ${{ matrix.name }} archive
+    needs: linux-windows
+    strategy:
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, archive: linux-x64.tar.gz }
+          - { name: Windows, os: windows-latest, archive: windows-x64.zip }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4 # for the examples
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-windows
+          path: artifacts
+      # From another folder, so that std/mips.hdl is the archive's.
+      - run: |
+          archive=$(find artifacts -name "*-${{ matrix.archive }}")
+          mkdir -p "$RUNNER_TEMP/x"
+          case "$archive" in
+            *.zip) unzip -q "$archive" -d "$RUNNER_TEMP/x" ;;
+            *) tar -xzf "$archive" -C "$RUNNER_TEMP/x" ;;
+          esac
+          examples=$PWD/examples
+          cd "$RUNNER_TEMP"
+          mhdl=$(find x -maxdepth 2 -type f \( -name mhdl -o -name mhdl.exe \))
+          "$mhdl" version
+          "$mhdl" check "$examples/mips/cpu/cpu.hdl" std/mips.hdl
+          "$mhdl" test --spec "$examples/mips/cpu/sum.json"
+
+  publish:
+    name: Publish the release
+    needs: [linux-windows, macos, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect the files and their checksums
+        run: |
+          mkdir release
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.vsix' \) -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -l release
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then pre=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag "${pre[@]}" \
+            --title "mhdl $GITHUB_REF_NAME" --notes-file packaging/release-notes.md --generate-notes

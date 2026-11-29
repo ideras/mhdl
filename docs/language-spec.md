@@ -805,7 +805,7 @@ mhdl run counter.hdl --top Counter --drive 'en=0:1, 50ns:0' --table
 }
 ```
 
-Compile errors appear in `errors` as `{ "code", "file", "line", "col", "message", "help" }`, with `ok` false and an empty `results`.
+Compile errors appear in `errors` as `{ "code", "file", "line", "col", "endLine", "endCol", "message", "help" }` (`endLine` and `endCol` are just after the text the error marks), with `ok` false and an empty `results`.
 
 **Exit codes**
 

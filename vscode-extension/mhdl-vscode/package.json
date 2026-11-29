@@ -1,15 +1,20 @@
 {
   "name": "mhdl",
   "displayName": "Mini-HDL",
-  "description": "Syntax highlighting for Mini-HDL (MHDL), a small structural HDL for computer organization courses",
-  "version": "0.7.0",
+  "description": "Syntax highlighting and diagnostics for Mini-HDL (MHDL), a small structural HDL for computer organization courses",
+  "version": "0.8.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.60.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Linters"
   ],
+  "activationEvents": [
+    "onLanguage:mhdl"
+  ],
+  "main": "./src/extension.js",
   "contributes": {
     "languages": [
       {
@@ -32,7 +37,52 @@
         "scopeName": "source.mhdl",
         "path": "./syntaxes/mhdl.tmLanguage.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "mhdl.check",
+        "title": "Check This File",
+        "category": "Mini-HDL"
+      }
+    ],
+    "configuration": {
+      "title": "Mini-HDL",
+      "properties": {
+        "mhdl.path": {
+          "type": "string",
+          "default": "mhdl",
+          "scope": "resource",
+          "markdownDescription": "The `mhdl` program that checks the files: a name on the `PATH`, or a path. A relative path with a `/` is read from the workspace folder, such as `build/mhdl` in the mhdl repository."
+        },
+        "mhdl.files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "More files to check with every MHDL file, such as `std/mips.hdl`. A `std/NAME.hdl` name is a file of the std folder of `mhdl`; other paths are read from the workspace folder."
+        },
+        "mhdl.lib": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The built-in libraries of the checks, as `--lib` takes them, such as `core`. Empty: the test spec's, or the default (`core,mips`)."
+        },
+        "mhdl.allow": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The only built-in chips a design may use, as `--allow` takes them, such as `Nand`. Empty: the test spec's, or any."
+        },
+        "mhdl.useSpecs": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check a file with the `files`, `lib` and `allow` of a test spec (`.json`) in its folder that names it in `files`, as `mhdl test` would: the first one by name."
+        }
+      }
+    }
   },
   "repository": {
     "type": "git",

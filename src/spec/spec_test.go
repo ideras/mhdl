@@ -28,9 +28,8 @@ func TestPaths(t *testing.T) {
 	write(t, filepath.Join(root, "mips/common/control.hdl"), "")
 	write(t, filepath.Join(root, "mips/cpu/cpu.hdl"), "")
 	write(t, filepath.Join(outside, "secret.hdl"), "")
-	if err := os.Symlink(filepath.Join(outside, "secret.hdl"), filepath.Join(root, "mips/cpu/link.hdl")); err != nil {
-		t.Fatal(err)
-	}
+	// Windows makes links only with Developer Mode or as an administrator.
+	links := os.Symlink(filepath.Join(outside, "secret.hdl"), filepath.Join(root, "mips/cpu/link.hdl")) == nil
 	spec := write(t, filepath.Join(root, "mips/cpu/sum.json"), `{ "kind": "run", "top": "Cpu" }`)
 	t.Chdir(root)
 
@@ -45,15 +44,17 @@ func TestPaths(t *testing.T) {
 	}
 	for p, want := range ok {
 		got, err := f.Path(p)
-		if err != nil || !strings.HasSuffix(got, want) {
+		if err != nil || !strings.HasSuffix(got, filepath.FromSlash(want)) {
 			t.Errorf("Path(%q) = %q, %v; want ...%s", p, got, err, want)
 		}
 	}
 	bad := map[string]string{
-		"/etc/passwd": "is an absolute path",
-		"missing.hdl": "cannot find",
-		"link.hdl":    "is outside", // a link that leads outside
+		filepath.Join(outside, "secret.hdl"):                 "is an absolute path",
+		"missing.hdl":                                        "cannot find",
 		"../../../" + filepath.Base(outside) + "/secret.hdl": "",
+	}
+	if links {
+		bad["link.hdl"] = "is outside" // a link that leads outside
 	}
 	for p, want := range bad {
 		if _, err := f.Path(p); err == nil || !strings.Contains(err.Error(), want) {
@@ -72,7 +73,7 @@ func TestPaths(t *testing.T) {
 	if _, err := f.Path("../common/control.hdl"); err != nil {
 		t.Errorf("../common with -I: %v", err)
 	}
-	if got, err := f.Path("control.hdl"); err != nil || !strings.HasSuffix(got, "mips/common/control.hdl") {
+	if got, err := f.Path("control.hdl"); err != nil || !strings.HasSuffix(got, filepath.FromSlash("mips/common/control.hdl")) {
 		t.Errorf("control.hdl through -I: %q %v", got, err)
 	}
 	// "files" are checked when the spec is loaded.
