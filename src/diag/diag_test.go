@@ -68,7 +68,7 @@ func TestListAndRecord(t *testing.T) {
 		t.Error("HasErrors")
 	}
 	r := l[1].Record()
-	if r != (Record{Code: "E001", File: "a.hdl", Line: 2, Col: 2, Message: "late"}) {
+	if r != (Record{Code: "E001", File: "a.hdl", Line: 2, Col: 2, EndLine: 2, EndCol: 3, Message: "late"}) {
 		t.Errorf("record = %+v", r)
 	}
 }

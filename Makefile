@@ -11,7 +11,7 @@ BUILD   := build
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
 GOBUILD := $(GO) -C src build -trimpath -ldflags '-X main.version=$(VERSION)'
 
-.PHONY: all build test examples check golden install uninstall vsix clean help
+.PHONY: all build test test-vscode examples check golden install uninstall vsix clean help
 
 all: build
 
@@ -37,7 +37,13 @@ test:
 examples: build
 	MHDL=$(BUILD)/mhdl DISASM=$(BUILD)/mips-disasm examples/run_examples.sh
 
+# The tests of the VS Code extension run its checks with build/mhdl. They
+# need Node.js; without it, check skips them.
+test-vscode: build
+	node --test vscode-extension/mhdl-vscode/test/*.test.js
+
 check: test examples
+	@if command -v node >/dev/null; then $(MAKE) --no-print-directory test-vscode; else echo "SKIP  the VS Code extension's tests (Node.js is not installed)"; fi
 
 # Rewrites examples/checks/*.golden after a deliberate change to a message.
 golden:
@@ -56,7 +62,7 @@ uninstall:
 	rm -rf $(DESTDIR)$(PREFIX)/share/mhdl
 
 # Packages the VS Code extension as build/mhdl-VERSION.vsix (needs Node.js).
-vsix:
+vsix: test-vscode
 	@mkdir -p $(BUILD)
 	cd vscode-extension/mhdl-vscode && npx --yes @vscode/vsce package --skip-license --out $(CURDIR)/$(BUILD)/ < /dev/null
 
@@ -67,7 +73,8 @@ help:
 	@echo 'make              build build/mhdl, build/mips-disasm and build/std'
 	@echo 'make test         go vet, gofmt and go test'
 	@echo 'make examples     build, then run examples/run_examples.sh'
-	@echo 'make check        test and examples: everything before a commit'
+	@echo 'make test-vscode  the tests of the VS Code extension (needs Node.js)'
+	@echo 'make check        test, examples and test-vscode: everything before a commit'
 	@echo 'make golden       rewrite examples/checks/*.golden'
 	@echo 'make install      install in PREFIX (default /usr/local; PREFIX=~/.local needs no sudo)'
 	@echo 'make uninstall    remove what install put in PREFIX'

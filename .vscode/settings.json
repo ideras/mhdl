@@ -1,0 +1,4 @@
+{
+  // The Mini-HDL extension checks with the mhdl that make builds here.
+  "mhdl.path": "build/mhdl"
+}

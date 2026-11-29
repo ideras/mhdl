@@ -82,10 +82,11 @@ make                         # build/mhdl, build/mips-disasm and build/std
 | `make` | builds `build/mhdl` and `build/mips-disasm`, and links `build/std` to the std folder |
 | `make test` | `go vet`, a `gofmt` check and `go test` |
 | `make examples` | builds, then runs every example with `examples/run_examples.sh` |
-| `make check` | `test` and `examples`: everything to run before a commit |
+| `make check` | `test`, `examples` and `test-vscode`: everything to run before a commit |
 | `make golden` | rewrites `examples/checks/*.golden` after a deliberate change to a message |
 | `make install` | installs `mhdl` and `mips-disasm` in `PREFIX/bin` and the std folder in `PREFIX/share/mhdl/std` (default `PREFIX` is `/usr/local`) |
 | `make uninstall` | removes what `make install` put in `PREFIX` |
+| `make test-vscode` | runs the tests of the VS Code extension with `build/mhdl` (needs Node.js; `make check` runs them when Node.js is installed) |
 | `make vsix` | packages the VS Code extension in `build/` (needs Node.js) |
 | `make clean` | removes `build/` |
 
@@ -112,7 +113,7 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 | `std/` | The reference chips written in MHDL: `core.hdl` and `mips.hdl` |
 | `examples/` | Example circuits with their test specs, which double as the acceptance tests (see [examples/README.md](examples/README.md)) |
 | `docs/` | The language spec, the component model and design proposals |
-| `vscode-extension/` | Syntax highlighting for VS Code ([its README](vscode-extension/mhdl-vscode/README.md)) |
+| `vscode-extension/` | The VS Code extension: syntax highlighting, and diagnostics from `mhdl check` as you save ([its README](vscode-extension/mhdl-vscode/README.md)). In this repository, `.vscode/settings.json` points it at `build/mhdl` |
 
 ## Documentation
 
