@@ -28,9 +28,10 @@ That is all it takes to reach a design, `mhdl chips`, `--allow` and the tests.
 ```go
 // PopCount counts the 1 bits of x.
 var PopCount = &builtin.Spec{
-	Name:   "PopCount",
-	Doc:    "y = the number of 1 bits in x",
-	Params: []builtin.Param{builtin.Req("N").Range(1, 64)},
+	Name:    "PopCount",
+	Doc:     "y = the number of 1 bits in x",
+	Example: "PopCount<8> pc(x <- total, y -> ones);",
+	Params:  []builtin.Param{builtin.Req("N").Range(1, 64)},
 	Pins: []builtin.Pin{
 		builtin.In("x", "N"),
 		builtin.Out("y", "clog2(N + 1)"), // enough bits for N
@@ -46,6 +47,8 @@ var PopCount = &builtin.Spec{
 **`Name`** is what a design writes: `PopCount<8> pc(x <- v, y -> ones);`. Pick a name no other library uses. Chips are `PascalCase`.
 
 **`Doc`** is one line, which `mhdl chips` shows next to the name. Say what the outputs are, in terms of the pins: `y = sel ? b : a`, not "a multiplexer".
+
+**`Example`** is one instance of the chip, as a design writes it, which `mhdl chips NAME` shows on its `use` line for students to copy. Take it from a real design when there is one, with signal names that say what they carry. `TestBuiltinExamples` in `src/elab` elaborates the example of every chip of `core` and `mips`, so a wrong one fails the tests.
 
 **`Params`** are the generics, in the order a design gives them by position:
 
@@ -81,9 +84,10 @@ A check that involves several parameters goes in **`Validate`**, an optional `fu
 // Accumulator adds d to its total at each clock edge where en is 1; clr
 // sets the total to 0, whatever en is.
 var Accumulator = &builtin.Spec{
-	Name:   "Accumulator",
-	Doc:    "q = the sum of d at the edges where en is 1; clr sets it to 0",
-	Params: []builtin.Param{builtin.P("N", 8).Range(1, 64)},
+	Name:    "Accumulator",
+	Doc:     "q = the sum of d at the edges where en is 1; clr sets it to 0",
+	Example: "Accumulator<8> acc(clk <- clk, d <- d, en <- en, clr <- clr, q -> total);",
+	Params:  []builtin.Param{builtin.P("N", 8).Range(1, 64)},
 	Pins: []builtin.Pin{
 		builtin.Clock("clk"),
 		builtin.InEdge("d", "N"), builtin.InEdge("en", "1"), builtin.InEdge("clr", "1"),
@@ -161,6 +165,7 @@ PopCount<N>                                        library core
   in   x[N]
   out  y[clog2(N + 1)]
   is   combinational
+  use  PopCount<8> pc(x <- total, y -> ones);
 ```
 
 ```mhdl
@@ -188,6 +193,6 @@ chip Sum {
 1. A package, `src/lib/NAME`, with `var Library = builtin.NewLibrary("NAME", ...)`.
 2. One entry in `libraries`, in `src/cmd/mhdl/main.go`: `"NAME": NAME.Library`. `--lib NAME`, `mhdl chips --lib NAME` and the help of E010 ("in the NAME library, which --lib leaves out") follow from it.
 3. To have it without `--lib`, add it to `defaultLibs`, next to `libraries`.
-4. A `TestContracts` in the package: `func TestContracts(t *testing.T) { testkit.Check(t, Library) }`.
+4. A `TestContracts` in the package: `func TestContracts(t *testing.T) { testkit.Check(t, Library) }`, and the library in the list of `TestBuiltinExamples`, which checks the examples.
 
 An instruction-set library configures the generic engines of `core` rather than writing chips of its own: `mips.RegFile` is `core.NewRegFile` with register 0 hardwired, and `mips.ALU` is `core.NewALU` with the course's op table. A RISC-V library would do the same with `x0` and its own table.

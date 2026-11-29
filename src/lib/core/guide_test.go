@@ -22,9 +22,10 @@ import (
 
 // PopCount counts the 1 bits of x.
 var PopCount = &builtin.Spec{
-	Name:   "PopCount",
-	Doc:    "y = the number of 1 bits in x",
-	Params: []builtin.Param{builtin.Req("N").Range(1, 64)},
+	Name:    "PopCount",
+	Doc:     "y = the number of 1 bits in x",
+	Example: "PopCount<8> pc(x <- total, y -> ones);",
+	Params:  []builtin.Param{builtin.Req("N").Range(1, 64)},
 	Pins: []builtin.Pin{
 		builtin.In("x", "N"),
 		builtin.Out("y", "clog2(N + 1)"), // enough bits for N
@@ -39,9 +40,10 @@ var PopCount = &builtin.Spec{
 // Accumulator adds d to its total at each clock edge where en is 1; clr
 // sets the total to 0, whatever en is.
 var Accumulator = &builtin.Spec{
-	Name:   "Accumulator",
-	Doc:    "q = the sum of d at the edges where en is 1; clr sets it to 0",
-	Params: []builtin.Param{builtin.P("N", 8).Range(1, 64)},
+	Name:    "Accumulator",
+	Doc:     "q = the sum of d at the edges where en is 1; clr sets it to 0",
+	Example: "Accumulator<8> acc(clk <- clk, d <- d, en <- en, clr <- clr, q -> total);",
+	Params:  []builtin.Param{builtin.P("N", 8).Range(1, 64)},
 	Pins: []builtin.Pin{
 		builtin.Clock("clk"),
 		builtin.InEdge("d", "N"), builtin.InEdge("en", "1"), builtin.InEdge("clr", "1"),
