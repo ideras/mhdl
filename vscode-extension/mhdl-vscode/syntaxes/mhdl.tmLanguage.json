@@ -86,12 +86,24 @@
           }
         },
         {
+          "comment": "on rising clk { ... }: a clock block; the words mean this only before the clock and '{'",
+          "match": "\\b(on)\\s+(rising)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.mhdl"
+            },
+            "2": {
+              "name": "keyword.control.mhdl"
+            }
+          }
+        },
+        {
           "name": "keyword.control.mhdl",
           "match": "\\b(for|if|else|select)\\b"
         },
         {
           "name": "storage.type.port.mhdl",
-          "match": "\\b(in|out|wire|const)\\b"
+          "match": "\\b(in|out|wire|const|reg)\\b"
         },
         {
           "name": "keyword.other.mhdl",

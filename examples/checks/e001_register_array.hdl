@@ -1,0 +1,11 @@
+// expect: E001  arrays of registers are not part of the language yet
+// A register is one value; a memory is a RAM, for now.
+//   mhdl check examples/checks/e001_register_array.hdl
+chip Regs {
+    in clock clk;
+    out      y[32];
+    reg      r[32][32];
+    impl {
+        y <- '0;
+    }
+}

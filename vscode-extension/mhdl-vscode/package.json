@@ -2,7 +2,7 @@
   "name": "mhdl",
   "displayName": "Mini-HDL",
   "description": "Syntax highlighting for Mini-HDL (MHDL), a small structural HDL for computer organization courses",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.60.0"

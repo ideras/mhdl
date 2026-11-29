@@ -1,0 +1,4 @@
+examples/checks/w006_register_never_written.hdl:7:14: warning[W006]: register 'state' is never written, so it stays at 0
+    7 |     reg      state[2];
+      |              ^^^^^
+  help: write it in a clock block: 'on rising clk { state <- ...; }'

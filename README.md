@@ -1,6 +1,6 @@
 # Mini-HDL
 
-Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
+Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it; registers (`reg state[2];`) are written in clock blocks, `on rising clk { … }`. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
 
 ```mhdl
 // Counts up by one at every clock edge while en is 1.
@@ -118,7 +118,7 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 
 - [Mini-HDL Language Specification](docs/language-spec.md): the language, the command line, test specs and diagnostics.
 - [Mini-HDL Component Model](docs/component-model.md): how the built-in chips are written in Go, and their libraries.
-- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the proposal for operators, `select`, the explicit clock, `reg`, `init`, `names` and arrays.
+- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the design of operators, `select`, the explicit clock and `reg` (built), and of `init`, `names` and arrays (planned).
 
 ## License
 

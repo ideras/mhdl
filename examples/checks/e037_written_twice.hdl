@@ -1,0 +1,17 @@
+// expect: E037  'count' is written twice, here and at line 13
+// Each register is written by one statement; select chooses between the
+// values it takes.
+//   mhdl check examples/checks/e037_written_twice.hdl --lib core
+chip TwoWrites {
+    in clock clk;
+    in       up, down;
+    out      value[4];
+    reg      count[4];
+    impl {
+        on rising clk {
+            count <- select up { 1: count + 'd1, 0: count };
+            count <- select down { 1: count - 'd1, 0: count };
+        }
+        value <- count;
+    }
+}

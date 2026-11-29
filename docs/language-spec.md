@@ -10,7 +10,7 @@ It keeps the Nand2Tetris idea (define a chip by wiring other chips together) and
 
 **Design principles**
 
-- **Structural at heart.** A user chip is a set of instances and wires, and behavior lives in built-in chips implemented in Go. Operators on signals and `select` write logic in one line, but each is shorthand for built-in chips (see Behavioral shorthand).
+- **Structural at heart.** A user chip is a set of instances and wires, and behavior lives in built-in chips implemented in Go. Operators on signals, `select` and registers write logic and state in a few lines, but each is shorthand for built-in chips (see Behavioral shorthand).
 - **Generic core.** Built-in chips come in libraries. The simulator, the command line and the test runner name no MIPS chip: `InstrMem`, `RegFile`, the ALU encoding and the MIPS register names come from the `mips` library, built on generic parts.
 - **Direction is explicit.** `pin <- signal` feeds an input; `pin -> signal` takes an output. The compiler rejects the wrong arrow.
 - **One clock, in sight.** A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state inside it, `clk <- clk`, as a schematic draws it. The tool drives the top chip's clock, one rising edge per cycle (see The clock).
@@ -44,7 +44,7 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | --- | --- |
 | Comments | `// to end of line` and `/* block, not nested */`. A block of `//` lines directly above `chip`, with no blank line between, is the chip's documentation, and a `//` comment after a port line's `;` documents the pins of that line; `mhdl chips` shows both |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
-| Keywords | `chip in out impl wire const for if else probe true false select` (reserved, never usable as names). |
+| Keywords | `chip in out impl wire const for if else probe true false select reg` (reserved, never usable as names). `clock` after `in`, and `on rising` at the start of a statement, are words only there |
 | Discard name | `_` means "unused output" in a connection |
 | Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). It has no width, and is used only in compile-time expressions, generic arguments, repetition counts and `select` labels |
 | Sized literal | `<width>'<base><digits>`: `32'd4`, `5'd31`, `8'hFF`, `1'b0`. The value must fit the width |
@@ -82,12 +82,14 @@ A user chip may reuse the name of a built-in chip. This `Not` then replaces the 
 ```
 file      = { chip } ;
 chip      = "chip" ID [ "<" param { "," param } ">" ]
-            "{" { port } "impl" "{" { stmt } "}" "}" ;
+            "{" { port } { regline } "impl" "{" { stmt } "}" "}" ;
 param     = ID [ "=" expr ] ;
 port      = ( "in" | "out" ) decl { "," decl } ";"  |  "in" "clock" ID ";" ;
 decl      = ID [ "[" expr "]" ] ;
+regline   = "reg" decl { "," decl } ";" ;
 
-stmt      = wire | const | assign | instance | for | if | probe ;
+stmt      = wire | const | assign | instance | for | if | probe | block ;
+block     = "on" "rising" ID "{" { assign } "}" ;
 wire      = "wire" wdecl { "," wdecl } ";" ;
 wdecl     = decl [ "<-" value ] ;
 const     = "const" ID "=" expr ";" ;
@@ -255,7 +257,7 @@ wire branchOff <- {imm32[29..0], 2'b00};        // shift left by 2
 
 ## Behavioral shorthand
 
-Operators on signals and `select` write logic in one line. Each is shorthand for built-in chips, which the elaborator puts in its place before the netlist is built: `a & b` is an `And`, `count + 'd1` an `Add`, a `select` a multiplexer. The simulator, loop detection (E040), test specs and `mhdl check` see ordinary chips, and `--allow` counts each construct as the chips it stands for, so an exercise that asks for an AND built from `Nand` cannot be solved with `&`. The rules of the language stay: one driver per bit, exact widths, and `for` and `if` at compile time. There is no procedural code, no "last assignment wins" and no run-time `if`.
+Operators on signals and `select` write logic in one line, and registers with clock blocks write state. Each is shorthand for built-in chips, which the elaborator puts in its place before the netlist is built: `a & b` is an `And`, `count + 'd1` an `Add`, a `select` a multiplexer, a register a `Reg`. The simulator, loop detection (E040), test specs and `mhdl check` see ordinary chips, and `--allow` counts each construct as the chips it stands for, so an exercise that asks for an AND built from `Nand` cannot be solved with `&`. The rules of the language stay: one driver per bit, exact widths, and `for` and `if` at compile time. There is no procedural code, no "last assignment wins" and no run-time `if`.
 
 **Operators**
 
@@ -315,10 +317,42 @@ aluCtl <- select aluOp {
 | `<`, `>` | `Lt` |
 | `<=`, `>=` | `Lt` and `Not` |
 | `select` | `Mux` |
+| `reg` | `Reg` |
 
 - The message names the construct: `'&' is an And, which is not allowed in this exercise`, with the help line of E060.
 - The constructs always use the `core` chips: `--lib` chooses the chips a design may name, and a user chip called `And` (W003) does not change `&`.
 - Their chips and results are hidden. A result is a signal named after its text (`count + 'd1`), which messages and loop reports use (`combinational loop: t -> a + t -> t`), but which has no path for `--watch` and is not in traces. To watch a value, give it a name: `wire next <- count + 'd1;`.
+
+**Registers and clock blocks**
+
+```
+chip Counter<N = 8> {
+    in clock clk;
+    in       rst, en;
+    out      count[N];
+    reg      value[N];               // the chip's state
+    impl {
+        on rising clk {
+            value <- select {rst, en} {
+                2'b00: value,        // hold
+                2'b01: value + 'd1,  // count
+                _:     '0            // reset, whatever en is
+            };
+        }
+        count <- value;
+    }
+}
+```
+
+- **Declaring.** `reg NAME[W];` declares a register: a signal that changes only at the clock edge, `W` bits wide (1 bit without brackets). The `reg` lines come after the ports (E001 otherwise), one line may declare several (`reg a[8], b;`), and generics may size them. The ports say what goes in and out of a chip, the `reg` lines what state it holds, and `impl` how it works. Arrays of registers are not part of the language yet (E001).
+- **Writing: the clock block.** `on rising CLOCK { … }`, in `impl` (also inside `if` and `for`), holds the writes that happen at the rising edge of the chip's clock: E036 when `CLOCK` is anything else. Each statement is `NAME <- VALUE;` (or `(VALUE) -> NAME;`). A chip may have several clock blocks, all on its one clock: one per register, or per part of the design.
+- **The block is not procedural.** The order of its statements means nothing. Every value is computed from the values before the edge, and every register takes its new value at the same edge, so `value + 'd1` reads the old value and is no combinational loop, and `a <- b; b <- a;` swaps two registers.
+- **One statement per register** (E037): a second statement, a write of a register outside a clock block, an instance output driving it, a slice of it, or a clock block that writes a wire or an `out` port. A register that no block writes keeps its power-on value, 0, with warning W006, and one that nothing reads gets W001.
+- **Hold: the register's own name.** An arm of a `select` whose value is the register itself, at any depth of nested `select`s, keeps its value, as `2'b00: value` above does. It becomes the enable of the register's `Reg`, so a hold needs no feedback multiplexer. To make a register change less often, keep the clock and hold it: `select tick { 1: next, 0: state }`.
+- **Power-on value: 0.** A start value comes from a reset, as in real hardware: `pc <- select rst { 1: 32'h00400000, 0: pcNext };` is a synchronous reset, and the reset is an ordinary input that a waveform drives (`--drive 'rst=0:1, 1:0'`). A register that must start at another value without a reset is a `Reg<32, 0x00400000>`, as the worked example's `pcReg` is.
+- **What it becomes.** Each register is a `Reg<W> NAME(clk <- CLOCK, d <- VALUE, we <- ENABLE, q -> NAME)`, where `ENABLE` is 0 in the cycles where a hold arm is taken (1 when the value has none) and `VALUE` leaves the hold arms out. `--allow` counts a register as a `Reg`.
+- **One name, two things.** `top.value` names both the signal and the register's one-cell memory, which always hold the same value when the tool looks: `--watch top.value` and a spec's `signals` read the signal, and `--set top.value=…`, `--dump top.value`, `init` and `expect.state` use the cell. The pins of its `Reg` are `top.value.d`, `top.value.we` and so on.
+- **Later:** a `reg` driving an `out` port directly, and arrays of registers as memories (see *docs/proposals/behavioral-constructs.md*). Meanwhile, `reg value[N];` and `count <- value;`, as above.
 
 ## Built-in chips
 
@@ -708,7 +742,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 
 | Code | Problem | Example message | Example help |
 | --- | --- | --- | --- |
-| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, an expression before `->` without parentheses, and a clock line with more than one name or a width | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
+| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, an expression before `->` without parentheses, a clock line with more than one name or a width, a `reg` line after a port or with an array, and anything but a register write in a clock block | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
 | E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` | `RegFile is in the mips library, which --lib leaves out`; `MipsControl is in std/mips.hdl: name that file too, ...` |
 | E011 | Unknown pin | `chip Mux<8> has no pin 'c'` | `its pins are a, b, sel and y; 'b' is not connected` |
 | E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` | `an input pin is fed from a signal: a <- signal` |
@@ -725,17 +759,19 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
 | E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
 | E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
-| E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
+| E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; `on rising tick: 'tick' is not the clock of chip SlowCounter` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
+| E037 | A register written out of place | `'pc' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers` | `a register changes only at the clock edge: 'on rising clk { pc <- ...; }'`; `write each register in one statement, and choose between its values with select` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
 | E050 | Generic argument missing or invalid | `chip Eq needs a value for 'N'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
 | E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` | for a repetition count of 0: `... choose the value with an 'if'` |
 | E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
-| W001 | Wire, implicit signal or clock never read | `wire 'tmp' is never used`; `the clock 'clk' is never used` | `remove it if the chip does not need it` |
+| W001 | Wire, implicit signal, register or clock never read | `wire 'tmp' is never used`; `register 'spare' is never read`; `the clock 'clk' is never used` | `remove it if the chip does not need it` |
 | W002 | Watch path matches nothing, or only the clock outside a trace | `--watch 'top.add.carry' not found`; `--watch 'clk' is the clock, which has no value during a cycle` | `the pins of top.add are a, b, cin, sum and cout` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
 | W004 | A `select` arm `_` that no value reaches | `every value of 'sel' has an arm, so '_' is never taken` | `remove it` |
 | W005 | `'1` as an operand of `+`, `-` or a comparison | `'1 is all ones here (0xff), not the number 1` | `write 'd1 for the number 1` |
+| W006 | A register that no clock block writes | `register 'state' is never written, so it stays at 0` | `write it in a clock block: 'on rising clk { state <- ...; }'` |
 
 Each code has an example in `examples/checks/`, one file per code or case, whose comment names the command that shows it. Next to it, a `.golden` file holds the exact text the tool prints, caret and help line included, and a test compares the two, so the messages stay stable (`make golden` rewrites them after a deliberate change). A misspelled pin (E011) hides the E013 of the input pin it most likely stands for.
 
@@ -802,7 +838,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes forty-one choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes forty-three choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -839,7 +875,7 @@ This draft makes forty-one choices on your behalf, and each is easy to reverse b
 - The tool knows no instruction set. A view other than `:dec` and `:signed` is a program given with `--view`, which speaks the line protocol of GTKWave's filter processes, and the MIPS disassembler is a separate reference program that an instructor can leave out.
 - A view adds a column: a dump keeps its hex values next to the view's text.
 - A misspelled pin (E011) hides the E013 of the input it most likely stands for, since both report one mistake.
-- Operators on signals and `select` are shorthand for built-in chips, which the elaborator puts in their place, so the simulator does not change and `--allow` counts each construct as its chips. They use the `core` chips whatever `--lib` says. (The design is *docs/proposals/behavioral-constructs.md*, which also plans `reg`, `init`, `names` and arrays.)
+- Operators on signals and `select` are shorthand for built-in chips, which the elaborator puts in their place, so the simulator does not change and `--allow` counts each construct as its chips. They use the `core` chips whatever `--lib` says. (The design is *docs/proposals/behavioral-constructs.md*, which also plans `init`, `names` and arrays.)
 - `select` is the only multiplexer construct: there is no `?:`. A `select` on more than one bit becomes a table multiplexer made for it, one node however many arms it has.
 - Signals have no shifts and no bare integers: a shift by a constant is a concatenation, and a number next to an operand is an unsized literal (`'d1`).
 - Parentheses are required where `&`, `|` or `^` meet each other, a comparison or arithmetic, and around an expression before `->`.
@@ -847,6 +883,8 @@ This draft makes forty-one choices on your behalf, and each is easy to reverse b
 - A cycle lasts one period, 10 ns unless `--period` or a spec's `period` sets it; the period sets the time of traces, waveforms and reports, never a result.
 - Inputs change over time through waveforms (`drive` in run tests, `--drive` on `mhdl run`), only at the start of a cycle, with their times in order; a run does not stop at a fixed point before the last change. There is no reset port and no repeating waveform.
 - The clock has no value during a cycle: tables and JSON rows leave it out, and naming it in `--set`, `--drive`, `--until`, a vector or `expect` is an error.
+- Registers are declared after the ports (`reg value[N];`) and written in clock blocks (`on rising clk { … }`), one statement per register; a hold names the register itself and becomes its enable; a register starts at 0 and gets other start values from a reset.
+- A register is a `Reg` named after it, so `top.value` is both its signal and its one-cell memory.
 
 **Open questions**
 

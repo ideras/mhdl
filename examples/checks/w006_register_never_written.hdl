@@ -1,0 +1,11 @@
+// expect: W006  register 'state' is never written, so it stays at 0
+// A register that no clock block writes keeps its power-on value, 0.
+//   mhdl check examples/checks/w006_register_never_written.hdl --lib core
+chip Frozen {
+    in clock clk;
+    out      busy;
+    reg      state[2];
+    impl {
+        busy <- state == 2'd1;
+    }
+}

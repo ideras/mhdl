@@ -1,6 +1,6 @@
 # Mini-HDL Behavioral Constructs (Proposal)
 
-Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 and 2 of the build order (§12) are built; the rest is not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
+Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 3 of the build order (§12) are built; the rest is not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
 
 **Revisions, at the instructor's request** (2 to 5 on Nov 27, 2026, and 6 on Nov 28):
 
@@ -30,6 +30,7 @@ Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 and 2 of the build orde
   - the instructor accepted the recommendations on the five points this revision opened, and on how `STRIDE` gives cells their addresses (§4, §13).
 - **Stage 1 (Nov 28), built:** operators, `select`, unsized literals, `Lt` and the `--allow` mapping (§12), with three more decisions: a `select` on more than one bit becomes a table multiplexer (§2), the constructs ignore `--lib` (§8), and an expression before `->` goes in parentheses (§1).
 - **Stage 2 (Nov 28), built:** the explicit clock, `--period` and waveforms (§7), with five more decisions on traces, tables, chip tests, waveform order and JSON (§13, 38 to 42).
+- **Stage 3 (Nov 28), built:** `reg` declarations and clock blocks (§3), with eight more decisions on the details (§13, 43 to 50).
 
 ## Goals and principles
 
@@ -570,13 +571,13 @@ The message names the construct: `error[E060]: '&' is an And, which is not allow
 | E024 | `select` does not cover every value | `select on 'state' does not cover 3` | `add a '_:' arm, or the missing values` |
 | E035 | `select` label given twice | `label 0x20 is given twice` | `keep one arm for each label` |
 | E036 | Clock wiring | `'en' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; (stage 3) `on rising en: 'en' is not the clock of chip Counter` | `connect the clock of chip Cpu: 'clk <- clk'`; `to slow a circuit down, use an enable` |
-| E037 | A register written out of place | `'value' is a register: write it in an 'on rising clk' block`; `'r' is written twice, but a register array has one write port`; `'next' is a wire, and a clock block writes only registers` | `write each register in one statement of a clock block` |
+| E037 | A register written out of place | `'value' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers`; `a clock block writes a whole register, not 'r[1..0]'`; (stage 5) `'r' is written twice, but a register array has one write port` | `write each register in one statement, and choose between its values with select` |
 | E053 | Invalid `init` | `RegFile has no register 32`; `'$gq' is not a cell name of rf`; `Mux is not a memory, so it takes no init`; `a reg starts at 0, so 'pc' takes no init` | `did you mean '$gp'?` |
 | E054 | Invalid `names` | `'8' cannot name a cell: it reads as an address`; `'$t0' names cells 8 and 9`; `Reg has one cell, so it takes no names`; `the cells of rf.r are named twice, in MipsRegs and in Cpu` | `a name is an optional '$', then letters, digits and '_'` |
 | E060 | Construct not allowed | `'+' is an Add, which is not allowed in this exercise` | as today |
 | W004 | Unreachable `_` arm | `every value of 'aluOp' has an arm, so '_' is never taken` | `remove it` |
 | W005 | `'1` as an operand of `+`, `-` or a comparison | `'1 is all ones here (0xff), not the number 1` | `write 'd1 for the number 1` |
-| W006 | A `reg` that no clock block writes | `'value' is never written, so it stays at 0` | `write it in an 'on rising clk' block` |
+| W006 | A `reg` that no clock block writes | `register 'value' is never written, so it stays at 0` | `write it in a clock block: 'on rising clk { value <- ...; }'` |
 
 Each new code gets a file in `examples/checks/` and a `.golden` file. Errors in a waveform are spec errors, reported as today's are: `'25ns' is inside cycle 2 (20 ns to 30 ns); a change happens at the start of a cycle`.
 
@@ -670,7 +671,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
 
 1. Operators, `select`, unsized literals, `Lt`, the `--allow` mapping (all combinational, one step). **Done** (Nov 28).
 2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`. **Done** (Nov 28).
-3. `reg` declarations and clock blocks.
+3. `reg` declarations and clock blocks. **Done** (Nov 28).
 4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`.
 5. Arrays: arrays of signals, run-time indexes, and register arrays as memories, with a base and a stride.
 
@@ -680,7 +681,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 42 on Nov 28):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 50 on Nov 28):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -724,5 +725,13 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 40. A chip test may give a `period`, for the time of its trace (§7).
 41. Waveform times are written in the order they happen; two times on one cycle, and a change at or after the cycle ceiling, are errors (§7).
 42. `mhdl run --json` gives `period` and `time` as times, `"10ns"` and `"120ns"`, next to `cycles` (§7).
+43. The `reg` lines come after all the port lines; a port after a `reg` line is E001, whose help says to move it up (§3).
+44. A statement of a clock block writes a whole register: a slice as its target is E037 (§3).
+45. Clock blocks may sit inside `if` and `for`, as any statement, and take both arrow forms, `r <- v;` and `(v) -> r;` (§3).
+46. A register that no block writes is still a `Reg` (with W006), so `--set` and `init` can give it a value it keeps (§3).
+47. A register that nothing reads gets W001, as a wire does (§3).
+48. Arrays of registers (`reg r[8][32];`) are E001 until stage 5 (§4).
+49. `on falling` is E001: registers change at the rising edge (§3).
+50. A hold arm leaves the data: the data is the `select` without its hold arms, and with one arm left it is that arm's value, with no multiplexer; the enable is a `select` on the same selector (§3).
 
-**Open:** none. Stages 1 and 2 of the build order (§12) are built; the next step is stage 3, `reg` and clock blocks, after a discussion of how it will be built.
+**Open:** none. Stages 1 to 3 of the build order (§12) are built; the next step is stage 4, `init` and `names`, after a discussion of how it will be built.

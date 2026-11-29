@@ -63,10 +63,10 @@ func (p *printer) chip(c *Chip) {
 	p.indent++
 	// The names line up after the longest keyword: "in clock " when the
 	// chip has a clock.
-	in, out := "in  ", "out "
+	in, out, reg := "in  ", "out ", "reg "
 	for _, port := range c.Ports {
 		if port.Clock {
-			in, out = "in       ", "out      "
+			in, out, reg = "in       ", "out      ", "reg      "
 		}
 	}
 	for _, port := range c.Ports {
@@ -78,6 +78,9 @@ func (p *printer) chip(c *Chip) {
 		default:
 			p.line(in, decls(port.Decls), ";")
 		}
+	}
+	for _, r := range c.Regs {
+		p.line(reg, decls(r.Decls), ";")
 	}
 	p.line("impl {")
 	p.block(c.Body)
@@ -145,6 +148,14 @@ func (p *printer) stmt(s Stmt) {
 			p.block(s.Else)
 			break
 		}
+		p.line("}")
+	case *ClockBlock:
+		p.line("on rising ", s.Clock.Name, " {")
+		p.indent++
+		for _, a := range s.Body {
+			p.stmt(a)
+		}
+		p.indent--
 		p.line("}")
 	case *ProbeStmt:
 		var rs []string

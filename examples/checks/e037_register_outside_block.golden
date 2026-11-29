@@ -1,0 +1,4 @@
+examples/checks/e037_register_outside_block.hdl:10:9: error[E037]: 'pc' is a register: write it in an 'on rising clk' block
+   10 |         pc <- next;
+      |         ^^
+  help: a register changes only at the clock edge: 'on rising clk { pc <- ...; }'

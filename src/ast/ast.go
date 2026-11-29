@@ -33,7 +33,14 @@ type Chip struct {
 	Name   *Ident
 	Params []*Param
 	Ports  []*Port
-	Body   []Stmt // the statements of the impl block
+	Regs   []*RegLine // the registers, declared after the ports
+	Body   []Stmt     // the statements of the impl block
+}
+
+// RegLine declares registers: "reg value[N], ready;".
+type RegLine struct {
+	At    source.Span
+	Decls []*Decl
 }
 
 // Param is a generic parameter of a chip.
@@ -129,6 +136,14 @@ type IfStmt struct {
 	Then   []Stmt
 	Else   []Stmt
 	ElseIf bool
+}
+
+// ClockBlock is "on rising clk { value <- next; }": the registers it writes
+// take their new values at the rising edge of the clock, all at once.
+type ClockBlock struct {
+	At    source.Span
+	Clock *Ident
+	Body  []*AssignStmt
 }
 
 // ProbeStmt is "probe pc, inst;".
@@ -419,6 +434,8 @@ func (x *InstanceStmt) Span() source.Span { return x.At }
 func (x *ForStmt) Span() source.Span      { return x.At }
 func (x *IfStmt) Span() source.Span       { return x.At }
 func (x *ProbeStmt) Span() source.Span    { return x.At }
+func (x *RegLine) Span() source.Span      { return x.At }
+func (x *ClockBlock) Span() source.Span   { return x.At }
 func (x *Label) Span() source.Span        { return x.At }
 func (x *Conn) Span() source.Span         { return x.At }
 func (x *Ref) Span() source.Span          { return x.At }
@@ -464,6 +481,7 @@ func (*InstanceStmt) stmtNode() {}
 func (*ForStmt) stmtNode()      {}
 func (*IfStmt) stmtNode()       {}
 func (*ProbeStmt) stmtNode()    {}
+func (*ClockBlock) stmtNode()   {}
 
 func (*Ref) valueNode()        {}
 func (*SizedLit) valueNode()   {}

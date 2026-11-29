@@ -84,7 +84,8 @@ expect 0      -- check $C/gates/gates.hdl --lib core --allow Nand
 expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --allow Nand
 for spec in gates/gates adders/adders parts/parts counter/counter counter/drive counter/countto shiftreg/shiftreg \
             sevenseg/sevenseg memincrement/memincrement \
-            behavioral/sevenseg_table behavioral/demux behavioral/minmax; do
+            behavioral/sevenseg_table behavioral/demux behavioral/minmax \
+            behavioral/regcounter behavioral/traffic; do
     expect 0  -- test --spec $C/$spec.json
 done
 # --set on a top input, --cycles 0 to settle a combinational chip once
@@ -92,6 +93,11 @@ expect 0      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.tabl
 # operators and select: the chips they stand for count under --allow
 expect 0      -- run $C/behavioral/behavioral.hdl --top MinMax --set a=9 --set b=4 --cycles 0
 expect 2 E060 -- check $C/behavioral/behavioral.hdl --lib core --allow Nand
+# registers: a clock block, a hold, and the register as a one-cell memory by its name
+shows 0 'after 11 cycles (110 ns)'   -- run $C/behavioral/registers.hdl --top TrafficLight \
+                                         --drive 'rst=0:1, 1:0' --drive 'tick=4:1, 5:0, 9:1, 10:0'
+shows 0 'top.value: 0x03'            -- run $C/behavioral/registers.hdl --top RegCounter --drive 'en=0:1, 3:0' --dump top.value
+expect 2 E060 -- check $C/behavioral/registers.hdl --lib core --allow Nand,Add,Mux
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
 # the clock: the tool drives it; a waveform drives an input, at the start of a cycle

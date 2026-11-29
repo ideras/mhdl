@@ -1,0 +1,58 @@
+// Registers: a chip declares its state with 'reg' lines, after the ports,
+// and writes it in clock blocks, 'on rising clk { ... }'. An arm that names
+// the register itself holds its value. Each register is a Reg named after
+// it, so the structural counter of examples/core/counter stays the exercise.
+//
+//   mhdl test --spec examples/core/behavioral/regcounter.json
+//   mhdl test --spec examples/core/behavioral/traffic.json
+//   mhdl run  examples/core/behavioral/registers.hdl --top TrafficLight \
+//       --drive 'rst=0:1, 1:0' --drive 'tick=4:1, 5:0, 9:1, 10:0' --table
+
+// Counts up by one at every clock edge while en is 1; rst sets it to 0,
+// whatever en is. The register value is the memory top.value.
+chip RegCounter<N = 8> {
+    in clock clk;
+    in       rst, en;
+    out      count[N];
+    reg      value[N];
+    impl {
+        on rising clk {
+            value <- select {rst, en} {
+                2'b00: value,        // hold
+                2'b01: value + 'd1,  // count
+                _:     '0            // reset
+            };
+        }
+        count <- value;
+    }
+}
+
+// A traffic light, a Moore machine: green, yellow, red, green, ... tick is 1
+// when the current light has lasted long enough. rst turns it red.
+chip TrafficLight {
+    in clock clk;
+    in       rst, tick;
+    out      green, yellow, red;
+    reg      state[2];
+    impl {
+        const GREEN = 0;
+        const YELLOW = 1;
+        const RED = 2;
+        wire next[2] <- select state {
+            $GREEN:  $YELLOW,
+            $YELLOW: $RED,
+            $RED:    $GREEN,
+            _:       $RED            // the fourth value of a 2-bit state
+        };
+        on rising clk {
+            state <- select {rst, tick} {
+                2'b00: state,        // hold
+                2'b01: next,         // the light has lasted long enough
+                _:     $RED          // reset, whatever tick is
+            };
+        }
+        green  <- state == $GREEN;
+        yellow <- state == $YELLOW;
+        red    <- state == $RED;
+    }
+}

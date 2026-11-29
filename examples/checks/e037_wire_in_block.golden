@@ -1,0 +1,4 @@
+examples/checks/e037_wire_in_block.hdl:12:13: error[E037]: 'next' is a wire, and a clock block writes only registers
+   12 |             next <- d;
+      |             ^^^^
+  help: declare it as a register, 'reg next[8];', or drive it outside the block

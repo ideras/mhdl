@@ -35,6 +35,7 @@ const (
 	sigWire
 	sigImplicit // declared by being driven
 	sigHidden   // the bus of a concatenation or repetition
+	sigReg      // a register: "reg value[N];", written in a clock block
 )
 
 type signal struct {
@@ -42,9 +43,10 @@ type signal struct {
 	width   int
 	kind    sigKind
 	decl    source.Span
-	used    bool // read somewhere, or probed
-	bad     bool // its declaration had an error: skip checks that involve it
-	clock   bool // the chip's clock, "in clock clk;"
+	used    bool            // read somewhere, or probed
+	bad     bool            // its declaration had an error: skip checks that involve it
+	clock   bool            // the chip's clock, "in clock clk;"
+	written *ast.AssignStmt // a register: the statement of a clock block that writes it
 	drivers []driver
 }
 
@@ -102,7 +104,8 @@ type ctx struct {
 	assigns  []*pendAssign
 	probes   [][]rRef
 	hiddenN  map[string]int
-	clock    *signal // the chip's clock, or nil
+	clock    *signal   // the chip's clock, or nil
+	regs     []*signal // the registers, in declaration order
 }
 
 type pinInfo struct {
@@ -194,6 +197,8 @@ type pendAssign struct {
 	src     rValue
 	declare bool // "wire s <- value;": declare s as a wire, with the value's width
 	skip    bool
+	block   *ast.ClockBlock // the clock block that holds the statement, or nil
+	blockOK bool            // the block names the chip's clock
 }
 
 func (c *ctx) errorf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
@@ -232,6 +237,19 @@ func elaborate(d *Design, t *chipType) {
 		}
 	}
 	t.portsOK = !c.failed
+	for _, line := range t.chip.Regs {
+		for _, dcl := range line.Decls {
+			s := c.declare(dcl.Name, dcl.Width, sigReg, sc)
+			if s == nil {
+				continue
+			}
+			c.regs = append(c.regs, s)
+			if c.d.allow != nil && !c.d.allow["Reg"] {
+				c.errorf("E060", dcl.Name.At, "register '%s' is a Reg, which is not allowed in this exercise", s.name).
+					WithHelp("the built-in chips allowed here are: %s", c.d.allowList())
+			}
+		}
+	}
 	c.stmts(t.chip.Body, sc, false)
 	c.implicit()
 	c.build()
@@ -378,6 +396,12 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 			c.instance(s, sc, inLoop)
 		case *ast.AssignStmt:
 			c.assigns = append(c.assigns, &pendAssign{stmt: s, target: c.ref(s.Target, sc), src: c.value(s.Source, sc)})
+		case *ast.ClockBlock:
+			ok := c.blockClock(s)
+			for _, a := range s.Body {
+				c.assigns = append(c.assigns, &pendAssign{stmt: a, target: c.ref(a.Target, sc), src: c.value(a.Source, sc),
+					block: s, blockOK: ok})
+			}
 		case *ast.ProbeStmt:
 			var refs []rRef
 			for _, r := range s.Refs {
@@ -683,7 +707,7 @@ func (c *ctx) implicit() {
 	for progress := true; progress; {
 		progress = false
 		for _, pa := range c.assigns {
-			if pa.skip || c.t.byName[pa.target.name] != nil {
+			if pa.skip || pa.block != nil || c.t.byName[pa.target.name] != nil {
 				continue
 			}
 			if pa.src.kind == vBad {
@@ -753,8 +777,13 @@ func (c *ctx) build() {
 		c.buildInst(pi)
 	}
 	for _, pa := range c.assigns {
-		c.buildAssign(pa)
+		if pa.block != nil {
+			c.buildClocked(pa)
+		} else {
+			c.buildAssign(pa)
+		}
 	}
+	c.unwrittenRegs()
 	for _, refs := range c.probes {
 		for _, r := range refs {
 			if s := c.t.byName[r.name]; s != nil && s.clock && !r.index {
@@ -1271,6 +1300,15 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 			WithHelp("the chip that uses this one drives '%s'; drive a wire or an 'out' port instead", r.name)
 		return operand{}, false
 	}
+	if s.kind == sigReg {
+		s.bad = true // no W006 and no W001 for the same mistake
+		if c.clock != nil {
+			c.clock.used = true
+		}
+		c.errorf("E037", r.span, "'%s' is a register: write it in an 'on rising %s' block", r.name, c.clockName()).
+			WithHelp("a register changes only at the clock edge: 'on rising %s { %s <- ...; }'", c.clockName(), r.name)
+		return operand{}, false
+	}
 	lo, width, ok := c.bits(s, r)
 	if !ok {
 		return operand{}, false
@@ -1327,6 +1365,13 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 
 func (c *ctx) checkDrivers() {
 	for _, s := range c.t.signals {
+		if s.kind == sigReg {
+			if !s.used && !s.bad && s.written != nil {
+				c.d.warnf("W001", s.decl, "register '%s' is never read", s.name).
+					WithHelp("remove it if the chip does not need it, with its statement in the clock block")
+			}
+			continue
+		}
 		if s.clock && !s.used && !s.bad {
 			c.d.warnf("W001", s.decl, "the clock '%s' is never used", s.name).
 				WithHelp("connect it to the clock pins of the chips with state, as in 'clk <- %s', or remove 'in clock %s;' if chip %s has none",

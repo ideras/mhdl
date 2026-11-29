@@ -22,6 +22,7 @@ func TestExamplesParse(t *testing.T) {
 		"e001_expression_arrow.hdl":  "E001",
 		"e001_missing_semicolon.hdl": "E001",
 		"e001_mixed_operators.hdl":   "E001",
+		"e001_register_array.hdl":    "E001",
 		"e001_shift_operator.hdl":    "E001",
 		"e022_literal_too_big.hdl":   "E022",
 		"e023_bare_integer.hdl":      "E023",

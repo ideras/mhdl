@@ -205,8 +205,15 @@ func (p *parser) chip() *ast.Chip {
 	for p.tok.Kind == lexer.In || p.tok.Kind == lexer.Out {
 		c.Ports = append(c.Ports, p.port())
 	}
+	for p.tok.Kind == lexer.Reg {
+		c.Regs = append(c.Regs, p.regLine())
+		if p.tok.Kind == lexer.In || p.tok.Kind == lexer.Out {
+			p.fail(p.errHere("the ports are declared before the registers").
+				WithHelp("move this line above the 'reg' lines: the ports say what goes in and out, the registers what the chip holds"))
+		}
+	}
 	if p.tok.Kind != lexer.Impl {
-		d := p.errHere("expected 'in', 'out' or 'impl' in chip '%s', found %s", c.Name.Name, p.tok.Describe())
+		d := p.errHere("expected 'in', 'out', 'reg' or 'impl' in chip '%s', found %s", c.Name.Name, p.tok.Describe())
 		switch t := p.tok; {
 		case t.Kind == lexer.Ident && t.Text == "PARTS" && p.peek(1).Kind == lexer.Colon:
 			d.WithHelp("Mini-HDL writes the parts inside 'impl { ... }' instead of after 'PARTS:'")
@@ -257,7 +264,7 @@ func (p *parser) port() *ast.Port {
 	if dir == ast.Input && p.tok.Kind == lexer.Ident && p.tok.Text == "clock" && p.peek(1).Kind == lexer.Ident {
 		return p.clockPort(start)
 	}
-	decls := p.decls("a port name", false)
+	decls := p.decls("a port name", declPort)
 	if t := p.tok; dir == ast.Output && t.Kind == lexer.Ident && len(decls) > 0 && decls[len(decls)-1].Name.Name == "clock" {
 		p.fail(p.errAt(p.afterPrev(), "expected %s after the port list", lexer.Semi).
 			WithHelp("a clock is an input: in clock %s;", t.Text))
@@ -287,7 +294,26 @@ func (p *parser) clockPort(start source.Span) *ast.Port {
 	return &ast.Port{At: start.To(end.Span), Dir: ast.Input, Clock: true, Decls: []*ast.Decl{{At: name.At, Name: name}}}
 }
 
-func (p *parser) decls(what string, wire bool) []*ast.Decl {
+// What a list of declarations declares.
+type declKind uint8
+
+const (
+	declPort declKind = iota
+	declWire
+	declReg
+)
+
+// regLine parses "reg value[N], ready;".
+func (p *parser) regLine() *ast.RegLine {
+	start := p.tok.Span
+	p.next()
+	decls := p.decls("a register name", declReg)
+	end := p.expect(lexer.Semi, "after the register list")
+	return &ast.RegLine{At: start.To(end.Span), Decls: decls}
+}
+
+func (p *parser) decls(what string, kind declKind) []*ast.Decl {
+	wire := kind == declWire
 	var ds []*ast.Decl
 	for {
 		name := p.ident(what)
@@ -299,6 +325,15 @@ func (p *parser) decls(what string, wire bool) []*ast.Decl {
 			d.At = name.At.To(end.Span)
 		}
 		switch {
+		case kind == declReg && p.tok.Kind == lexer.LBrack:
+			p.fail(p.errHere("arrays of registers are not part of the language yet").
+				WithHelp("declare one register per line, or use a RAM for a memory"))
+		case kind == declReg && p.tok.Kind == lexer.LArrow:
+			p.fail(p.errHere("a register cannot be driven in its declaration").
+				WithHelp("write it in a clock block: 'on rising clk { %s <- ...; }'", name.Name))
+		case kind == declReg && p.tok.Kind == lexer.Assign:
+			p.fail(p.errHere("a register cannot be given a start value").
+				WithHelp("a register starts at 0; set it in its clock block when a reset is 1, or use Reg<N, INIT> for a value at power-on"))
 		case p.tok.Kind == lexer.LArrow && wire:
 			p.next()
 			d.Init = p.value()
@@ -331,7 +366,7 @@ func (p *parser) stmt() ast.Stmt {
 	case lexer.Wire:
 		start := t.Span
 		p.next()
-		decls := p.decls("a wire name", true)
+		decls := p.decls("a wire name", declWire)
 		end := p.expect(lexer.Semi, "after the wire list")
 		return &ast.WireStmt{At: start.To(end.Span), Decls: decls}
 	case lexer.Const:
@@ -344,6 +379,10 @@ func (p *parser) stmt() ast.Stmt {
 		return p.probe()
 	case lexer.Ident:
 		next := p.peek(1)
+		if t.Text == "on" && next.Kind == lexer.Ident && (next.Text == "rising" || next.Text == "falling") &&
+			p.peek(2).Kind == lexer.Ident && p.peek(3).Kind == lexer.LBrace {
+			return p.clockBlock()
+		}
 		switch next.Kind {
 		case lexer.LArrow, lexer.RArrow, lexer.LBrack:
 			return p.assignFromRef()
@@ -362,6 +401,9 @@ func (p *parser) stmt() ast.Stmt {
 		return p.assignFromValue()
 	case lexer.In, lexer.Out:
 		p.fail(p.errHere("ports must be declared before 'impl'"))
+	case lexer.Reg:
+		p.fail(p.errHere("registers are declared before 'impl'").
+			WithHelp("move 'reg' lines up, after the ports"))
 	case lexer.Impl:
 		p.fail(p.errHere("a chip has only one 'impl' block"))
 	case lexer.Chip:
@@ -372,6 +414,40 @@ func (p *parser) stmt() ast.Stmt {
 	}
 	p.fail(p.errHere("expected a statement, found %s", p.tok.Describe()))
 	return nil
+}
+
+// clockBlock parses "on rising CLOCK { TARGET <- VALUE; ... }". The words
+// 'on' and 'rising' mean this only at the start of a statement.
+func (p *parser) clockBlock() *ast.ClockBlock {
+	start := p.tok.Span
+	p.next()
+	if p.tok.Text == "falling" {
+		p.fail(p.errHere("registers change at the rising edge: write 'on rising'").
+			WithHelp("the design has one clock, and every register changes when it rises"))
+	}
+	p.next()
+	b := &ast.ClockBlock{Clock: p.ident("the clock")}
+	p.expect(lexer.LBrace, fmt.Sprintf("after 'on rising %s'", b.Clock.Name))
+	for p.tok.Kind != lexer.RBrace && p.tok.Kind != lexer.EOF {
+		t := p.tok
+		switch {
+		case t.Kind == lexer.Ident && t.Text == "on" && p.peek(1).Text == "rising":
+			p.fail(p.errHere("clock blocks do not nest").
+				WithHelp("close this block before opening another, or write both registers in one block"))
+		case t.Kind == lexer.Ident && (p.peek(1).Kind == lexer.LArrow || p.peek(1).Kind == lexer.LBrack || p.peek(1).Kind == lexer.RArrow):
+			b.Body = append(b.Body, p.assignFromRef())
+		case t.Kind == lexer.LParen || t.Kind == lexer.Sized || t.Kind == lexer.Fill || t.Kind == lexer.Unsized ||
+			t.Kind == lexer.True || t.Kind == lexer.False || t.Kind == lexer.DollarName || t.Kind == lexer.DollarLBrace ||
+			t.Kind == lexer.LBrace:
+			b.Body = append(b.Body, p.assignFromValue())
+		default:
+			p.fail(p.errHere("a clock block holds only register writes, found %s", t.Describe()).
+				WithHelp("write each register as 'value <- value + 'd1;', and put wires and instances outside the block"))
+		}
+	}
+	end := p.expect(lexer.RBrace, fmt.Sprintf("to close 'on rising %s'", b.Clock.Name))
+	b.At = start.To(end.Span)
+	return b
 }
 
 func (p *parser) constStmt() *ast.ConstStmt {

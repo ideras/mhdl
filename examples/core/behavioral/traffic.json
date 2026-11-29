@@ -1,0 +1,16 @@
+{
+  "kind": "run",
+  "top": "TrafficLight",
+  "files": ["registers.hdl"],
+  "lib": ["core"],
+  "period": "10ns",
+  "maxCycles": 50,
+  "drive": {
+    "rst":  { "0ns": 1, "10ns": 0 },
+    "tick": { "0ns": 0, "40ns": 1, "50ns": 0, "90ns": 1, "100ns": 0 }
+  },
+  "expect": {
+    "state":   { "top.state": 1 },
+    "signals": { "top.green": 0, "top.yellow": 1, "top.red": 0 }
+  }
+}

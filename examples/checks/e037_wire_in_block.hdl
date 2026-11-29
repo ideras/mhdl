@@ -1,0 +1,17 @@
+// expect: E037  'next' is a wire, and a clock block writes only registers
+// A clock block holds the writes of registers; a wire is driven outside it.
+//   mhdl check examples/checks/e037_wire_in_block.hdl --lib core
+chip WireInBlock {
+    in clock clk;
+    in       d[8];
+    out      q[8];
+    reg      r[8];
+    impl {
+        wire next[8];
+        on rising clk {
+            next <- d;
+            r <- next;
+        }
+        q <- r;
+    }
+}

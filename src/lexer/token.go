@@ -31,6 +31,7 @@ const (
 	True
 	False
 	Select
+	Reg
 	keywordEnd
 
 	LArrow // <-
@@ -70,7 +71,7 @@ const (
 var keywords = map[string]Kind{
 	"chip": Chip, "in": In, "out": Out, "impl": Impl, "wire": Wire, "const": Const,
 	"for": For, "if": If, "else": Else, "probe": Probe, "true": True, "false": False,
-	"select": Select,
+	"select": Select, "reg": Reg,
 }
 
 var kindNames = [...]string{
@@ -79,7 +80,7 @@ var kindNames = [...]string{
 	DollarLBrace: "'${'", Discard: "'_'",
 	Chip: "'chip'", In: "'in'", Out: "'out'", Impl: "'impl'", Wire: "'wire'", Const: "'const'",
 	For: "'for'", If: "'if'", Else: "'else'", Probe: "'probe'", True: "'true'", False: "'false'",
-	Select: "'select'",
+	Select: "'select'", Reg: "'reg'",
 	LArrow: "'<-'", RArrow: "'->'", DotDot: "'..'", LBrack: "'['", RBrack: "']'",
 	LParen: "'('", RParen: "')'", LBrace: "'{'", RBrace: "'}'", Lt: "'<'", Gt: "'>'",
 	Le: "'<='", Ge: "'>='", Comma: "','", Semi: "';'", Colon: "':'", Assign: "'='",

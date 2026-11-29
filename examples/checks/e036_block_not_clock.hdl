@@ -1,0 +1,16 @@
+// expect: E036  on rising tick: 'tick' is not the clock of chip SlowCounter
+// A clock block names the chip's clock. To make a register change less
+// often, keep the clock and hold the register: select tick { 1: ..., 0: n }.
+//   mhdl check examples/checks/e036_block_not_clock.hdl --lib core
+chip SlowCounter {
+    in clock clk;
+    in       tick;
+    out      count[4];
+    reg      n[4];
+    impl {
+        on rising tick {
+            n <- n + 'd1;
+        }
+        count <- n;
+    }
+}

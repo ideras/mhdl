@@ -1,0 +1,4 @@
+examples/checks/e036_block_not_clock.hdl:11:19: error[E036]: on rising tick: 'tick' is not the clock of chip SlowCounter
+   11 |         on rising tick {
+      |                   ^^^^
+  help: the clock of chip SlowCounter is 'clk': write 'on rising clk'; to make a register change less often, use a hold arm

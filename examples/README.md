@@ -21,7 +21,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `core/shiftreg/` | A chain of `DFF`s |
 | `core/sevenseg/` | The generic `ROM` with 7-bit cells, loaded from `seg7.hex` |
 | `core/memincrement/` | The generic `RAM` with `rd` feeding `wd` (pin timing), its read enable `re` tied to `true` |
-| `core/behavioral/` | Behavioral shorthand: `SevenSegTable` (the seven-segment ROM as a `select` table, with no file), `Demux4` (one `select` per output) and `MinMax<N>` (comparisons, `select` on one bit, `-`). The structural versions stay as the exercises |
+| `core/behavioral/` | Behavioral shorthand: `SevenSegTable` (the seven-segment ROM as a `select` table, with no file), `Demux4` (one `select` per output) and `MinMax<N>` (comparisons, `select` on one bit, `-`); in `registers.hdl`, `RegCounter<N>` (a register with a hold and a reset, tested with `tick`) and `TrafficLight` (a Moore machine, run with waveforms on `rst` and `tick`). The structural versions stay as the exercises |
 | `../std/` | The reference chips: `std/core.hdl` (`HalfAdder`, `FullAdder`) and `std/mips.hdl` (`ALUControl`, `MipsControl`), named by `control/` and `cpu/` as `std/mips.hdl` |
 | `mips/control/` | The control unit's 18 vectors, `memRead` included, run against `std/mips.hdl`; and `alucontrol.hdl`, the `ALUControl` of `std/mips.hdl` written as a nested `select`, with every `aluOp` and `funct` case |
 | `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper |
@@ -58,6 +58,9 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `&`, `\|` and `^` need parentheses next to each other, comparisons and arithmetic; signals have no shifts; an expression before `->` goes in parentheses (E001) | `checks/e001_mixed_operators.hdl`, `checks/e001_shift_operator.hdl`, `checks/e001_expression_arrow.hdl` |
 | A `select` covers every value (E024), gives each label once (E035), and warns about a `_` nothing reaches (W004) | `checks/e024_select_not_covered.hdl`, `checks/e035_label_twice.hdl`, `checks/w004_unreachable_default.hdl` |
 | `'1` as an operand of `+`, `-` or a comparison is W005 | `checks/w005_ones_as_number.hdl` |
+| A register is declared after the ports and written in one statement of a clock block on the chip's clock (E037, E036); a register nothing writes is W006; arrays of registers are E001 | `checks/e037_*.hdl`, `checks/e036_block_not_clock.hdl`, `checks/w006_register_never_written.hdl`, `checks/e001_register_array.hdl`, `TestRegErrors` in `src/elab` |
+| A hold arm, at any depth of nested `select`s, keeps the register's value and becomes its `Reg`'s enable | `behavioral/regcounter.json`, `behavioral/traffic.json`, `TestRegisters` in `src/sim` (random inputs against a model), `TestRegNetlist` in `src/elab` |
+| A register is a one-cell memory under its own name: `--dump top.value`, `expect.state` | `behavioral/traffic.json` (`top.state`), `run_examples.sh` (`--dump top.value`) |
 | A construct counts as the chips it stands for under `--allow` (E060) | `checks/e060_operator_not_allowed.hdl`, `run_examples.sh` (`behavioral.hdl` with `--allow Nand`) |
 | The `select` version of `ALUControl` matches the structural one | `mips/control/alucontrol.json` (the same 17 vectors pass on `std/mips.hdl`) |
 | `-Wnone` hides every warning; `-Wno-W003` hides only W003 | `run_examples.sh` (`w003_shadow.hdl` with `w001_unused_wire.hdl`) |

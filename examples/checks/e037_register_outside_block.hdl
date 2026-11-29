@@ -1,0 +1,13 @@
+// expect: E037  'pc' is a register: write it in an 'on rising clk' block
+// A register changes only at the clock edge, so only a clock block writes it.
+//   mhdl check examples/checks/e037_register_outside_block.hdl --lib core
+chip Fetch {
+    in clock clk;
+    in       next[32];
+    out      addr[32];
+    reg      pc[32];
+    impl {
+        pc <- next;
+        addr <- pc;
+    }
+}

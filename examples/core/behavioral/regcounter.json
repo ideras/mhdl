@@ -1,0 +1,13 @@
+{
+  "kind": "chip",
+  "top": "RegCounter<4>",
+  "files": ["registers.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "starts at 0",                "set": { "rst": 0, "en": 1 }, "expect": { "count": 0 },  "tick": 3 },
+    { "name": "three edges later",          "set": { "rst": 0, "en": 0 }, "expect": { "count": 3 },  "tick": 2 },
+    { "name": "en = 0 holds",               "set": { "rst": 0, "en": 1 }, "expect": { "count": 3 },  "tick": 13 },
+    { "name": "wraps around after 15",      "set": { "rst": 1, "en": 1 }, "expect": { "count": 0 },  "tick": 1 },
+    { "name": "reset wins over en",         "set": { "rst": 0, "en": 0 }, "expect": { "count": 0 } }
+  ]
+}

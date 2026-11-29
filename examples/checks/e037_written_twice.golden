@@ -1,0 +1,4 @@
+examples/checks/e037_written_twice.hdl:13:13: error[E037]: 'count' is written twice, here and at line 12
+   13 |             count <- select down { 1: count - 'd1, 0: count };
+      |             ^^^^^
+  help: write each register in one statement, and choose between its values with select

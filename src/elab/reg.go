@@ -1,0 +1,220 @@
+package elab
+
+import (
+	"fmt"
+
+	"github.com/ideras/mhdl/ast"
+	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/lib/core"
+)
+
+// Registers: "reg value[N];" declares one, and a statement of a clock block,
+// "on rising clk { value <- ...; }", writes it. Each register becomes a core
+// Reg named after it, so top.value is both the signal and the one-cell
+// memory. An arm of a select that names the register itself holds its value:
+// it becomes the Reg's enable, so a hold needs no feedback multiplexer.
+
+// clockName is the name of the chip's clock, for messages: "clk" when the
+// chip has none yet.
+func (c *ctx) clockName() string {
+	if c.clock != nil {
+		return c.clock.name
+	}
+	return "clk"
+}
+
+// blockClock checks that a clock block names the chip's clock (E036).
+func (c *ctx) blockClock(b *ast.ClockBlock) bool {
+	name := b.Clock.Name
+	if c.clock != nil && name == c.clock.name {
+		c.clock.used = true
+		return true
+	}
+	chip := c.t.chip.Name.Name
+	if c.clock != nil {
+		c.clock.used = true // the block meant it: no W001 besides this error
+	}
+	switch s := c.t.byName[name]; {
+	case c.clock == nil:
+		c.errorf("E036", b.Clock.At, "on rising %s: chip %s has no clock", name, chip).
+			WithHelp("declare it, 'in clock %s;', after the other ports, and connect it in the chips that use %s", name, chip)
+	case s != nil:
+		c.errorf("E036", b.Clock.At, "on rising %s: '%s' is not the clock of chip %s", name, name, chip).
+			WithHelp("the clock of chip %s is '%s': write 'on rising %s'; to make a register change less often, use a hold arm", chip, c.clock.name, c.clock.name)
+	default:
+		d := c.errorf("E032", b.Clock.At, "unknown name '%s'", name)
+		d.WithHelp("the clock of chip %s is '%s': write 'on rising %s'", chip, c.clock.name, c.clock.name)
+	}
+	return false
+}
+
+// buildClocked builds a statement of a clock block: the Reg of its register.
+func (c *ctx) buildClocked(pa *pendAssign) {
+	r := pa.target
+	s := c.t.byName[r.name]
+	fail := func() { c.markUsed(pa.src) }
+	switch {
+	case r.bad:
+		fail()
+		return
+	case s == nil:
+		if c.poisoned[r.name] {
+			c.failed = true
+		} else {
+			c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name).
+				WithHelp("declare the register after the ports: 'reg %s[N];'", r.name)
+		}
+		fail()
+		return
+	case s.kind != sigReg:
+		what := map[sigKind]string{sigIn: "an 'in' port", sigOut: "an 'out' port", sigWire: "a wire", sigImplicit: "a signal"}[s.kind]
+		if s.clock {
+			what = "the clock"
+		}
+		s.bad = true // its drivers are not checked: no E031 besides this error
+		d := c.errorf("E037", r.nameSpan(), "'%s' is %s, and a clock block writes only registers", r.name, what)
+		switch s.kind {
+		case sigOut:
+			d.WithHelp("declare a register, 'reg value[%d];', write it in the block, and drive the port from it: '%s <- value;'", s.width, r.name)
+		case sigWire, sigImplicit:
+			d.WithHelp("declare it as a register, 'reg %s[%d];', or drive it outside the block", r.name, s.width)
+		}
+		fail()
+		return
+	case r.index:
+		c.errorf("E037", r.span, "a clock block writes a whole register, not '%s'", r.text).
+			WithHelp("write all of '%s' in one statement, joining its parts with a concatenation, as in '%s <- {...};'", r.name, r.name)
+		s.written = pa.stmt
+		fail()
+		return
+	case s.written != nil:
+		c.errorf("E037", r.nameSpan(), "'%s' is written twice, here and at line %d", r.name, s.written.At.Position().Line).
+			WithHelp("write each register in one statement, and choose between its values with select")
+		fail()
+		return
+	}
+	s.written = pa.stmt
+	if !pa.blockOK {
+		fail()
+		return
+	}
+	w := s.width
+	where := fmt.Sprintf("the register '%s'", r.name)
+	data, en, hold := c.holds(pa.src, r.name)
+	we := operand{width: 1, value: 1}
+	if hold {
+		var ok bool
+		if we, ok = c.input(en, 1, where); !ok {
+			fail()
+			return
+		}
+	}
+	d := operand{width: w}
+	if data != nil {
+		var ok bool
+		if d, ok = c.input(*data, w, where); !ok {
+			return
+		}
+	}
+	c.addReg(s, d, we)
+}
+
+// addReg adds the Reg of register s, named after it.
+func (c *ctx) addReg(s *signal, d, we operand) {
+	clock := operand{}
+	if c.clock != nil {
+		clock = operand{sig: c.clock, width: 1}
+		c.clock.used = true
+	}
+	c.t.insts = append(c.t.insts, &inst{label: s.name, at: s.decl, spec: core.Reg,
+		params: builtin.Params{"N": uint64(s.width), "INIT": 0}, inputs: []operand{d, we},
+		outputs: []operand{{sig: s, width: s.width}}, clock: clock})
+	s.drivers = append(s.drivers, driver{width: s.width, desc: "register " + s.name, span: s.decl})
+}
+
+// unwrittenRegs warns about registers no clock block writes (W006). Each one
+// is still a Reg, so it keeps its power-on value and the tool can set it.
+func (c *ctx) unwrittenRegs() {
+	for _, s := range c.regs {
+		if s.written != nil || s.bad {
+			continue
+		}
+		c.d.warnf("W006", s.decl, "register '%s' is never written, so it stays at 0", s.name).
+			WithHelp("write it in a clock block: 'on rising %s { %s <- ...; }'", c.clockName(), s.name)
+		c.addReg(s, operand{width: s.width}, operand{width: 1})
+	}
+}
+
+// holds splits the value of a register's statement into the data the
+// register takes and its enable. An arm of a select whose value is the
+// register itself, at any depth, holds: the enable is 0 when such an arm is
+// taken and 1 otherwise, and the data is the select without those arms. data
+// is nil when every arm holds. hold is false when no arm holds: the data is
+// v, and the register loads at every edge.
+func (c *ctx) holds(v rValue, reg string) (data *rValue, en rValue, hold bool) {
+	bit := func(b uint64) rValue {
+		return rValue{kind: vConst, width: 1, value: b, text: fmt.Sprintf("1'b%d", b), span: v.span}
+	}
+	if v.kind == vRef && !v.ref.index && v.ref.name == reg {
+		return nil, bit(0), true
+	}
+	if v.kind != vSelect {
+		return &v, bit(1), false
+	}
+	type split struct {
+		data *rValue
+		en   rValue
+	}
+	var arms []split
+	for _, arm := range v.sel.arms {
+		d, e, h := c.holds(arm.value, reg)
+		hold = hold || h
+		arms = append(arms, split{d, e})
+	}
+	if !hold {
+		return &v, bit(1), false
+	}
+	// The enable: the same select, whose arms say whether to load.
+	en = rValue{kind: vSelect, text: v.text, span: v.span, opAt: v.opAt, sel: &rSelect{},
+		parts: []rValue{v.parts[0]}}
+	for i, arm := range v.sel.arms {
+		en.sel.arms = append(en.sel.arms, rArm{labels: arm.labels, value: arms[i].en})
+		en.parts = append(en.parts, arms[i].en)
+	}
+	// The data: the arms that load. One value needs no select; otherwise the
+	// arms that held go to the first arm that loads, through '_'.
+	var kept []rArm
+	texts := map[string]bool{}
+	covered := 0
+	anyArm := false
+	for i, arm := range v.sel.arms {
+		if arms[i].data == nil {
+			continue
+		}
+		kept = append(kept, rArm{labels: append([]rLabel{}, arm.labels...), value: *arms[i].data})
+		texts[arms[i].data.text] = true
+		for _, lb := range arm.labels {
+			if lb.any {
+				anyArm = true
+			} else {
+				covered++
+			}
+		}
+	}
+	switch {
+	case len(kept) == 0:
+		return nil, en, true
+	case len(texts) == 1:
+		d := kept[0].value
+		return &d, en, true
+	}
+	if w := c.widthOf(v.parts[0]); !anyArm && (w == 0 || w >= 63 || covered != 1<<w) {
+		kept[0].labels = append(kept[0].labels, rLabel{any: true, text: "_", span: v.span})
+	}
+	sel := rValue{kind: vSelect, text: v.text, span: v.span, opAt: v.opAt, sel: &rSelect{arms: kept},
+		parts: []rValue{v.parts[0]}}
+	for _, arm := range kept {
+		sel.parts = append(sel.parts, arm.value)
+	}
+	return &sel, en, true
+}
