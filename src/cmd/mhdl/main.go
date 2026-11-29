@@ -460,10 +460,7 @@ func (s *session) read(files []input) bool {
 func (s *session) load(in input) (*source.File, bool) {
 	src, err := os.ReadFile(in.path)
 	if err != nil {
-		var pe *os.PathError
-		if errors.As(err, &pe) {
-			err = pe.Err
-		}
+		err = memfile.OSError(err)
 		if s.std.Off && stdlib.IsStd(in.name) {
 			err = fmt.Errorf("%v (--no-std leaves out the std folder)", err)
 		}

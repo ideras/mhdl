@@ -31,6 +31,7 @@ func TestGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		name = filepath.ToSlash(name) // as the command lines write it, on Windows too
 		args := []string{"check", name}
 		if m := commandLine.FindStringSubmatch(string(src)); m != nil {
 			args = strings.Fields(m[1])
