@@ -31,6 +31,9 @@ type regArray struct {
 	ports        []readPort
 	byKey        map[string]int // the read port of each index, by its text
 	write        *writePort
+	// written: the design writes the array, even in a statement that is an
+	// error, so --allow counts it as a RAM. write is nil after such an error.
+	written bool
 }
 
 type readPort struct{ addr, out operand }
@@ -488,6 +491,7 @@ func (c *ctx) targetIndexed(s *signal, r rRef, w int, where, desc string, at sou
 		return fail()
 	case s.kind == sigReg:
 		s.bad = true
+		s.mem.written = true
 		if c.clock != nil {
 			c.clock.used = true
 		}
@@ -524,6 +528,7 @@ func quiet(s *signal) {
 // register array: its write port. A hold arm names the cell written.
 func (c *ctx) buildArrayWrite(pa *pendAssign, s *signal) {
 	r := pa.target
+	s.mem.written = true
 	fail := func() {
 		c.markUsed(pa.src)
 		for _, p := range r.picks() {
@@ -614,7 +619,7 @@ func (c *ctx) finishArrays() {
 	for _, s := range c.arrays {
 		a := s.mem
 		kind := "ROM"
-		if a.write != nil {
+		if a.written {
 			kind = "RAM"
 		}
 		if c.d.allow != nil && !c.d.allow[kind] {

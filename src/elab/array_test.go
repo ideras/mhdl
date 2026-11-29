@@ -39,6 +39,14 @@ func TestArrayErrors(t *testing.T) {
 			"E060", "the run-time index 'q[ra]' is a Mux, which is not allowed in this exercise", "", []string{"Reg", "RAM"}},
 		{"a register array not allowed", head + "y <- q[0]; b <- q[0][0];" + tail,
 			"E060", "register array 'r' is a RAM, which is not allowed in this exercise", "", []string{"Mux"}},
+		// The write's value is not allowed either, so the write port is never
+		// made; the array is still written, so it is a RAM.
+		{"a register array written with a construct not allowed", head + "y <- q[0]; b <- q[0][0]; on rising clk { r[ra] <- select we { 1: a, 0: r[ra] }; } x <- r[0]; } }",
+			"E060", "register array 'r' is a RAM, which is not allowed in this exercise", "", []string{"Reg"}},
+		{"a register array written outside a block, not allowed", head + "y <- q[0]; b <- q[0][0]; x <- r[1]; r[0] <- a; } }",
+			"E060", "register array 'r' is a RAM, which is not allowed in this exercise", "", []string{"Reg"}},
+		{"a register array nothing writes, not allowed", "chip A { in ra[3]; out y[8]; reg r[8][8]; impl { y <- r[ra]; } }",
+			"E060", "register array 'r' is a ROM, which is not allowed in this exercise", "", []string{"Reg"}},
 		{"an array written outside a block", head + "y <- q[0]; b <- q[0][0]; x <- r[1]; r[0] <- a; } }",
 			"E037", "'r' is a register array: write it in an 'on rising clk' block", "one cell per cycle", nil},
 		{"two writes", head + "y <- q[0]; b <- q[0][0]; on rising clk { r[0] <- a; }" + tail,

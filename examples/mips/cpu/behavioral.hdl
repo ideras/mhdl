@@ -39,7 +39,7 @@ chip BehavioralCpu {
         // One row per instruction: regDst, aluSrc, memToReg, regWrite,
         // memRead, memWrite, branch and the two bits of aluOp.
         wire control[9] <- select op {
-            6'h00: 9'b1_0_0_1_0_0_0_10,   // R-type ControlOut {}
+            6'h00: 9'b1_0_0_1_0_0_0_10,   // R-type
             6'h08: 9'b0_1_0_1_0_0_0_00,   // addi
             6'h23: 9'b0_1_1_1_1_0_0_00,   // lw
             6'h2B: 9'b0_1_0_0_0_1_0_00,   // sw
