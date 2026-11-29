@@ -47,7 +47,7 @@ test('the settings add files and override lib and allow', () => {
   const d = check.design(file, { useSpecs: false, files: ['std/mips.hdl', 'examples/mips/regfile/toy.hdl'], lib: 'core,mips', allow: 'Mux' }, repo);
   assert.deepStrictEqual(d.files, [file, 'std/mips.hdl', ex('mips/regfile/toy.hdl')]);
   assert.deepStrictEqual(check.args(d).slice(0, 6), ['check', '--json', '--lib', 'core,mips', '--allow', 'Mux']);
-  assert.strictEqual(check.program('build/mhdl', '/w'), '/w/build/mhdl');
+  assert.strictEqual(check.program('build/mhdl', '/w'), path.resolve('/w', 'build/mhdl'));
   assert.strictEqual(check.program('mhdl', '/w'), 'mhdl');
 });
 
