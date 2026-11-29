@@ -193,7 +193,7 @@ chip RippleAdder<N = 32> {
 Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every connection must match widths exactly.
 
 - **Declaring.** Ports and wires take a width in brackets: `in a[8]`, `wire c[N]`. No brackets means 1 bit.
-- **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. Indices are compile-time expressions, high must be at least low, and both must be inside the bus. There is no run-time indexing: use `select`, `Mux` or `Decoder`.
+- **Bits and slices.** `x[3]` is one bit; `x[7..4]` is a 4-bit slice, written high..low. The bounds of a slice are compile-time expressions, high must be at least low, and both must be inside the bus. An index that names a signal picks a bit at run time: `x[sel]` (see Arrays and run-time indexes).
 - **No implicit resizing.** A 16-bit signal never connects to a 32-bit pin by itself. Use a slice, a concatenation, `ZeroExt` or `SignExt`, so the student sees every width change.
 - **Literals.** A sized literal, and a compile-time value with its own width (`${LIMIT:N}`), must have exactly the pin's width. A fill literal (`'0`, `'1`), an unsized literal (`'d1`) and a plain compile-time value (`$LIMIT`) take the pin's width. A bare integer such as `0`, or a bare parameter such as `LIMIT`, is never a signal (error E023).
 - **Drivers.** Every bit of a wire or `out` port has exactly one driver: an instance output, or an `assign`. Inputs of the chip are driven from outside. Different instances may drive different slices of one bus if the slices cover it with no overlap. A bit with no driver is error E031; a bit with two drivers is E030. A wire that is neither driven nor read is only warning W001.
@@ -212,6 +212,35 @@ Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every
 | `Eq<8>(b <- ${LIMIT:4}, ...)` | E020: width mismatch, 4 vs 8 |
 | Two 16-bit outputs driving `r[31..16]` and `r[15..0]` | OK: together they cover `r` |
 | Outputs driving `r[31..16]` and `r[20..0]` | E030: bits 20..16 have two drivers |
+
+## Arrays and run-time indexes
+
+```
+// The textbook register file, from parts: a wire array, read at run time.
+chip RegFile8 {
+    in clock clk;
+    in       ra[3], wa[3], wd[8], we;
+    out      rd[8];
+    impl {
+        wire q[8][8];
+        wire sel[8], load[8];
+        Decoder<3> dec(x <- wa, y -> sel);
+        for i = 0 .. 7 {
+            And    en[i](a <- sel[i], b <- we, y -> load[i]);
+            Reg<8> r[i](clk <- clk, d <- wd, we <- load[i], q -> q[i]);
+        }
+        rd <- q[ra];
+    }
+}
+```
+
+- **Wire arrays.** `wire q[8][32];` declares 8 signals of 32 bits, `q[0]` to `q[7]`: the count first, the width last. Each element is a bus, with the bus rules (one driver per bit, at most 64 bits), and a signal of its own, with its path, `top.q[3]`, in traces. `--watch top.q` and `probe q;` show every element.
+- **A compile-time index** picks an element: `q[i]` in a `for`, `q[N-1]`. A second bracket takes a bit or a slice of it: `q[3][0]`, `q[3][31..16]`. An element outside the array is E021 (`'q' has 8 elements, so q[8] is outside it`).
+- **Elements only.** An array as a whole is no value and no target (E020: `'q' is an array of 8 elements, not a signal`), and it cannot be driven in its declaration (E001). A wire array has 1 to 65,536 elements (E052). Arrays of arrays, and arrays as ports, are not part of the language (E001); declare the array inside the chip and connect its elements.
+- **A run-time index.** An index that names a signal picks at run time: `x[sel]` a bit of a bus, `q[ra]` an element of a wire array, `r[ra]` a cell of a register array (see Registers and clock blocks). It may be any signal expression, `imem[pc[11..2]]` or `q[ra + 'd1]`, with constants written `$N` and numbers as unsized literals: `q[ra + 1]` is E023. An index whose names are all compile-time names is a compile-time index, as before. Slices keep compile-time bounds: `q[ra][7..4]` picks an element and slices it.
+- **The index has exactly the bits it needs** (E020): 3 for the 8 elements of `q`, 3 for the bits of an 8-bit bus (`the index 'ra' has 4 bits, but 'q' has 8 elements: it needs 3`). When the count is not a power of two, an index past the last element reads 0, and under `--strict` it stops the run: `days[day]: the index is 7, but days has 7 elements`.
+- **What it becomes.** A run-time index on a bus or a wire array is a multiplexer made for it, which `--allow` counts as a `Mux`; on a register array it is a read port of its memory.
+- **It reads.** `q[ra] <- x;` is E032 (`'q[ra]' picks at run time, so it cannot be driven`): a demultiplexer drives each element with a `select` on the index. The one exception is the write of a register array, in a clock block.
 
 ## Slices, concatenation and repetition
 
@@ -258,7 +287,7 @@ wire branchOff <- {imm32[29..0], 2'b00};        // shift left by 2
 
 ## Behavioral shorthand
 
-Operators on signals and `select` write logic in one line, and registers with clock blocks write state. Each is shorthand for built-in chips, which the elaborator puts in its place before the netlist is built: `a & b` is an `And`, `count + 'd1` an `Add`, a `select` a multiplexer, a register a `Reg`. The simulator, loop detection (E040), test specs and `mhdl check` see ordinary chips, and `--allow` counts each construct as the chips it stands for, so an exercise that asks for an AND built from `Nand` cannot be solved with `&`. The rules of the language stay: one driver per bit, exact widths, and `for` and `if` at compile time. There is no procedural code, no "last assignment wins" and no run-time `if`.
+Operators on signals and `select` write logic in one line, and registers with clock blocks write state. Each is shorthand for built-in chips, which the elaborator puts in its place before the netlist is built: `a & b` is an `And`, `count + 'd1` an `Add`, a `select` a multiplexer, a register a `Reg`, a register array a memory. The simulator, loop detection (E040), test specs and `mhdl check` see ordinary chips, and `--allow` counts each construct as the chips it stands for, so an exercise that asks for an AND built from `Nand` cannot be solved with `&`. The rules of the language stay: one driver per bit, exact widths, and `for` and `if` at compile time. There is no procedural code, no "last assignment wins" and no run-time `if`.
 
 **Operators**
 
@@ -318,7 +347,9 @@ aluCtl <- select aluOp {
 | `<`, `>` | `Lt` |
 | `<=`, `>=` | `Lt` and `Not` |
 | `select` | `Mux` |
+| A run-time index on a bus or a wire array (`x[sel]`, `q[ra]`) | `Mux` |
 | `reg` | `Reg` |
+| A register array (`reg r[32][32];`) | `RAM`, or `ROM` when nothing writes it |
 
 - The message names the construct: `'&' is an And, which is not allowed in this exercise`, with the help line of E060.
 - The constructs always use the `core` chips: `--lib` chooses the chips a design may name, and a user chip called `And` (W003) does not change `&`.
@@ -345,7 +376,7 @@ chip Counter<N = 8> {
 }
 ```
 
-- **Declaring.** `reg NAME[W];` declares a register: a signal that changes only at the clock edge, `W` bits wide (1 bit without brackets). The `reg` lines come after the ports (E001 otherwise), one line may declare several (`reg a[8], b;`), and generics may size them. The ports say what goes in and out of a chip, the `reg` lines what state it holds, and `impl` how it works. Arrays of registers are not part of the language yet (E001).
+- **Declaring.** `reg NAME[W];` declares a register: a signal that changes only at the clock edge, `W` bits wide (1 bit without brackets). The `reg` lines come after the ports (E001 otherwise), one line may declare several (`reg a[8], b;`), and generics may size them. The ports say what goes in and out of a chip, the `reg` lines what state it holds, and `impl` how it works. `reg r[32][32];` declares a register array (below).
 - **Writing: the clock block.** `on rising CLOCK { … }`, in `impl` (also inside `if` and `for`), holds the writes that happen at the rising edge of the chip's clock: E036 when `CLOCK` is anything else. Each statement is `NAME <- VALUE;` (or `(VALUE) -> NAME;`). A chip may have several clock blocks, all on its one clock: one per register, or per part of the design.
 - **The block is not procedural.** The order of its statements means nothing. Every value is computed from the values before the edge, and every register takes its new value at the same edge, so `value + 'd1` reads the old value and is no combinational loop, and `a <- b; b <- a;` swaps two registers.
 - **One statement per register** (E037): a second statement, a write of a register outside a clock block, an instance output driving it, a slice of it, or a clock block that writes a wire or an `out` port. A register that no block writes keeps its power-on value, 0, with warning W006, and one that nothing reads gets W001.
@@ -353,7 +384,35 @@ chip Counter<N = 8> {
 - **Power-on value: 0.** A start value comes from a reset, as in real hardware: `pc <- select rst { 1: 32'h00400000, 0: pcNext };` is a synchronous reset, and the reset is an ordinary input that a waveform drives (`--drive 'rst=0:1, 1:0'`). A register that must start at another value without a reset is a `Reg<32, 0x00400000>`, as the worked example's `pcReg` is.
 - **What it becomes.** Each register is a `Reg<W> NAME(clk <- CLOCK, d <- VALUE, we <- ENABLE, q -> NAME)`, where `ENABLE` is 0 in the cycles where a hold arm is taken (1 when the value has none) and `VALUE` leaves the hold arms out. `--allow` counts a register as a `Reg`.
 - **One name, two things.** `top.value` names both the signal and the register's one-cell memory, which always hold the same value when the tool looks: `--watch top.value` and a spec's `signals` read the signal, and `--set top.value=…`, `--dump top.value`, `init` and `expect.state` use the cell. The pins of its `Reg` are `top.value.d`, `top.value.we` and so on.
-- **Later:** a `reg` driving an `out` port directly, and arrays of registers as memories (see *docs/proposals/behavioral-constructs.md*). Meanwhile, `reg value[N];` and `count <- value;`, as above.
+- **Later:** a `reg` driving an `out` port directly (see *docs/proposals/behavioral-constructs.md*). Meanwhile, `reg value[N];` and `count <- value;`, as above.
+
+**Register arrays: memories in the language**
+
+```
+// The MIPS register file. $zero is never written, so it always reads 0.
+chip MipsRegs {
+    in clock clk;
+    in       ra1[5], ra2[5], wa[5], wd[32], we;
+    out      rd1[32], rd2[32];
+    reg      r[32][32];
+    impl {
+        wire write <- we & (wa != 'd0);
+        on rising clk {
+            r[wa] <- select write { 1: wd, 0: r[wa] };
+        }
+        names r { "$zero", "$at", "$v0", … }
+        rd1 <- r[ra1];
+        rd2 <- r[ra2];
+    }
+}
+```
+
+- **Declaring.** `reg NAME[DEPTH][W];` declares `DEPTH` registers of `W` bits, which together are one memory, as a `RAM` is. Its path is that of the array, `top.rf.r`, and its cells are `top.rf.r[5]` and, with names, `top.rf.r[$t0]`: `--load`, `--dump`, `--set`, `--watch`, `--changes`, a spec's `load`, `init` and `expect.state`, and the `init` and `names` statements all take it, and its cells count toward E051. Every cell starts at 0.
+- **Addresses.** By default a cell's address is its number. `reg<BASE = 0x00400000, STRIDE = 4> imem[1024][32];` gives the cells of the arrays of its line addresses for the tool, as a `ROM`'s `BASE` and `STRIDE` do: cell `i` is at `BASE + i × STRIDE`, for `@` lines in `.hex` files, `init`, dumps and test specs. They do not change the circuit, which reads and writes cell numbers, so the address arithmetic is in the design: `imem[pc[11..2]]`. The parameters are given by name, and only to arrays (E050).
+- **Reads.** Each read, `r[ra1]` or `r[3]`, is a combinational read port; reads with the same index share one. A read in the cycle of a write sees the old value, as with `RegFile` and `RAM`.
+- **One write port.** One statement of a clock block, `NAME[INDEX] <- VALUE;`, writes the array: one cell per cycle. A second statement is E037 (`'r' is written twice, but a register array has one write port`), and so is a write of part of a cell or a write outside a clock block. A hold arm names the cell being written, with the same index (`0: r[wa]`), and becomes the write enable.
+- **A ROM is an array that nothing writes.** The circuit only reads it, its contents come from `init`, `--load` or a spec, and it needs no clock. An array that nothing reads is W001.
+- **What it becomes.** A memory made for the array, with a read port for each index it is read at, and the write port when it is written. `--allow` counts it as a `RAM`, or a `ROM` when nothing writes it. Nothing is hardwired: unlike `RegFile`, register 0 of an array is an ordinary cell, which a design leaves alone (as `MipsRegs` does) and a test may still set.
 
 ## Built-in chips
 
@@ -467,7 +526,7 @@ init table {
 ```
 
 - **`init TARGET { … }`** gives a memory its power-on contents, and **`names TARGET { … }`** the names of its cells. Both are statements of `impl`, inside `if` and `for` too. `init` and `names` are words only at the start of a statement, before a path and `{`, so a signal may still be called `init`.
-- **The target** is an instance of a memory chip by its label, `rf`, `t[2]` or `t[i]` in a `for`: `ROM`, `RAM`, `InstrMem`, `DataMem` or `RegFile`, and for `init` also `Reg` and `DFF`. A memory inside an instance of a user chip is reached by its path from this chip: `init cpu.rf { … }`. A register, a signal, an instance of a user chip and a chip that is not a memory are errors (E053 for `init`, E054 for `names`). A register starts at 0 and takes no `init`: its start value comes from a reset.
+- **The target** is an instance of a memory chip by its label, `rf`, `t[2]` or `t[i]` in a `for`: `ROM`, `RAM`, `InstrMem`, `DataMem` or `RegFile`, and for `init` also `Reg` and `DFF`; or a register array of the chip, `init r { … }`. A memory inside an instance of a user chip is reached by its path from this chip: `init cpu.rf { … }`, `init regs.r { … }`. A register, a signal, an instance of a user chip and a chip that is not a memory are errors (E053 for `init`, E054 for `names`). A register starts at 0 and takes no `init`: its start value comes from a reset.
 - **Entries.** A list fills consecutive cells from the first. `ADDR:` moves to an address, and the entries after it continue from there, as `@` lines do in a `.hex` file. Addresses are as everywhere in the tool: register numbers for `RegFile`, byte addresses for `InstrMem` and `DataMem`, `BASE + i × STRIDE` for `ROM` and `RAM`. A position is an integer or `$NAME`, and in `init` also a cell name, written as a string: `"$gp": 0x10010000`. A trailing comma is allowed.
 - **Values** (`init`) are written as `select` labels are: an integer, a sized literal of the cell's width (E020), or `$NAME`; an expression goes through a `const`. A value must fit the cell (E022). A position outside the memory, a cell given twice, a name the memory does not have (with `did you mean '$gp'?`) and a cell that ignores writes, such as register 0 of `RegFile`, are E053.
 - **Names** are strings: an optional `$`, then letters, digits and `_`. That keeps out the characters that paths and flags use. A name must not read as a number (`"8"`, `"0x10"`), because a key such as `8` already means an address, and two cells cannot share one (E054: `'$t0' names cells 8 and 9`). A cell the list leaves out has no name. A one-cell memory (`Reg`, `DFF`) takes no names: its path names its cell.
@@ -512,7 +571,7 @@ One clock cycle settles all combinational logic from the current state, records 
 1. **Parse and elaborate.** Resolve generics, expand `for` and `if`, and flatten the hierarchy into a netlist of built-in instances with hierarchical names such as `top.alu` or `top.fa[3]`.
 2. **Check and build.** Widths, arrow directions, drivers and allowed chips. Then every built-in chip is built, which reserves its memory (E051 past the limit) without simulating anything, and the design's `names` and `init` statements are applied (E053, E054). Any error stops here with exit code 2, and `mhdl check` always stops here.
 3. **Order.** Sort the chips so each runs after the signals its combinational inputs read. Inputs sampled at the edge (†) add no ordering, so `Reg` and `DFF`, whose inputs are all sampled at the edge, run first and break every loop that goes through them. A loop through combinational inputs only is error E040, reported as the path of instances. In the worked example, the write-back path into `rf.wd` is not a loop, because `wd` is sampled at the edge; `RegFile rf(ra1 <- rd1[4..0], ...)` would be one, because `ra1` is read in the same cycle.
-4. **Run.** For every cycle: (a) *settle*, evaluating every chip once, in order, from the current contents of every memory; (b) *sample*, where traces and probes record the values; (c) *edge*, where every clocked chip (`DFF`, `Reg`, and the writes of `RAM`, `DataMem` and `RegFile`) takes the values seen in step (a), all at once.
+4. **Run.** For every cycle: (a) *settle*, evaluating every chip once, in order, from the current contents of every memory; (b) *sample*, where traces and probes record the values; (c) *edge*, where every clocked chip (`DFF`, `Reg`, and the writes of `RAM`, `DataMem`, `RegFile` and register arrays) takes the values seen in step (a), all at once.
 
 Because every write uses the values from step (a), the order of sequential chips never matters, and a register read in the same cycle as its write sees the old value.
 
@@ -534,7 +593,7 @@ Because every write uses the values from step (a), the order of sequential chips
 
 Any signal can be observed without changing the design, and memories are loaded from files named on the command line.
 
-**Hierarchical names.** Every signal and instance pin has a dotted path from the top chip: `top.pcReg.q`, `top.alu.y`, `top.fa[3].cout`. Every memory also exposes its cells: `top.rf.r[8]`, `top.dmem.w[4]`, and for a one-cell memory such as `top.pcReg`, the instance path itself. Brackets hold a cell index, or a cell name that the design gives with `names`: `top.rf.r[$t0]` in the worked example. Patterns accept `*`, so `top.alu.*` means every pin of the ALU. On the command line, quote any path that contains `[`, `*` or `$` (`--watch 'top.rf.r[$t0]'`), because shells such as bash and zsh expand those characters.
+**Hierarchical names.** Every signal and instance pin has a dotted path from the top chip: `top.pcReg.q`, `top.alu.y`, `top.fa[3].cout`. Every memory also exposes its cells: `top.rf.r[8]`, `top.dmem.w[4]`, and for a one-cell memory such as `top.pcReg`, the instance path itself. The cells of a register array take the array's own path: `top.rf[8]` for `reg rf[32][32];` in the top chip. The elements of a wire array are signals: `top.q[3]`. Brackets hold a cell index, or a cell name that the design gives with `names`: `top.rf.r[$t0]` in the worked example. Patterns accept `*`, so `top.alu.*` means every pin of the ALU. On the command line, quote any path that contains `[`, `*` or `$` (`--watch 'top.rf.r[$t0]'`), because shells such as bash and zsh expand those characters.
 
 **Probes in source.** `probe pc, inst, aluY;` marks signals of the current chip for the default trace. The default trace holds the top chip's ports plus every probed signal in the whole hierarchy, the same columns as `--table`. `--trace-all` records every internal signal and every pin of a built-in chip, and `--watch 'top.alu.y,top.rf.r[8]'` adds paths at run time.
 
@@ -775,29 +834,29 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 
 | Code | Problem | Example message | Example help |
 | --- | --- | --- | --- |
-| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, an expression before `->` without parentheses, a clock line with more than one name or a width, a `reg` line after a port or with an array, anything but a register write in a clock block, and a string outside `names` and `init` | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
+| E001 | Syntax error, including `&`, `\|` or `^` mixed without parentheses, a shift on signals, an expression before `->` without parentheses, a clock line with more than one name or a width, a `reg` line after a port, anything but a register write in a clock block, a string outside `names` and `init`, an array as a port, an array of arrays and an array driven in its declaration | `expected ';' after the port list`; `'&' and '==' need parentheses here` | set where a usual mistake is recognized: `keywords are lower case: write 'chip'`; `add parentheses: (a & b) == c, or a & (b == c)` |
 | E010 | Unknown chip | `no chip named 'Alu'; did you mean 'ALU'?` | `RegFile is in the mips library, which --lib leaves out`; `MipsControl is in std/mips.hdl: name that file too, ...` |
 | E011 | Unknown pin | `chip Mux<8> has no pin 'c'` | `its pins are a, b, sel and y; 'b' is not connected` |
 | E012 | Arrow does not match pin direction | `pin 'a' of Nand is an input; use '<-'` | `an input pin is fed from a signal: a <- signal` |
 | E013 | Input pin not connected | `pin 'sel' of Mux<32> is not connected`; `pin 'clk' of Reg<8> is not connected` | `connect it, as in 'sel <- signal', or tie it to a constant, as in 'sel <- false'`; `declare 'in clock clk;' in chip Cpu and connect clk <- clk` |
 | E014 | Pin connected twice | `pin 'a' of Nand is connected twice` | `keep one connection for each pin` |
-| E020 | Width mismatch | `expected 32 bits, got 16` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>` |
-| E021 | Slice out of range | `'inst[31..26]' used but 'inst' has 16 bits` | `the bits of 'inst' are 15..0` |
+| E020 | Width mismatch, including the width of a run-time index, and an array used as a whole | `expected 32 bits, got 16`; `the index 'ra' has 4 bits, but 'q' has 8 elements: it needs 3` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>`; `use 3 bits of it, as in 'ra[2..0]'` |
+| E021 | Slice or index out of range | `'inst[31..26]' used but 'inst' has 16 bits`; `'q' has 8 elements, so q[8] is outside it` | `the bits of 'inst' are 15..0`; `its elements are q[0] to q[7]` |
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` | `8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300` |
 | E023 | Bare integer or parameter used as a signal | `'1' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `write 'd1, which takes the width of 'count', or a sized literal such as 8'd1`; `use '$LIMIT' to make a signal from its value` |
 | E024 | `select` does not cover every value of its selector | `select on 'op' does not cover 2 and 3` | `add a '_:' arm, or the missing values` |
 | E030 | Bit has two drivers | `bit 3 of 'z' has two drivers: 'u1.y' and 'u2.y'` | `drive each bit from one place, or choose between the values with a Mux` |
 | E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |
-| E032 | Unknown name, or write to an `in` port | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip` | `did you mean 'b'?` |
+| E032 | Unknown name, or a target that cannot be driven: an `in` port, a run-time index | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip`; `'q[sel]' picks at run time, so it cannot be driven` | `did you mean 'b'?` |
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
 | E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
 | E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
 | E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; `on rising tick: 'tick' is not the clock of chip SlowCounter` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
-| E037 | A register written out of place | `'pc' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers` | `a register changes only at the clock edge: 'on rising clk { pc <- ...; }'`; `write each register in one statement, and choose between its values with select` |
+| E037 | A register written out of place | `'pc' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers`; `'r' is written twice, but a register array has one write port` | `a register changes only at the clock edge: 'on rising clk { pc <- ...; }'`; `write each register in one statement, and choose between its values with select` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
-| E050 | Generic argument missing or invalid | `chip Eq needs a value for 'N'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
+| E050 | Generic argument missing or invalid, including the `BASE` and `STRIDE` of a `reg` line | `chip Eq needs a value for 'N'`; `'reg' has no parameter 'STRDE'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
 | E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
-| E052 | Invalid compile-time value | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits` | for a repetition count of 0: `... choose the value with an 'if'` |
+| E052 | Invalid compile-time value, including the size of an array | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits`; `'q' has 100000 elements, but a wire array has at most 65,536` | for a repetition count of 0: `... choose the value with an 'if'` |
 | E053 | Invalid `init` | `a reg starts at 0, so 'pc' takes no init`; `table has no cell 16: its cells are 0 to 15`; `'$gq' is not a cell name of rf`; `Not is not a memory, so 'n' takes no init`; `register 0 of rf is hardwired to 0, so it takes no init` | `did you mean '$gp'?` |
 | E054 | Invalid `names` | `'8' cannot name a cell: it reads as an address`; `'$t0' names cells 8 and 9`; `Reg has one cell, so 'pc' takes no names`; `the cells of regs.rf are named twice, in Regs and in Cpu` | `a name is an optional '$', then letters, digits and '_'` |
 | E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
@@ -879,6 +938,8 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 ```
 
 **Left out on purpose, as exercises:** `j`, `jal` and `jr` (a concatenation for the jump address plus a three-way PC `Mux4`), `lui` (the immediate concatenated with 16 zero bits, and one more write-back `Mux`), and `andi` / `ori` (a `ZeroExt` and one more control signal). Once students add `lui` and `ori`, the code an assembler such as MARS generates for data labels and `la` runs as is, and the `$gp` preset is no longer needed: remove `init rf`.
+
+**The behavioral version.** `examples/mips/cpu_behavioral/cpu.hdl` is the same CPU written with the behavioral constructs: `reg pc[32]` with a reset, the register file and both memories as register arrays (`reg<BASE = 0x00400000, STRIDE = 4> imem[1024][32];`, read at `imem[pc[11..2]]`), the control unit as `select` tables, and the operators. Only the shifts stay in a chip, the `ALU`. Its memories have the same paths as the structural CPU's (`top.imem`, `top.rf`, `top.dmem`), so its specs are the structural ones with another top chip and a reset in cycle 0, and they expect the same results. The worked example stays structural: it is what students build.
 
 ## Decisions, open questions and build plan
 

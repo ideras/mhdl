@@ -493,6 +493,18 @@ func (c *ctx) lower(name string, at source.Span, spec *builtin.Spec, params buil
 // allowed checks a construct against --allow: it needs the chips it stands
 // for (E060).
 func (c *ctx) allowed(v rValue, chips ...string) bool {
+	what := "'" + v.op.String() + "'"
+	switch v.kind {
+	case vNot:
+		what = "'~'"
+	case vSelect:
+		what = "'select'"
+	}
+	return c.allowedAs(what, v.opAt, chips...)
+}
+
+// allowedAs checks a construct, as messages write it, against --allow.
+func (c *ctx) allowedAs(what string, at source.Span, chips ...string) bool {
 	if c.d.allow == nil {
 		return true
 	}
@@ -505,13 +517,6 @@ func (c *ctx) allowed(v rValue, chips ...string) bool {
 	if len(missing) == 0 {
 		return true
 	}
-	what := "'" + v.op.String() + "'"
-	switch v.kind {
-	case vNot:
-		what = "'~'"
-	case vSelect:
-		what = "'select'"
-	}
 	msg := fmt.Sprintf("%s is %s, which is not allowed in this exercise", what, missing[0])
 	switch {
 	case len(chips) > 1 && len(missing) == 1:
@@ -519,7 +524,7 @@ func (c *ctx) allowed(v rValue, chips ...string) bool {
 	case len(missing) > 1:
 		msg = fmt.Sprintf("%s uses %s, which are not allowed in this exercise", what, joinAnd(missing))
 	}
-	c.errorf("E060", v.opAt, "%s", msg).
+	c.errorf("E060", at, "%s", msg).
 		WithHelp("the built-in chips allowed here are: %s", c.d.allowList())
 	return false
 }

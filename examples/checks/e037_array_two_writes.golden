@@ -1,0 +1,4 @@
+examples/checks/e037_array_two_writes.hdl:12:13: error[E037]: 'r' is written twice, but a register array has one write port
+   12 |             r[ib] <- b;
+      |             ^
+  help: write one cell per cycle, choosing its index and value with select; registers that all change at each edge are separate 'reg' lines

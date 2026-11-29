@@ -18,11 +18,11 @@ import (
 func TestExamplesParse(t *testing.T) {
 	var files []string
 	parseErrors := map[string]string{
+		"e001_array_port.hdl":        "E001",
 		"e001_clock_line.hdl":        "E001",
 		"e001_expression_arrow.hdl":  "E001",
 		"e001_missing_semicolon.hdl": "E001",
 		"e001_mixed_operators.hdl":   "E001",
-		"e001_register_array.hdl":    "E001",
 		"e001_shift_operator.hdl":    "E001",
 		"e001_string_outside.hdl":    "E001",
 		"e022_literal_too_big.hdl":   "E022",

@@ -96,7 +96,7 @@ type Nameable interface {
 
 // Layout describes a Memory to the tool.
 type Layout struct {
-	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
+	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell, or when the memory's own path names its cells (a register array: top.rf.r[8])
 	Width  int      // bits per cell, 1 to 64
 	Depth  int      // number of cells
 	Base   uint64   // address of cell 0
@@ -108,6 +108,7 @@ func (l Layout) Addr(i int) uint64              // Base + i*Stride
 func (l Layout) Index(addr uint64) (int, bool)  // (addr-Base)/Stride; false outside the memory
 func (l Layout) Lookup(key string) (int, error) // "$t2", or a number read as an address
 func (l Layout) Named(name string) (int, bool)  // the cell with the name
+func (l Layout) CellPrefix(path string) string  // what a cell's path starts with: top.rf.r for both kinds
 
 // Env is what the simulator gives a chip when it builds it. Most chips never
 // call it directly, because state.Array does.
@@ -498,6 +499,16 @@ The conformance suite then covers it automatically. The exam platform can regist
   ```
 
 - Two libraries that define the same chip name are error E034, the same as two `.hdl` files.
+
+**Chips made for a design.** Two chips are in no library, so a design cannot name them: the elaborator makes one for each use of an array, as it makes the table multiplexer of a `select`. They are ordinary specs and components, and `testkit` checks them like the built-ins (`TestArrayChips` in `lib/core`).
+
+```go
+// lib/core
+func IndexSpec(n int, what, name, noun string) *builtin.Spec // a run-time index: i picks one of e0..e(n-1); past the last, 0, and a fault under --strict
+func ArraySpec(reads int, written bool) *builtin.Spec        // the memory of a register array: a read port each, a0 -> d0, ...; wa, wd, we and a clock when written
+```
+
+A register array's memory is a `state.Array` with no cell label, so its cells take the array's path, `top.rf.r[5]`. `--allow` counts an index chip as a `Mux`, and an array as a `RAM`, or a `ROM` when it has no write port.
 
 ## Import and export: `memfile`
 

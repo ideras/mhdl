@@ -66,6 +66,9 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 		}
 		fail()
 		return
+	case s.kind == sigReg && s.count > 0:
+		c.buildArrayWrite(pa, s)
+		return
 	case s.kind != sigReg:
 		what := map[sigKind]string{sigIn: "an 'in' port", sigOut: "an 'out' port", sigWire: "a wire", sigImplicit: "a signal"}[s.kind]
 		if s.clock {
@@ -100,7 +103,9 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 	}
 	w := s.width
 	where := fmt.Sprintf("the register '%s'", r.name)
-	data, en, hold := c.holds(pa.src, r.name)
+	data, en, hold := c.holds(pa.src, func(v rValue) bool {
+		return v.kind == vRef && v.ref.name == r.name && !v.ref.index && !v.ref.indexed()
+	})
 	we := operand{width: 1, value: 1}
 	if hold {
 		var ok bool
@@ -147,15 +152,16 @@ func (c *ctx) unwrittenRegs() {
 
 // holds splits the value of a register's statement into the data the
 // register takes and its enable. An arm of a select whose value is the
-// register itself, at any depth, holds: the enable is 0 when such an arm is
-// taken and 1 otherwise, and the data is the select without those arms. data
-// is nil when every arm holds. hold is false when no arm holds: the data is
-// v, and the register loads at every edge.
-func (c *ctx) holds(v rValue, reg string) (data *rValue, en rValue, hold bool) {
+// register itself (isHold: for a register array, the cell written), at any
+// depth, holds: the enable is 0 when such an arm is taken and 1 otherwise,
+// and the data is the select without those arms. data is nil when every arm
+// holds. hold is false when no arm holds: the data is v, and the register
+// loads at every edge.
+func (c *ctx) holds(v rValue, isHold func(rValue) bool) (data *rValue, en rValue, hold bool) {
 	bit := func(b uint64) rValue {
 		return rValue{kind: vConst, width: 1, value: b, text: fmt.Sprintf("1'b%d", b), span: v.span}
 	}
-	if v.kind == vRef && !v.ref.index && v.ref.name == reg {
+	if isHold(v) {
 		return nil, bit(0), true
 	}
 	if v.kind != vSelect {
@@ -167,7 +173,7 @@ func (c *ctx) holds(v rValue, reg string) (data *rValue, en rValue, hold bool) {
 	}
 	var arms []split
 	for _, arm := range v.sel.arms {
-		d, e, h := c.holds(arm.value, reg)
+		d, e, h := c.holds(arm.value, isHold)
 		hold = hold || h
 		arms = append(arms, split{d, e})
 	}

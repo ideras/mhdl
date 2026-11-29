@@ -1,0 +1,4 @@
+examples/checks/e021_index_outside.hdl:11:14: error[E021]: 'q' has 4 elements, so q[4] is outside it
+   11 |         y <- q[4];
+      |              ^^^^
+  help: its elements are q[0] to q[3]

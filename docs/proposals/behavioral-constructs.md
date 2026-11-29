@@ -1,6 +1,6 @@
 # Mini-HDL Behavioral Constructs (Proposal)
 
-Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 4 of the build order (§12) are built; arrays (stage 5) are not. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
+Status: proposal, Nov 27, 2026, revised Nov 28. Every stage of the build order (§12) is built, the last on Nov 29; §12 lists what comes later. It refines the instructor's first draft (`select` as a multiplexer, `select` as a demultiplexer target, a chip `init` block with `@load` and `--define`) after a review, and adds operators on signals, registers and arrays. The instructor accepted the direction; §13 lists what he has decided and what is still **Open**.
 
 **Revisions, at the instructor's request** (2 to 5 on Nov 27, 2026, and 6 on Nov 28):
 
@@ -32,6 +32,7 @@ Status: proposal, Nov 27, 2026, revised Nov 28. Stages 1 to 4 of the build order
 - **Stage 2 (Nov 28), built:** the explicit clock, `--period` and waveforms (§7), with five more decisions on traces, tables, chip tests, waveform order and JSON (§13, 38 to 42).
 - **Stage 3 (Nov 28), built:** `reg` declarations and clock blocks (§3), with eight more decisions on the details (§13, 43 to 50).
 - **Stage 4 (Nov 28), built:** `init` and `names` statements, with strings; `RegNames` removed; the worked CPU names its registers and presets `$gp` (§5, §6), with five more decisions (§13, 51 to 55). Register arrays as targets come with stage 5.
+- **Stage 5 (Nov 29), built:** arrays of signals, run-time indexes and register arrays with `BASE` and `STRIDE` (§4), and the behavioral CPU, which runs the worked example's programs with the same results (§13, 56 to 64).
 
 ## Goals and principles
 
@@ -674,7 +675,7 @@ With the spec of §7, reset holds in cycle 0 and the light is red from cycle 1. 
 2. The explicit clock, `--period` and waveforms (`--drive`, `drive`); every example moves to `in clock`. **Done** (Nov 28).
 3. `reg` declarations and clock blocks. **Done** (Nov 28).
 4. `init` and `names` statements, with strings; `RegNames` removed; the worked CPU's names and `$gp`. **Done** (Nov 28).
-5. Arrays: arrays of signals, run-time indexes, and register arrays as memories, with a base and a stride.
+5. Arrays: arrays of signals, run-time indexes, and register arrays as memories, with a base and a stride; the behavioral CPU. **Done** (Nov 29).
 
 Each step: discuss the open decisions first, then code, tests, golden files, docs, `run_examples.sh`. Step 2 is the largest change for existing designs, so it is better done before more examples and exams are written against the implicit clock.
 
@@ -682,7 +683,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 55 on Nov 28):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 55 on Nov 28, 56 to 64 on Nov 29):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -739,5 +740,14 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 53. `init` and `names` may sit anywhere a statement goes, inside `if` and `for` included. Their target is a path of instance labels from the chip (`rf`, `fa[2]`, `cpu.rf`); a `reg`, a signal and an instance of a user chip are not targets (§5, §6).
 54. The elaborator checks what the source shows (the target, the form of each name, a statement written twice in a chip); what needs the built memory (its cells, their width and names, a memory named in two chips, a hardwired cell) is checked when the chips are built, which `mhdl check` does too. A chip used many times reports each mistake once (§5, §6).
 55. The lecture follows the worked CPU: `sum.json` without `$gp`, and `cpu.hdl`'s `init rf` mentioned where the slides explain `$gp` (§5).
+56. A wire array has 1 to 65,536 elements (E052); a register array is bounded by the cells of the design (E051) (§4).
+57. The parser reads an index as an expression or a signal expression, and the names decide: an index whose names are all compile-time names is compile-time, one that names a signal picks at run time; a number next to a signal is E023 (`'d1`) (§4).
+58. A run-time index is not a target (E032): a demultiplexer drives each element with a `select`; the one exception is the write of a register array (§4).
+59. The reads of a register array at the same index share one read port; a compile-time index is a port with a fixed address (§4).
+60. `reg<BASE = …, STRIDE = …>` gives every array of its line its addresses, by name only; on a single register it is E050 (§4).
+61. A register array's cells take its own path (`top.rf.r[5]`), and dumps label them `r[5]`; `--watch top.q` and `probe q;` on a wire array show every element (§4).
+62. A wire array that nothing drives (E031) or uses (W001) is reported once, not for each element; a register array that nothing reads is W001 (§4).
+63. Arrays of arrays, arrays as ports and arrays driven in their declaration are E001 (§4).
+64. The behavioral CPU comes with stage 5, in `examples/mips/cpu_behavioral/`: a reset in cycle 0, its memories at the structural CPU's paths, and the structural CPU's specs and results (§3, §4).
 
-**Open:** none. Stages 1 to 4 of the build order (§12) are built; the next step is stage 5, arrays, after a discussion of how it will be built.
+**Open:** none. Every stage of the build order (§12) is built. Later, each a proposal of its own: the timing check (§7), a bench chip (§7), wildcard labels (§2), a `reg` driving an `out` port (§3), arrays as ports, two write ports and reads that wait for the clock (§4).

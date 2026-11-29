@@ -1,0 +1,96 @@
+// The single-cycle MIPS32 CPU of ../cpu/cpu.hdl, written with the behavioral
+// constructs: registers and register arrays, operators, select and run-time
+// indexes. It runs the same programs, with the same results, and its specs
+// name the same memories (top.imem, top.rf, top.dmem). Only the shifts stay
+// in a chip, the mips ALU: the language has no shift on signals.
+//
+//   mhdl test --spec examples/mips/cpu_behavioral/sum.json
+//
+// rst sets the PC to the first instruction, as a reset does in hardware: a
+// run drives it in cycle 0 (--drive 'rst=0:1, 1:0'), and while it is 1 the
+// CPU writes nothing.
+
+chip BehavioralCpu {
+    in clock clk;
+    in       rst;
+    out      pc_out[32];
+    reg      pc[32];
+    reg      rf[32][32];                                  // $zero is never written
+    reg<BASE = 0x00400000, STRIDE = 4> imem[1024][32];   // nothing writes it: a ROM, the program
+    reg<BASE = 0x10010000, STRIDE = 4> dmem[1024][32];
+    impl {
+        names rf {
+            "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+            "$t0",   "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+            "$s0",   "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+            "$t8",   "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"
+        }
+        init rf { "$gp": 0x10010000 }   // the base of dmem: the datapath has no lui
+
+        // ---- fetch ----
+        wire inst[32] <- imem[pc[11..2]];   // words: the low two bits of the PC pick no other word
+        wire pc4[32]  <- pc + 'd4;
+        pc_out <- pc;
+
+        // ---- decode ----
+        wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
+             rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
+        // One row per instruction: regDst, aluSrc, memToReg, regWrite,
+        // memRead, memWrite, branch and the two bits of aluOp.
+        wire control[9] <- select op {
+            6'h00: 9'b1_0_0_1_0_0_0_10,   // R-type ControlOut {}
+            6'h08: 9'b0_1_0_1_0_0_0_00,   // addi
+            6'h23: 9'b0_1_1_1_1_0_0_00,   // lw
+            6'h2B: 9'b0_1_0_0_0_1_0_00,   // sw
+            6'h04: 9'b0_0_0_0_0_0_1_01,   // beq
+            _:     9'b0_0_0_0_0_0_0_00    // any other op does nothing but pc + 4
+        };
+        wire regDst <- control[8], aluSrc <- control[7], memToReg <- control[6], regWrite <- control[5],
+             memRead <- control[4], memWrite <- control[3], branch <- control[2], aluOp <- control[1..0];
+        wire aluCtl[4] <- select aluOp {
+            0: 4'b0010,                     // lw, sw, addi: add
+            1: 4'b0110,                     // beq: sub
+            2: select funct {
+                   0x20, 0x21: 4'b0010,     // add, addu
+                   0x22, 0x23: 4'b0110,     // sub, subu
+                   0x25:       4'b0001,     // or
+                   0x26:       4'b0011,     // xor
+                   0x27:       4'b1100,     // nor
+                   0x2A:       4'b0111,     // slt
+                   0x2B:       4'b1000,     // sltu
+                   0x00:       4'b0100,     // sll
+                   0x02:       4'b0101,     // srl
+                   0x03:       4'b1001,     // sra
+                   _:          4'b0000      // and, and any other funct
+               },
+            3: 4'b0000
+        };
+        wire wa[5]    <- select regDst { 1: rd, 0: rt };
+        wire rd1[32]  <- rf[rs], rd2[32] <- rf[rt];
+        wire imm32[32] <- {{16{inst[15]}}, inst[15..0]};   // sign extension
+
+        // ---- execute ----
+        wire aluB[32] <- select aluSrc { 1: imm32, 0: rd2 };
+        ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
+
+        // ---- memory and write-back ----
+        wire memData[32] <- select memRead { 1: dmem[aluY[11..2]], 0: '0 };
+        wire wb[32]      <- select memToReg { 1: memData, 0: aluY };
+        wire write       <- regWrite & (wa != 'd0);
+        on rising clk {
+            rf[wa]            <- select {rst, write}    { 2'b01: wb,  _: rf[wa] };
+            dmem[aluY[11..2]] <- select {rst, memWrite} { 2'b01: rd2, _: dmem[aluY[11..2]] };
+        }
+
+        // ---- next PC ----
+        wire brTarget[32] <- pc4 + {imm32[29..0], 2'b00};
+        on rising clk {
+            pc <- select rst {
+                1: 32'h00400000,
+                0: select (branch & zero) { 1: brTarget, 0: pc4 }
+            };
+        }
+
+        probe pc, inst, aluY, regWrite;
+    }
+}

@@ -131,6 +131,9 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 	if m, ok := s.Memory(path); ok {
 		return cells(path, m, 0, m.Layout().Depth), nil
 	}
+	if ws := s.elements(path); len(ws) > 0 {
+		return ws, nil
+	}
 	if mp, m, key, ok := s.cellParts(path); ok {
 		i, err := m.Layout().Lookup(key)
 		if err != nil {
@@ -139,6 +142,18 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 		return []Watch{{Path: path, Width: m.Layout().Width, Mem: m, MemAt: mp, Cell: i}}, nil
 	}
 	return nil, &PathError{Msg: fmt.Sprintf("'%s' not found", path), Help: s.near(path)}
+}
+
+// elements returns the elements of the wire array at path, q[0] to q[N-1].
+func (s *Sim) elements(path string) []Watch {
+	var out []Watch
+	for i := 0; ; i++ {
+		op, ok := s.nl.Lookup(fmt.Sprintf("%s[%d]", path, i))
+		if !ok {
+			return out
+		}
+		out = append(out, Watch{Path: fmt.Sprintf("%s[%d]", path, i), Width: op.Width, Op: op})
+	}
 }
 
 // PathError is a watch path that names nothing, with a hint for the help
@@ -195,18 +210,18 @@ func cells(path string, m builtin.Memory, first, n int) []Watch {
 	}
 	var out []Watch
 	for i := first; i < first+n; i++ {
-		out = append(out, Watch{Path: path + "." + cellLabel(l, i), Width: l.Width, Mem: m, MemAt: path, Cell: i})
+		out = append(out, Watch{Path: l.CellPrefix(path) + "[" + cellKey(l, i) + "]", Width: l.Width, Mem: m, MemAt: path, Cell: i})
 	}
 	return out
 }
 
-// cellLabel is the last part of a cell's path: r[$t0], or w[4] when the cell
-// has no name.
-func cellLabel(l builtin.Layout, i int) string {
+// cellKey is what a cell's path has in brackets: its name ($t0), or its
+// number when it has none.
+func cellKey(l builtin.Layout, i int) string {
 	if i < len(l.Names) && l.Names[i] != "" {
-		return fmt.Sprintf("%s[%s]", l.Cell, l.Names[i])
+		return l.Names[i]
 	}
-	return fmt.Sprintf("%s[%d]", l.Cell, i)
+	return fmt.Sprint(i)
 }
 
 func (s *Sim) match(pattern string) ([]Watch, error) {
@@ -232,12 +247,15 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 	if last := pat[len(pat)-1]; strings.Contains(last, "[") {
 		for _, mp := range s.memPaths {
 			m := s.memories[mp]
-			if l := m.Layout(); l.Depth > 1 && matchPath(pat[:len(pat)-1], splitPath(mp)) {
-				for _, w := range cells(mp, m, 0, l.Depth) {
-					label := w.Path[len(mp)+1:]
-					if matchPart(last, label) || matchPart(last, fmt.Sprintf("%s[%d]", l.Cell, w.Cell)) {
-						add(w)
-					}
+			l := m.Layout()
+			parts := splitPath(l.CellPrefix(mp))
+			if l.Depth <= 1 || !matchPath(pat[:len(pat)-1], parts[:len(parts)-1]) {
+				continue
+			}
+			for _, w := range cells(mp, m, 0, l.Depth) {
+				label := splitPath(w.Path)[len(parts)-1]
+				if matchPart(last, label) || matchPart(last, fmt.Sprintf("%s[%d]", l.CellLabel(mp), w.Cell)) {
+					add(w)
 				}
 			}
 		}

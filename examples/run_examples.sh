@@ -85,9 +85,16 @@ expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --
 for spec in gates/gates adders/adders parts/parts counter/counter counter/drive counter/countto shiftreg/shiftreg \
             sevenseg/sevenseg sevenseg/sevenseg_init memincrement/memincrement \
             behavioral/sevenseg_table behavioral/demux behavioral/minmax \
-            behavioral/regcounter behavioral/traffic; do
+            behavioral/regcounter behavioral/traffic arrays/regfile8 arrays/sevenseg_rom arrays/dayname; do
     expect 0  -- test --spec $C/$spec.json
 done
+# arrays: a run-time index is a Mux to --allow; an index past the last
+# element reads 0, and --strict stops the run; a ROM array dumps its cells
+expect 0      -- check $C/arrays/arrays.hdl --lib core --top RegFile8 --allow Decoder,And,Reg,Mux
+expect 2 E060 -- check $C/arrays/arrays.hdl --lib core --top RegFile8 --allow Decoder,And,Reg
+expect 0      -- run $C/arrays/arrays.hdl --lib core --top DayName --set day=7 --cycles 0
+expect 3      -- run $C/arrays/arrays.hdl --lib core --top DayName --set day=7 --cycles 0 --strict
+shows 0 'table[10]  0x77'           -- run $C/arrays/arrays.hdl --lib core --top SevenSegRom --set digit=0xA --cycles 0 --dump top.table
 # --set on a top input, --cycles 0 to settle a combinational chip once
 expect 0      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7.hex --set digit=0xA --cycles 0
 # operators and select: the chips they stand for count under --allow
@@ -107,7 +114,8 @@ shows 4 'is inside cycle 2'          -- run $C/counter/counter.hdl --top Counter
 shows 4 "'clk' is the clock"         -- run $C/counter/counter.hdl --top Counter --set clk=1
 
 echo "== mips"
-for spec in control/control control/alucontrol alu/alu regfile/regfile regfile/toy cpu/sum cpu/aluops cpu/arraysum; do
+for spec in control/control control/alucontrol alu/alu regfile/regfile regfile/toy regfile/mipsregs \
+            cpu/sum cpu/aluops cpu/arraysum cpu_behavioral/sum cpu_behavioral/aluops cpu_behavioral/arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
 # a register file with names of its own, and a preset, from the design
@@ -118,6 +126,14 @@ expect 0      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top
 shows 0 '$gp    0x10010000' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
                      --dump top.dmem@0x10010000:6 --dump top.rf
 expect 4      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
+# the behavioral CPU: a reset in cycle 0, and its register file a register
+# array, whose cells its own path names (top.rf[$a0], not top.rf.r[$a0])
+BCPU=$M/cpu_behavioral/cpu.hdl
+shows 0 'rf[2]  $v0  0x0000000c' -- run $BCPU --top BehavioralCpu --load top.imem=$P/sum.hex --drive 'rst=0:1, 1:0' \
+                     --set 'top.rf[$a0]=5' --set 'top.rf[$a1]=7' --dump 'top.rf@2:4'
+expect 0      -- run $BCPU --top BehavioralCpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \
+                     --drive 'rst=0:1, 1:0' --watch 'top.rf[$t*]' --changes --trace "$TMP/behavioral.vcd"
+vcd "$TMP/behavioral.vcd"
 # --strict checks only the accesses the circuit asks for: with $gp preset, every
 # lw and sw is inside DataMem, and the ALU results that reach dmem.addr on other
 # instructions do not count (re is 0) ...

@@ -1,0 +1,20 @@
+{
+  "kind": "chip",
+  "top": "RegFile8",
+  "files": ["arrays.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "write register 3: a read in the same cycle sees the old value",
+      "set": { "ra": 3, "wa": 3, "wd": "0x5A", "we": 1 }, "expect": { "rd": 0 }, "tick": 1 },
+    { "name": "after the edge register 3 holds the value",
+      "set": { "ra": 3, "we": 0 }, "expect": { "rd": "0x5A" } },
+    { "name": "write register 7",
+      "set": { "ra": 7, "wa": 7, "wd": "0xC3", "we": 1 }, "expect": { "rd": 0 }, "tick": 1 },
+    { "name": "read register 7, then register 3 again",
+      "set": { "ra": 7, "we": 0 }, "expect": { "rd": "0xC3" } },
+    { "name": "we = 0 writes nothing",
+      "set": { "ra": 3, "wa": 3, "wd": "0xFF", "we": 0 }, "expect": { "rd": "0x5A" }, "tick": 1 },
+    { "name": "register 3 is unchanged",
+      "set": { "ra": 3 }, "expect": { "rd": "0x5A" } }
+  ]
+}

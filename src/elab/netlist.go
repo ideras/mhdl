@@ -180,6 +180,9 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 	nl := f.nl
 	sigs := map[*signal]int{}
 	for _, s := range t.signals {
+		if s.count > 0 {
+			continue // an array: its elements are the signals, or its memory the cells
+		}
 		sigs[s] = nl.addSignal(path+"."+s.name, s.width)
 		nl.Signals[sigs[s]].Hidden = s.kind == sigHidden
 		nl.Signals[sigs[s]].Clock = s.clock

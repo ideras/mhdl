@@ -49,6 +49,10 @@ type signal struct {
 	clock   bool            // the chip's clock, "in clock clk;"
 	written *ast.AssignStmt // a register: the statement of a clock block that writes it
 	drivers []driver
+	count   int       // an array: the number of elements; 0 for a single signal
+	elems   []*signal // a wire array: its elements, q[0] to q[N-1], which are its signals
+	elemOf  *signal   // an element of a wire array: the array
+	mem     *regArray // a register array: its memory
 }
 
 type driver struct {
@@ -107,6 +111,7 @@ type ctx struct {
 	hiddenN  map[string]int
 	clock    *signal   // the chip's clock, or nil
 	regs     []*signal // the registers, in declaration order
+	arrays   []*signal // the register arrays
 	mems     []*pendMem
 }
 
@@ -178,12 +183,17 @@ type rValue struct {
 	sel    *rSelect
 }
 
-// rRef is a signal reference with its index evaluated.
+// rRef is a signal reference with its index evaluated. index, slice, hi and
+// lo are a compile-time bit or slice in the last bracket, or the element of
+// an array; pick is a run-time index there instead, and elem the first of
+// two brackets (see array.go).
 type rRef struct {
 	name   string
 	index  bool
 	slice  bool
 	hi, lo uint64
+	pick   *rIndex
+	elem   *rIndex
 	text   string
 	span   source.Span
 	bad    bool
@@ -240,10 +250,22 @@ func elaborate(d *Design, t *chipType) {
 	}
 	t.portsOK = !c.failed
 	for _, line := range t.chip.Regs {
+		base, stride, argsOK := c.regArgs(line, sc)
 		for _, dcl := range line.Decls {
+			if dcl.Count != nil {
+				if s := c.declareArray(dcl, sigReg, sc); s != nil {
+					s.bad = s.bad || !argsOK
+					c.addRegArray(s, line, base, stride)
+				}
+				continue
+			}
 			s := c.declare(dcl.Name, dcl.Width, sigReg, sc)
 			if s == nil {
 				continue
+			}
+			if len(line.Args) > 0 {
+				c.errorf("E050", dcl.Name.At, "'%s' is one register, so it takes no BASE or STRIDE", s.name).
+					WithHelp("BASE and STRIDE give the cells of a register array their addresses: reg<BASE = 0x400> %s[16][%d];", s.name, s.width)
 			}
 			c.regs = append(c.regs, s)
 			if c.d.allow != nil && !c.d.allow["Reg"] {
@@ -255,6 +277,7 @@ func elaborate(d *Design, t *chipType) {
 	c.stmts(t.chip.Body, sc, false)
 	c.implicit()
 	c.build()
+	c.finishArrays()
 	c.resolveMems()
 	c.checkDrivers()
 	t.ok = !c.failed
@@ -346,6 +369,10 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 		switch s := s.(type) {
 		case *ast.WireStmt:
 			for _, dcl := range s.Decls {
+				if dcl.Count != nil {
+					c.declareArray(dcl, sigWire, sc)
+					continue
+				}
 				if dcl.Init == nil {
 					c.declare(dcl.Name, dcl.Width, sigWire, sc)
 					continue
@@ -425,15 +452,27 @@ func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
 		rr.bad = true
 		return rr
 	}
-	if r.Hi != nil {
-		rr.index = true
-		hi, ok := c.eval(r.Hi, sc)
-		rr.hi, rr.lo, rr.bad = hi, hi, !ok
-		if r.Lo != nil {
-			lo, ok := c.eval(r.Lo, sc)
-			rr.lo, rr.slice = lo, true
-			rr.bad = rr.bad || !ok
+	if r.Elem != nil {
+		ix, ok := c.index(r.Elem.Expr, r.Elem.Value, r.Elem.At, sc)
+		rr.elem, rr.bad = ix, !ok
+	}
+	switch {
+	case r.Pick != nil || (r.Hi != nil && r.Lo == nil):
+		ix, ok := c.index(r.Hi, r.Pick, r.At, sc)
+		if !ok {
+			rr.bad = true
+			break
 		}
+		if ix.pick != nil {
+			rr.pick = ix
+			break
+		}
+		rr.index, rr.hi, rr.lo = true, ix.at, ix.at
+	case r.Hi != nil:
+		rr.index, rr.slice = true, true
+		hi, ok1 := c.eval(r.Hi, sc)
+		lo, ok2 := c.eval(r.Lo, sc)
+		rr.hi, rr.lo, rr.bad = hi, lo, rr.bad || !ok1 || !ok2
 	}
 	return rr
 }
@@ -443,6 +482,7 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 	switch v := v.(type) {
 	case *ast.Ref:
 		rv.kind, rv.ref = vRef, c.ref(v, sc)
+		rv.parts = rv.ref.picks() // so that markUsed reaches the names of an index
 		if rv.ref.bad {
 			rv.kind = vBad
 		}
@@ -680,7 +720,7 @@ func (d *Design) allowList() string {
 // assignment.
 func (c *ctx) implicit() {
 	declare := func(r rRef, width int, kind sigKind) bool {
-		if r.bad || r.index || c.t.byName[r.name] != nil {
+		if r.bad || r.index || r.indexed() || c.t.byName[r.name] != nil {
 			return false
 		}
 		if _, ct := c.ctNames[r.name]; ct {
@@ -739,6 +779,9 @@ func (c *ctx) widthOf(v rValue) int {
 		if s == nil {
 			return 0
 		}
+		if s.count > 0 || v.ref.indexed() {
+			return c.widthOfIndexed(s, v.ref)
+		}
 		if !v.ref.index {
 			return s.width
 		}
@@ -791,6 +834,14 @@ func (c *ctx) build() {
 	c.unwrittenRegs()
 	for _, refs := range c.probes {
 		for _, r := range refs {
+			if s := c.t.byName[r.name]; s != nil && s.kind != sigReg && s.count > 0 && !r.index && !r.indexed() {
+				s.used = true
+				for _, e := range s.elems {
+					e.used = true
+					c.t.probes = append(c.t.probes, probe{text: e.name, op: operand{sig: e, width: e.width}})
+				}
+				continue
+			}
 			if s := c.t.byName[r.name]; s != nil && s.clock && !r.index {
 				s.used = true // the clock is drawn in traces; tables leave it out
 				c.t.probes = append(c.t.probes, probe{text: r.text, op: operand{sig: s, width: 1}})
@@ -950,7 +1001,7 @@ func (c *ctx) clockInput(pi *pendInst, pin pinInfo, cn rConn) operand {
 		c.markUsed(v)
 		return operand{}
 	}
-	if v.kind == vRef && !v.ref.index && !v.ref.bad {
+	if v.kind == vRef && !v.ref.index && !v.ref.indexed() && !v.ref.bad {
 		s := c.t.byName[v.ref.name]
 		if s == nil {
 			c.read(v.ref) // an unknown name, E032
@@ -1055,14 +1106,21 @@ func (c *ctx) read(r rRef) (operand, bool) {
 			WithHelp("the clock feeds only clock pins, as in 'clk <- %s'; to slow a circuit down, use an enable", r.name)
 		return operand{width: 1}, false
 	}
+	if s.count > 0 || r.indexed() {
+		return c.readIndexed(s, r)
+	}
 	lo, width, ok := c.bits(s, r)
 	return operand{sig: s, lo: lo, width: width}, ok
 }
 
+// signalNames returns the names a chip declares, arrays included and their
+// elements not, for "did you mean".
 func (c *ctx) signalNames() []string {
 	var names []string
 	for _, s := range c.t.signals {
-		names = append(names, s.name)
+		if s.elemOf == nil && s.kind != sigHidden {
+			names = append(names, s.name)
+		}
 	}
 	return names
 }
@@ -1293,13 +1351,29 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 			return operand{}, false
 		}
 		d := c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name)
-		if r.index {
+		switch {
+		case (r.index && !r.slice || r.elem != nil) && w > 1:
+			d.WithHelp("declare the array first, as in 'wire %s[N][%d];', to drive its elements", r.name, w)
+		case r.index || r.indexed():
 			d.WithHelp("declare it first, as in 'wire %s[%d];', to drive it bit by bit", r.name, r.hi+1)
-		} else if near := Suggest(r.name, c.signalNames()); near != "" {
-			d.WithHelp("did you mean '%s'?", near)
+		default:
+			if near := Suggest(r.name, c.signalNames()); near != "" {
+				d.WithHelp("did you mean '%s'?", near)
+			}
+		}
+		if r.index || r.indexed() {
+			c.poisoned[r.name] = true // its reads say nothing more
 		}
 		return operand{}, false
 	}
+	if s.count > 0 || r.indexed() {
+		return c.targetIndexed(s, r, w, where, desc, at)
+	}
+	return c.targetSignal(s, r, w, where, desc, at)
+}
+
+// targetSignal is target for the signal s that r names.
+func (c *ctx) targetSignal(s *signal, r rRef, w int, where, desc string, at source.Span) (operand, bool) {
 	if s.kind == sigIn {
 		c.errorf("E032", r.span, "'in' port '%s' cannot be driven inside the chip", r.name).
 			WithHelp("the chip that uses this one drives '%s'; drive a wire or an 'out' port instead", r.name)
@@ -1336,7 +1410,7 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 		c.markUsed(pa.src)
 		return
 	}
-	if c.t.byName[pa.target.name] == nil && !pa.target.index && !pa.target.bad && !c.poisoned[pa.target.name] {
+	if c.t.byName[pa.target.name] == nil && !pa.target.index && !pa.target.indexed() && !pa.target.bad && !c.poisoned[pa.target.name] {
 		switch pa.src.kind {
 		case vOp, vNot, vSelect:
 			c.expr(pa.src, 0) // reports what hides the width
@@ -1369,7 +1443,11 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 // --- pass 4: drivers and unused signals ---
 
 func (c *ctx) checkDrivers() {
+	quiet := c.checkArrays()
 	for _, s := range c.t.signals {
+		if s.count > 0 || quiet[s] {
+			continue // checked as an array
+		}
 		if s.kind == sigReg {
 			if !s.used && !s.bad && s.written != nil {
 				c.d.warnf("W001", s.decl, "register '%s' is never read", s.name).
@@ -1433,7 +1511,7 @@ func (c *ctx) checkDrivers() {
 		case len(undriven) > 0:
 			c.errorf("E031", s.decl, "bits %s of '%s' are never driven", joinAnd(undriven), s.name).
 				WithHelp("drive them too, as in '%s[%s] <- ...;'", s.name, undriven[0])
-		case !s.used && s.kind != sigOut:
+		case !s.used && s.kind != sigOut && s.elemOf == nil:
 			switch s.kind {
 			case sigImplicit:
 				c.d.warnf("W001", s.decl, "'%s' is never used", s.name).
@@ -1444,6 +1522,43 @@ func (c *ctx) checkDrivers() {
 			}
 		}
 	}
+}
+
+// checkArrays checks what concerns a whole array: a register array that
+// nothing reads (W001), and a wire array that nothing drives (E031) or
+// uses (W001), reported once and not for each element, which it returns.
+func (c *ctx) checkArrays() map[*signal]bool {
+	quiet := map[*signal]bool{}
+	for _, s := range c.t.signals {
+		switch {
+		case s.count == 0 || s.bad:
+		case s.kind == sigReg:
+			if !s.used {
+				c.d.warnf("W001", s.decl, "register array '%s' is never read", s.name).
+					WithHelp("remove it if the chip does not need it")
+			}
+		default:
+			driven, used := false, false
+			for _, e := range s.elems {
+				driven = driven || len(e.drivers) > 0
+				used = used || e.used
+			}
+			if driven {
+				continue
+			}
+			for _, e := range s.elems {
+				quiet[e] = true
+			}
+			if used {
+				c.errorf("E031", s.decl, "wire array '%s' is never driven", s.name).
+					WithHelp("drive its elements, as in '%s[0] <- ...;', or all of them in a for", s.name)
+			} else {
+				c.d.warnf("W001", s.decl, "wire array '%s' is never used", s.name).
+					WithHelp("remove it if the chip does not need it")
+			}
+		}
+	}
+	return quiet
 }
 
 // bitRange returns "bit 3" or "bits 20..16".

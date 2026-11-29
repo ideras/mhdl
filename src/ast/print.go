@@ -80,6 +80,10 @@ func (p *printer) chip(c *Chip) {
 		}
 	}
 	for _, r := range c.Regs {
+		if len(r.Args) > 0 {
+			p.line("reg", genericArgs(r.Args), " ", decls(r.Decls), ";")
+			continue
+		}
 		p.line(reg, decls(r.Decls), ";")
 	}
 	p.line("impl {")
@@ -110,18 +114,7 @@ func (p *printer) stmt(s Stmt) {
 			p.line(ref(s.Target), " <- ", value(s.Source), ";")
 		}
 	case *InstanceStmt:
-		head := s.Chip.Name
-		if len(s.Args) > 0 {
-			var as []string
-			for _, a := range s.Args {
-				v := expr(a.Value, ctx{generic: true})
-				if a.Name != nil {
-					v = a.Name.Name + " = " + v
-				}
-				as = append(as, v)
-			}
-			head += "<" + strings.Join(as, ", ") + ">"
-		}
+		head := s.Chip.Name + genericArgs(s.Args)
 		if s.Label != nil {
 			head += " " + s.Label.Name.Name
 			if s.Label.Index != nil {
@@ -205,10 +198,29 @@ func target(ls []*Label) string {
 	return strings.Join(parts, ".")
 }
 
+// genericArgs writes "<32, N = 4>", or nothing for no arguments.
+func genericArgs(args []*GenericArg) string {
+	if len(args) == 0 {
+		return ""
+	}
+	var as []string
+	for _, a := range args {
+		v := expr(a.Value, ctx{generic: true})
+		if a.Name != nil {
+			v = a.Name.Name + " = " + v
+		}
+		as = append(as, v)
+	}
+	return "<" + strings.Join(as, ", ") + ">"
+}
+
 func decls(ds []*Decl) string {
 	var parts []string
 	for _, d := range ds {
 		s := d.Name.Name
+		if d.Count != nil {
+			s += "[" + expr(d.Count, ctx{compact: true}) + "]"
+		}
 		if d.Width != nil {
 			s += "[" + expr(d.Width, ctx{compact: true}) + "]"
 		}
@@ -234,7 +246,17 @@ func conns(cs []*Conn) string {
 
 func ref(r *Ref) string {
 	s := r.Name.Name
-	if r.Hi != nil {
+	if r.Elem != nil {
+		if r.Elem.Value != nil {
+			s += "[" + value(r.Elem.Value) + "]"
+		} else {
+			s += "[" + expr(r.Elem.Expr, ctx{compact: true}) + "]"
+		}
+	}
+	switch {
+	case r.Pick != nil:
+		s += "[" + value(r.Pick) + "]"
+	case r.Hi != nil:
 		s += "[" + expr(r.Hi, ctx{compact: true})
 		if r.Lo != nil {
 			s += ".." + expr(r.Lo, ctx{compact: true})

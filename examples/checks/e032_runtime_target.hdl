@@ -1,0 +1,13 @@
+// expect: E032  'q[sel]' picks at run time, so it cannot be driven
+// A run-time index reads. A demultiplexer drives each element with a
+// select on the index.
+//   mhdl check examples/checks/e032_runtime_target.hdl --lib core
+chip Demux {
+    in  x[8], sel[2];
+    out y0[8], y1[8], y2[8], y3[8];
+    impl {
+        wire q[4][8];
+        q[sel] <- x;
+        y0 <- q[0];  y1 <- q[1];  y2 <- q[2];  y3 <- q[3];
+    }
+}

@@ -1,0 +1,4 @@
+examples/checks/e032_runtime_target.hdl:10:9: error[E032]: 'q[sel]' picks at run time, so it cannot be driven
+   10 |         q[sel] <- x;
+      |         ^^^^^^
+  help: drive every element instead, as in 'for i = 0 .. N-1 { ... }', each with a select on the index

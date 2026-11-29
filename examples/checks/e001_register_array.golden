@@ -1,4 +1,0 @@
-examples/checks/e001_register_array.hdl:7:19: error[E001]: arrays of registers are not part of the language yet
-    7 |     reg      r[32][32];
-      |                   ^
-  help: declare one register per line, or use a RAM for a memory

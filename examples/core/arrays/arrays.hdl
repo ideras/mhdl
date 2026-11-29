@@ -1,0 +1,53 @@
+// Arrays: a wire array, signals q[0] to q[7], and register arrays, which are
+// memories written in the language. A signal inside brackets picks at run
+// time: q[ra] is a multiplexer, and table[digit] a read port.
+//
+//   mhdl test --spec examples/core/arrays/regfile8.json
+//   mhdl test --spec examples/core/arrays/sevenseg_rom.json
+//   mhdl run  examples/core/arrays/arrays.hdl --top DayName --set day=7 --cycles 0 --strict
+
+// The textbook register file, from parts: a Decoder picks the register a
+// write loads, and q[ra] reads one. With --allow Decoder,And,Reg,Mux it
+// passes; without Mux it does not, since a run-time index is a Mux.
+chip RegFile8 {
+    in clock clk;
+    in       ra[3], wa[3], wd[8], we;
+    out      rd[8];
+    impl {
+        wire q[8][8];
+        wire sel[8], load[8];
+        Decoder<3> dec(x <- wa, y -> sel);
+        for i = 0 .. 7 {
+            And    en[i](a <- sel[i], b <- we, y -> load[i]);
+            Reg<8> r[i](clk <- clk, d <- wd, we <- load[i], q -> q[i]);
+        }
+        rd <- q[ra];
+    }
+}
+
+// The seven-segment table as a register array that nothing writes: a ROM,
+// with no clock, whose contents init gives.
+chip SevenSegRom {
+    in  digit[4];
+    out seg[7];
+    reg table[16][7];
+    impl {
+        init table {
+            0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,
+            0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71
+        }
+        seg <- table[digit];
+    }
+}
+
+// Seven days take a 3-bit index, which has an eighth value: day 7 reads 0,
+// and --strict stops the run.
+chip DayName {
+    in  day[3];
+    out letter[8];   // the first letter of the day, in ASCII
+    reg first[7][8];
+    impl {
+        init first { 0x53, 0x4D, 0x54, 0x57, 0x54, 0x46, 0x53 }   // S M T W T F S
+        letter <- first[day];
+    }
+}

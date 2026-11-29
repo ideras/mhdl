@@ -1,0 +1,27 @@
+// The MIPS register file written in the language: a register array, two
+// read ports and one write port. $zero is never written, so it always reads
+// 0; nothing hardwires it, so a test can still set it.
+//
+//   mhdl test --spec examples/mips/regfile/mipsregs.json
+//   mhdl run  examples/mips/regfile/mipsregs.hdl --top MipsRegs --cycles 0 --dump top.r@8:2
+
+chip MipsRegs {
+    in clock clk;
+    in       ra1[5], ra2[5], wa[5], wd[32], we;
+    out      rd1[32], rd2[32];
+    reg      r[32][32];
+    impl {
+        wire write <- we & (wa != 'd0);
+        on rising clk {
+            r[wa] <- select write { 1: wd, 0: r[wa] };
+        }
+        names r {
+            "$zero", "$at", "$v0", "$v1", "$a0", "$a1", "$a2", "$a3",
+            "$t0",   "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7",
+            "$s0",   "$s1", "$s2", "$s3", "$s4", "$s5", "$s6", "$s7",
+            "$t8",   "$t9", "$k0", "$k1", "$gp", "$sp", "$fp", "$ra"
+        }
+        rd1 <- r[ra1];
+        rd2 <- r[ra2];
+    }
+}

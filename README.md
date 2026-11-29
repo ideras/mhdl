@@ -1,6 +1,6 @@
 # Mini-HDL
 
-Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it; registers (`reg state[2];`) are written in clock blocks, `on rising clk { … }`. A memory takes its power-on contents and the names of its cells from the design: `init table { 0x3F, 0x06, … }`, `names rf { "$zero", "$at", … }`. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
+Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it; registers (`reg state[2];`) are written in clock blocks, `on rising clk { … }`. Arrays of signals (`wire q[8][32];`) and of registers (`reg r[32][32];`, a memory) are indexed at run time by a signal (`q[ra]`). A memory takes its power-on contents and the names of its cells from the design: `init table { 0x3F, 0x06, … }`, `names rf { "$zero", "$at", … }`. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
 
 ```mhdl
 // Counts up by one at every clock edge while en is 1.
@@ -54,7 +54,7 @@ cycle   en  count
 mhdl run: stopped at a fixed point after 6 cycles (60 ns)
 ```
 
-The worked example is a single-cycle MIPS32 CPU. Here it runs a program, with each instruction disassembled by `mips-disasm`:
+The worked example is a single-cycle MIPS32 CPU, built from chips; `examples/mips/cpu_behavioral/` is the same CPU written with the behavioral constructs. Here the worked example runs a program, with each instruction disassembled by `mips-disasm`:
 
 ```text
 $ mhdl run examples/mips/cpu/cpu.hdl std/mips.hdl --top Cpu \
@@ -118,7 +118,7 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 
 - [Mini-HDL Language Specification](docs/language-spec.md): the language, the command line, test specs and diagnostics.
 - [Mini-HDL Component Model](docs/component-model.md): how the built-in chips are written in Go, and their libraries.
-- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the design of operators, `select`, the explicit clock, `reg`, `init` and `names` (built), and of arrays (planned).
+- [Behavioral constructs](docs/proposals/behavioral-constructs.md): the design of operators, `select`, the explicit clock, `reg`, `init`, `names` and arrays (all built).
 
 ## License
 

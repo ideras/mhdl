@@ -1,0 +1,16 @@
+{
+  "kind": "run",
+  "top": "BehavioralCpu",
+  "files": ["cpu.hdl"],
+  "load": { "top.imem": "../cpu/programs/sum.hex" },
+  "init": { "top.rf": { "$a0": 5, "$a1": 7 } },
+  "drive": { "rst": { "0ns": 1, "10ns": 0 } },
+  "maxCycles": 100,
+  "expect": {
+    "state": {
+      "top.rf": { "$v0": 12, "$a0": 5, "$a1": 7 },
+      "top.dmem": { "0x10010000": 12 }
+    },
+    "signals": { "top.pc": "0x00400008" }
+  }
+}

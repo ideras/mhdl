@@ -1,0 +1,4 @@
+examples/checks/e001_array_port.hdl:4:16: error[E001]: arrays as ports are not part of the language yet
+    4 |     in  regs[4][8], sel[2];
+      |                ^
+  help: declare the array inside the chip, as in 'wire regs[4][8];', and connect its elements

@@ -199,7 +199,7 @@ func (s *Sim) describeMemories() string {
 func (s *Sim) Cell(name string) (builtin.Memory, int, error) {
 	if m, ok := s.Memory(name); ok {
 		if l := m.Layout(); l.Depth != 1 {
-			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s.%s[0]", name, l.Depth, name, l.Cell)
+			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s[0]", name, l.Depth, l.CellPrefix(name))
 		}
 		return m, 0, nil
 	}
@@ -211,13 +211,20 @@ func (s *Sim) Cell(name string) (builtin.Memory, int, error) {
 }
 
 // cellParts splits PATH.LABEL[KEY] into the memory at PATH and KEY, if PATH
-// is a memory whose cells have that label.
+// is a memory whose cells have that label, or PATH[KEY], if PATH is a
+// memory whose cells its own path names (a register array).
 func (s *Sim) cellParts(name string) (string, builtin.Memory, string, bool) {
 	open := strings.LastIndex(name, "[")
 	if open <= 0 || !strings.HasSuffix(name, "]") {
 		return "", nil, "", false
 	}
 	prefix, key := name[:open], name[open+1:len(name)-1]
+	if m, ok := s.Memory(prefix); ok && m.Layout().Cell == "" && m.Layout().Depth > 1 {
+		if !strings.HasPrefix(prefix, "top.") && prefix != "top" {
+			prefix = "top." + prefix
+		}
+		return prefix, m, key, true
+	}
 	dot := strings.LastIndex(prefix, ".")
 	if dot <= 0 {
 		return "", nil, "", false

@@ -191,7 +191,13 @@ func (c *ctx) memTarget(pm *pendMem) bool {
 		path := strings.Join(pm.target[:i+1], ".")
 		chip := t.chip.Name.Name
 		if sig := t.byName[label]; sig != nil {
+			last := i == len(pm.target)-1
 			switch {
+			case sig.kind == sigReg && sig.count > 0 && last:
+				return true // a register array: its memory
+			case sig.kind == sigReg && sig.count > 0:
+				c.errorf(code, s.Target[i+1].At, "'%s' is a register array, so it has no instances inside", path).
+					WithHelp("its memory is '%s' itself: write '%s %s'", path, kw, path)
 			case sig.kind == sigReg && s.Names:
 				c.errorf(code, at, "'%s' is a register, one cell, so it takes no names", path).
 					WithHelp("the path of a register names its one cell")

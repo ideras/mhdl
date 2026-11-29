@@ -317,13 +317,16 @@ const (
 	declReg
 )
 
-// regLine parses "reg value[N], ready;".
+// regLine parses "reg value[N], ready;", and "reg<BASE = B, STRIDE = S>
+// mem[DEPTH][W];" for register arrays with addresses.
 func (p *parser) regLine() *ast.RegLine {
 	start := p.tok.Span
 	p.next()
-	decls := p.decls("a register name", declReg)
+	line := &ast.RegLine{Args: p.genericArgs("reg")}
+	line.Decls = p.decls("a register name", declReg)
 	end := p.expect(lexer.Semi, "after the register list")
-	return &ast.RegLine{At: start.To(end.Span), Decls: decls}
+	line.At = start.To(end.Span)
+	return line
 }
 
 func (p *parser) decls(what string, kind declKind) []*ast.Decl {
@@ -338,10 +341,26 @@ func (p *parser) decls(what string, kind declKind) []*ast.Decl {
 			end := p.expect(lexer.RBrack, fmt.Sprintf("after the width of '%s'", name.Name))
 			d.At = name.At.To(end.Span)
 		}
+		if p.tok.Kind == lexer.LBrack { // an array: the count first, then the width
+			open := p.tok.Span
+			p.next()
+			d.Count, d.Width = d.Width, p.expr(false)
+			end := p.expect(lexer.RBrack, fmt.Sprintf("after the width of the elements of '%s'", name.Name))
+			d.At = name.At.To(end.Span)
+			if kind == declPort {
+				p.fail(p.errAt(open, "arrays as ports are not part of the language yet").
+					WithHelp("declare the array inside the chip, as in 'wire %s;', and connect its elements", d.At.Text()))
+			}
+			switch p.tok.Kind {
+			case lexer.LBrack:
+				p.fail(p.errHere("an array has one count and one width").
+					WithHelp("arrays of arrays are not part of the language: write '%s'", p.textSince(name.At)))
+			case lexer.LArrow:
+				p.fail(p.errHere("an array cannot be driven in its declaration").
+					WithHelp("drive its elements, as in '%s[0] <- ...;', in a for to drive them all", name.Name))
+			}
+		}
 		switch {
-		case kind == declReg && p.tok.Kind == lexer.LBrack:
-			p.fail(p.errHere("arrays of registers are not part of the language yet").
-				WithHelp("declare one register per line, or use a RAM for a memory"))
 		case kind == declReg && p.tok.Kind == lexer.LArrow:
 			p.fail(p.errHere("a register cannot be driven in its declaration").
 				WithHelp("write it in a clock block: 'on rising clk { %s <- ...; }'", name.Name))
@@ -964,23 +983,92 @@ func (p *parser) parts() []ast.Value {
 	}
 }
 
+// ref parses a signal reference: a name, then up to two brackets, each an
+// index, a slice (high..low) or a run-time index.
 func (p *parser) ref(what string) *ast.Ref {
 	name := p.ident(what)
 	r := &ast.Ref{At: name.At, Name: name}
 	if p.tok.Kind != lexer.LBrack {
 		return r
 	}
-	p.next()
-	r.Hi = p.expr(false)
-	switch p.tok.Kind {
-	case lexer.DotDot:
-		p.next()
-		r.Lo = p.expr(false)
-	case lexer.Colon:
-		p.fail(p.errHere("unexpected ':' in the index of '%s'", name.Name).
-			WithHelp("a slice is written high..low, as in %s[7..4]", name.Name))
+	first := p.bracket(name.Name)
+	if p.tok.Kind == lexer.LBrack {
+		if first.lo != nil {
+			p.fail(p.errAt(first.at, "a slice of '%s' cannot take another index", name.Name).
+				WithHelp("an element of an array comes first and its bits second, as in %s[3][7..4]", name.Name))
+		}
+		r.Elem = &ast.Index{At: first.at, Expr: first.hi, Value: first.pick}
+		first = p.bracket(name.Name)
+		if p.tok.Kind == lexer.LBrack {
+			p.fail(p.errHere("'%s' takes two indexes at most", p.textSince(name.At)).
+				WithHelp("an element of an array, then a bit or a slice of it, as in %s[3][7..4]", name.Name))
+		}
 	}
-	end := p.expect(lexer.RBrack, fmt.Sprintf("to close the index of '%s'", name.Name))
-	r.At = name.At.To(end.Span)
+	r.Hi, r.Lo, r.Pick = first.hi, first.lo, first.pick
+	r.At = name.At.To(first.at)
 	return r
+}
+
+type bracket struct {
+	at     source.Span // from '[' to ']'
+	hi, lo ast.Expr
+	pick   ast.Value
+}
+
+// bracket parses one index in brackets. An index that holds a name and
+// something only a signal expression has (a literal of a signal, '$', '&',
+// '|', '^', '~', braces, select, or a bracket of its own) is a signal
+// expression: a run-time index. Anything else is a compile-time expression,
+// which the elaborator may still find to name a signal (q[ra]).
+func (p *parser) bracket(name string) bracket {
+	open := p.tok.Span
+	p.next()
+	var b bracket
+	if p.signalIndex() {
+		b.pick = p.value()
+		if p.tok.Kind == lexer.DotDot {
+			p.fail(p.errHere("a slice has compile-time bounds").
+				WithHelp("pick an element or a bit at run time, as in %s[sel], and slice it with numbers, as in %s[sel][7..4]", name, name))
+		}
+	} else {
+		b.hi = p.expr(false)
+		switch p.tok.Kind {
+		case lexer.DotDot:
+			p.next()
+			b.lo = p.expr(false)
+		case lexer.Colon:
+			p.fail(p.errHere("unexpected ':' in the index of '%s'", name).
+				WithHelp("a slice is written high..low, as in %s[7..4]", name))
+		}
+	}
+	end := p.expect(lexer.RBrack, fmt.Sprintf("to close the index of '%s'", name))
+	b.at = open.To(end.Span)
+	return b
+}
+
+// signalIndex looks ahead, inside the brackets just opened, for what makes
+// the index a signal expression (see bracket).
+func (p *parser) signalIndex() bool {
+	name, signal := false, false
+	for i, depth := 0, 0; ; i++ {
+		switch t := p.peek(i); t.Kind {
+		case lexer.EOF, lexer.Semi:
+			return name && signal
+		case lexer.LBrack, lexer.LParen, lexer.LBrace:
+			if t.Kind == lexer.LBrack || t.Kind == lexer.LBrace {
+				signal = true
+			}
+			depth++
+		case lexer.RBrack, lexer.RParen, lexer.RBrace:
+			if depth == 0 {
+				return name && signal
+			}
+			depth--
+		case lexer.Ident:
+			name = true
+		case lexer.Sized, lexer.Fill, lexer.Unsized, lexer.DollarName, lexer.DollarLBrace, lexer.Tilde,
+			lexer.Amp, lexer.Pipe, lexer.Caret, lexer.Select, lexer.True, lexer.False:
+			signal = true
+		}
+	}
 }

@@ -1,0 +1,16 @@
+// expect: E037  'r' is written twice, but a register array has one write port
+// A register array is written one cell per cycle, by one statement.
+//   mhdl check examples/checks/e037_array_two_writes.hdl --lib core
+chip TwoPorts {
+    in clock clk;
+    in       a[8], b[8], ia[2], ib[2], ra[2];
+    out      y[8];
+    reg      r[4][8];
+    impl {
+        on rising clk {
+            r[ia] <- a;
+            r[ib] <- b;
+        }
+        y <- r[ra];
+    }
+}

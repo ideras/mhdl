@@ -1,0 +1,4 @@
+examples/checks/e020_index_width.hdl:12:16: error[E020]: the index 'sel' has 4 bits, but 'q' has 8 elements: it needs 3
+   12 |         y <- q[sel];
+      |                ^^^
+  help: use 3 bits of it, as in 'sel[2..0]'

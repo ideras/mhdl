@@ -37,9 +37,12 @@ type Chip struct {
 	Body   []Stmt     // the statements of the impl block
 }
 
-// RegLine declares registers: "reg value[N], ready;".
+// RegLine declares registers: "reg value[N], ready;", or register arrays,
+// "reg r[32][32];". Args, written after reg, give the arrays of the line
+// their cell addresses: "reg<BASE = 0x00400000, STRIDE = 4> imem[1024][32];".
 type RegLine struct {
 	At    source.Span
+	Args  []*GenericArg
 	Decls []*Decl
 }
 
@@ -73,11 +76,13 @@ type Port struct {
 	Decls []*Decl
 }
 
-// Decl declares one port or wire. A wire may drive itself from a value
-// at once: "wire s[N] <- {$N{sel}};".
+// Decl declares one port, wire or register. A wire may drive itself from a
+// value at once: "wire s[N] <- {$N{sel}};". An array has two brackets, the
+// count first: "wire q[8][32];".
 type Decl struct {
 	At    source.Span
 	Name  *Ident
+	Count Expr  // an array: its number of elements; nil for a single signal
 	Width Expr  // nil for a 1-bit signal, or, with Init, for the width of Init
 	Init  Value // nil unless written "name <- value"
 }
@@ -214,12 +219,30 @@ type Value interface {
 	valueNode()
 }
 
-// Ref refers to a signal, one bit of it or a slice of it: x, x[3], x[7..4].
+// Ref refers to a signal, one bit of it or a slice of it: x, x[3], x[7..4];
+// an element of an array, q[3], and a bit or a slice of it, q[3][7..4]. An
+// index that names a signal picks at run time: x[sel], q[ra], q[ra][0].
+//
+// The parser does not know whether a name is an array, so one bracket is in
+// Hi (or Pick), and the first of two is in Elem. Hi holds an index written
+// as a compile-time expression (x[3], q[N-1], also q[ra], which the
+// elaborator finds to be a signal); Pick holds one that only a signal
+// expression can be (q[ra + 'd1], imem[pc[11..2]]).
 type Ref struct {
 	At   source.Span
 	Name *Ident
-	Hi   Expr // the index, or the high bound of a slice; nil for the whole signal
-	Lo   Expr // the low bound of a slice; nil unless it is a slice
+	Elem *Index // the first of two brackets: q[3][7..4]; nil with one bracket or none
+	Hi   Expr   // the index, or the high bound of a slice; nil for the whole signal
+	Lo   Expr   // the low bound of a slice; nil unless it is a slice
+	Pick Value  // in place of Hi: an index written as a signal expression
+}
+
+// Index is the first of two brackets of a Ref: an expression, or a signal
+// expression.
+type Index struct {
+	At    source.Span // the brackets
+	Expr  Expr
+	Value Value
 }
 
 // SizedLit is a sized literal such as 8'hFF.
@@ -483,6 +506,7 @@ func (x *ClockBlock) Span() source.Span   { return x.At }
 func (x *Label) Span() source.Span        { return x.At }
 func (x *Conn) Span() source.Span         { return x.At }
 func (x *Ref) Span() source.Span          { return x.At }
+func (x *Index) Span() source.Span        { return x.At }
 func (x *SizedLit) Span() source.Span     { return x.At }
 func (x *FillLit) Span() source.Span      { return x.At }
 func (x *BoolLit) Span() source.Span      { return x.At }

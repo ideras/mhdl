@@ -255,3 +255,16 @@ func TestMemoryParams(t *testing.T) {
 		}
 	}
 }
+
+// The chips the elaborator makes for arrays keep the contracts too: an
+// index chip, and the memory of a register array, read-only or written,
+// with any number of read ports.
+func TestArrayChips(t *testing.T) {
+	for _, n := range []int{1, 2, 5, 8} {
+		testkit.CheckSpec(t, IndexSpec(n, "q[ra]", "q", "elements"))
+	}
+	for _, reads := range []int{0, 1, 3} {
+		testkit.CheckSpec(t, ArraySpec(reads, false))
+		testkit.CheckSpec(t, ArraySpec(reads, true))
+	}
+}

@@ -1,5 +1,5 @@
 // arraysum: adds the 5 words at $gp and stores the sum right after them.
-// Needs $gp = 0x10010000 preset (see arraysum.json). Uses lw, sw, add, addi
+// Needs $gp = 0x10010000, which cpu.hdl presets. Uses lw, sw, add, addi
 // and beq, including a backward branch. With only beq, the loop exit is
 // "beq $t0, $zero, done" and the loop jump is "beq $zero, $zero, loop".
 @0x00400000

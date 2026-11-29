@@ -54,7 +54,6 @@ func TestRegisters(t *testing.T) {
 
 func TestRegisterErrors(t *testing.T) {
 	tests := []struct{ src, msg, help string }{
-		{"chip A { reg r[4]¦[8]; impl { } }", "arrays of registers are not part of the language yet", "use a RAM"},
 		{"chip A { reg r[4] ¦<- x; impl { } }", "a register cannot be driven in its declaration", "on rising clk { r <- ...; }"},
 		{"chip A { reg pc[32] ¦= 4; impl { } }", "a register cannot be given a start value", "Reg<N, INIT>"},
 		{"chip A { reg r; ¦in a; impl { } }", "the ports are declared before the registers", "move this line above"},

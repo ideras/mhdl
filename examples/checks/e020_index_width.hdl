@@ -1,0 +1,14 @@
+// expect: E020  the index 'sel' has 4 bits, but 'q' has 8 elements: it needs 3
+// A run-time index has exactly the bits it needs: 3 for 8 elements.
+//   mhdl check examples/checks/e020_index_width.hdl --lib core
+chip Pick {
+    in  a[8], sel[4];
+    out y[8];
+    impl {
+        wire q[8][8];
+        for i = 0 .. 7 {
+            q[i] <- a + ${i:8};
+        }
+        y <- q[sel];
+    }
+}

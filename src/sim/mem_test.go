@@ -155,3 +155,28 @@ func render(l diag.List) string {
 	}
 	return b.String()
 }
+
+// A register array takes init and names like any memory, in its chip or
+// from a chip above it through a path.
+func TestMemArrays(t *testing.T) {
+	src := `chip Regs { in clock clk; in ra[2], wa[2], wd[8], we; out rd[8]; reg r[4][8]; impl {
+		on rising clk { r[wa] <- select we { 1: wd, 0: r[wa] }; }
+		names r { "zero", "a", "b", "sp" }
+		init r { "sp": 0xF0 }
+		rd <- r[ra];
+	} }
+	chip A { in clock clk; in ra[2]; out y[8]; impl {
+		Regs u(clk <- clk, ra <- ra, wa <- '0, wd <- '0, we <- false, rd -> y);
+		init u.r { "a": 7, "sp": 0xEE }
+	} }`
+	s := build(t, src, "A")
+	m, i, err := s.Cell("top.u.r[sp]")
+	if err != nil || i != 3 || m.Peek(3) != 0xEE || m.Peek(1) != 7 {
+		t.Fatalf("top.u.r[sp]: %d %v", i, err)
+	}
+	set(t, s, "ra", 1)
+	s.Settle()
+	if got := get(t, s, "y"); got != 7 {
+		t.Errorf("y = %d, want the cell a", got)
+	}
+}

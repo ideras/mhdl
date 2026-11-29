@@ -1,0 +1,9 @@
+// expect: E001  arrays as ports are not part of the language yet
+// An array is declared inside a chip, and its elements connect to ports.
+chip Bank {
+    in  regs[4][8], sel[2];
+    out y[8];
+    impl {
+        y <- regs[sel];
+    }
+}

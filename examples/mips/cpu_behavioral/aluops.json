@@ -1,0 +1,29 @@
+{
+  "kind": "run",
+  "top": "BehavioralCpu",
+  "files": ["cpu.hdl"],
+  "load": { "top.imem": "../cpu/programs/aluops.hex" },
+  "drive": { "rst": { "0ns": 1, "10ns": 0 } },
+  "maxCycles": 100,
+  "expect": {
+    "state": {
+      "top.rf": {
+        "$t0": "0x0000000c",
+        "$t1": "0xfffffffb",
+        "$s0": "0x00000007",
+        "$s1": "0x00000011",
+        "$s2": "0x00000008",
+        "$s3": "0xffffffff",
+        "$s4": "0xfffffff7",
+        "$s5": "0xfffffff3",
+        "$s6": 1,
+        "$s7": 1,
+        "$t2": "0x000000c0",
+        "$t3": "0x0000000f",
+        "$t4": "0xfffffffd",
+        "$zero": 0
+      }
+    },
+    "signals": { "top.pc": "0x00400034" }
+  }
+}

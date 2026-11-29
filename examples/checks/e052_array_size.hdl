@@ -1,0 +1,10 @@
+// expect: E052  'table' has 100000 elements, but a wire array has at most 65,536
+// A wire array is signals; a memory is a register array.
+chip Table {
+    in  i[17];
+    out y[8];
+    impl {
+        wire table[100000][8];
+        y <- '0;
+    }
+}

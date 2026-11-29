@@ -66,12 +66,32 @@ type Nameable interface {
 
 // Layout describes a Memory to the tool.
 type Layout struct {
-	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell
+	Cell   string   // path label of one cell: "r" gives top.rf.r[8]; "" for a single cell, or for cells named by the memory's own path (see CellPrefix)
 	Width  int      // bits per cell, 1 to 64
 	Depth  int      // number of cells
 	Base   uint64   // address of cell 0
 	Stride uint64   // addresses per cell: 4 for byte-addressed words, 1 for registers
 	Names  []string // the cell names a names statement gives ("$zero", "$at", ...); "" for none
+}
+
+// CellPrefix returns what a cell's path starts with, before "[KEY]", for
+// the memory at path: path.Cell for a memory with a cell label (top.rf.r for
+// a RegFile at top.rf), or the path itself for one without, such as a
+// register array at top.rf.r.
+func (l Layout) CellPrefix(path string) string {
+	if l.Cell == "" {
+		return path
+	}
+	return path + "." + l.Cell
+}
+
+// CellLabel returns the label of the cells of the memory at path, as dumps
+// write them before "[i]": Cell, or the last part of the path.
+func (l Layout) CellLabel(path string) string {
+	if l.Cell != "" {
+		return l.Cell
+	}
+	return path[strings.LastIndex(path, ".")+1:]
 }
 
 // Addr returns the address of cell i.

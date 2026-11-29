@@ -141,7 +141,7 @@ func rawValues(sm *sim.Sim, cols []column) map[string]string {
 // cellText names a cell for --changes and JSON: its name, else its address
 // in a memory whose addresses are not cell numbers, else its label. A
 // one-cell memory needs none.
-func cellText(m builtin.Memory, i int) string {
+func cellText(m builtin.Memory, path string, i int) string {
 	l := m.Layout()
 	switch {
 	case l.Depth == 1:
@@ -151,7 +151,7 @@ func cellText(m builtin.Memory, i int) string {
 	case !l.Indexed():
 		return l.FormatAddr(l.Addr(i))
 	}
-	return fmt.Sprintf("%s[%d]", l.Cell, i)
+	return fmt.Sprintf("%s[%d]", l.CellLabel(path), i)
 }
 
 // change is one line of --changes.
@@ -166,7 +166,7 @@ type change struct {
 func newChange(sm *sim.Sim, path string, cell int, prev, next uint64) change {
 	m, _ := sm.Memory(path)
 	w := m.Layout().Width
-	return change{Cycle: sm.Cycle(), Memory: path, Cell: cellText(m, cell), From: sim.Format(prev, w), To: sim.Format(next, w)}
+	return change{Cycle: sm.Cycle(), Memory: path, Cell: cellText(m, path, cell), From: sim.Format(prev, w), To: sim.Format(next, w)}
 }
 
 // String is the text form: "cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f".

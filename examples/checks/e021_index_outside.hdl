@@ -1,0 +1,13 @@
+// expect: E021  'q' has 4 elements, so q[4] is outside it
+// The elements of an array are numbered from 0.
+chip Last {
+    in  a[8];
+    out y[8];
+    impl {
+        wire q[4][8];
+        for i = 0 .. 3 {
+            q[i] <- a;
+        }
+        y <- q[4];
+    }
+}

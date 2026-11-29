@@ -1,0 +1,4 @@
+examples/checks/e052_array_size.hdl:7:20: error[E052]: 'table' has 100000 elements, but a wire array has at most 65,536
+    7 |         wire table[100000][8];
+      |                    ^^^^^^
+  help: a memory is a register array: 'reg table[100000][8];'

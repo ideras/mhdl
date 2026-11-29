@@ -1,0 +1,18 @@
+{
+  "kind": "run",
+  "top": "BehavioralCpu",
+  "files": ["cpu.hdl"],
+  "load": {
+    "top.imem": "../cpu/programs/arraysum.hex",
+    "top.dmem": "../cpu/programs/arraysum-data.hex"
+  },
+  "drive": { "rst": { "0ns": 1, "10ns": 0 } },
+  "maxCycles": 1000,
+  "expect": {
+    "state": {
+      "top.rf": { "$v0": 35, "$t0": 0, "$t1": "0x10010014", "$t2": 11 },
+      "top.dmem": { "0x10010000": 3, "0x10010010": 11, "0x10010014": 35 }
+    },
+    "signals": { "top.pc": "0x00400028" }
+  }
+}

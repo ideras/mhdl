@@ -1,0 +1,12 @@
+{
+  "kind": "chip",
+  "top": "DayName",
+  "files": ["arrays.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "Sunday",   "set": { "day": 0 }, "expect": { "letter": "0x53" } },
+    { "name": "Thursday", "set": { "day": 4 }, "expect": { "letter": "0x54" } },
+    { "name": "Saturday", "set": { "day": 6 }, "expect": { "letter": "0x53" } },
+    { "name": "no day 7: it reads 0", "set": { "day": 7 }, "expect": { "letter": "0x00" } }
+  ]
+}
