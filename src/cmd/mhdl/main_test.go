@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -670,6 +671,7 @@ func TestChips(t *testing.T) {
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
   is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
+  use  RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite, rd1 -> rd1, rd2 -> rd2);
 `
 	if _, out, _ := mhdl("chips", "RegFile"); out != want {
 		t.Errorf("chips RegFile:\n%s\nwant:\n%s", out, want)
@@ -679,11 +681,21 @@ func TestChips(t *testing.T) {
 		"Reg":         "  is   Clocked; Memory: one cell of 32 bits with the defaults; Loadable\n",
 		"Mux":         "  in   a[N], b[N], sel\n  out  y[N]\n  is   combinational\n",
 		"MipsControl": "  out  memRead                                     the read enable of DataMem: 1 for lw only\n",
+		// an MHDL chip's example is made from its ports; a std chip needs its file
+		"HalfAdder": "  use  HalfAdder halfAdder(a <- a, b <- b, sum -> sum, carry -> carry);\n" +
+			"       with std/core.hdl: name it on the command line, or in a spec's \"files\"\n",
 	}
 	for name, want := range details {
 		if _, out, _ := mhdl("chips", name); !strings.Contains(out, want) {
 			t.Errorf("chips %s:\n%s\nwant %q", name, out, want)
 		}
+	}
+	// A parameter with no default is written as its name in the example.
+	if _, out, _ := mhdl("chips", "../../../examples/core/adders/adders.hdl", "OrTree"); !strings.Contains(out, "use  OrTree<N> orTree(x <- x, y -> y);") {
+		t.Errorf("chips OrTree:\n%s", out)
+	}
+	if _, out, _ := mhdl("chips", "Add", "--json"); !strings.Contains(out, `"example": "Add<32> pcInc(`) {
+		t.Errorf("chips Add --json:\n%s", out)
 	}
 	errs := map[string][]string{
 		"no chip named 'Regfile'; did you mean 'RegFile'?":         {"chips", "Regfile"},
@@ -871,5 +883,42 @@ func TestDriveAndPeriod(t *testing.T) {
 		"drive": { "en": { "0": 1, "3ns": 0 } }, "expect": { "signals": { "count": 3 } } }`)
 	if code, out, errOut := mhdl("test", "--spec", spec, "--json"); code != 0 || !strings.Contains(out, `"message": "stopped after 4 cycles (4 ns)"`) {
 		t.Errorf("run test: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+// --color always paints mhdl chips and the diagnostics, and changes nothing
+// else: without its escape sequences the text is that of --color never, so
+// every column lines up. Output that is not a terminal has no colors.
+func TestColors(t *testing.T) {
+	ansi := regexp.MustCompile("\x1b\\[[0-9;]*m")
+	bad := "../../../examples/checks/e032_unknown_name.hdl"
+	warn := "../../../examples/checks/w001_unused_wire.hdl"
+	for _, args := range [][]string{
+		{"chips"}, {"chips", "RegFile"}, {"chips", "Mux"}, {"chips", "MipsControl"}, {"chips", "HalfAdder"},
+		{"chips", "../../../examples/core/adders/adders.hdl"}, {"check", bad, warn},
+	} {
+		_, plainOut, plainErr := mhdl(append(args, "--color", "never")...)
+		_, colorOut, colorErr := mhdl(append(args, "--color", "always")...)
+		if !strings.Contains(colorOut+colorErr, "\x1b[") {
+			t.Errorf("mhdl %v --color always: no colors", args)
+		}
+		if got := ansi.ReplaceAllString(colorOut, ""); got != plainOut {
+			t.Errorf("mhdl %v: the colored output reads otherwise:\n%s\nwant:\n%s", args, got, plainOut)
+		}
+		if got := ansi.ReplaceAllString(colorErr, ""); got != plainErr {
+			t.Errorf("mhdl %v: the colored diagnostics read otherwise:\n%s\nwant:\n%s", args, got, plainErr)
+		}
+		if _, out, errOut := mhdl(args...); out != plainOut || errOut != plainErr {
+			t.Errorf("mhdl %v: colors without a terminal", args)
+		}
+	}
+	_, _, errOut := mhdl("check", bad, "--color", "always")
+	for _, want := range []string{"\x1b[1;31merror[E032]:\x1b[0m", "\x1b[1;32mhelp:\x1b[0m"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("colored diagnostic %q has no %q", errOut, want)
+		}
+	}
+	if code, _, errOut := mhdl("chips", "--color", "sometimes"); code != 4 || !strings.Contains(errOut, "--color takes auto, always, never") {
+		t.Errorf("--color sometimes: exit %d %s", code, errOut)
 	}
 }

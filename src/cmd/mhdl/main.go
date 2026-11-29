@@ -27,6 +27,7 @@ import (
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/spec"
 	"github.com/ideras/mhdl/stdlib"
+	"github.com/ideras/mhdl/term"
 	"github.com/ideras/mhdl/trace"
 	"github.com/ideras/mhdl/wave"
 )
@@ -66,6 +67,8 @@ Flags for every command:
   --no-std          do not look in the std folder
   -Wnone            hide every warning
   -Wno-CODE         hide one warning code, such as -Wno-W003 (can repeat)
+  --color WHEN      colors in a terminal: auto (default: when the output is
+                    a terminal and NO_COLOR is not set), always or never
 
 Flags for check, test and chips:
   --json            print one JSON document instead of text (run has it too)
@@ -213,6 +216,7 @@ type options struct {
 	trace                       string      // --trace FILE
 	traceAll, changes           bool
 	noStd                       bool                // --no-std
+	color                       string              // --color: auto, always or never
 	views                       map[string][]string // --view NAME=COMMAND: the words of the command
 	includes                    []string            // -I directories
 	set                         map[string]bool     // the value flags that were given
@@ -224,7 +228,7 @@ var (
 		"--top": "check run test", "--lib": "check run test chips", "--allow": "check run test",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
 		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
-		"--view": "run", "--period": "run", "--drive": "run",
+		"--view": "run", "--period": "run", "--drive": "run", "--color": "check run test chips",
 	}
 	boolFlags = map[string]string{
 		"--json": "check run test chips", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
@@ -329,6 +333,11 @@ func parseFlags(cmd string, args []string) (*options, error) {
 func (o *options) setValue(name, val string) error {
 	o.set[name] = true
 	switch name {
+	case "--color":
+		if err := term.CheckMode(val); err != nil {
+			return err
+		}
+		o.color = val
 	case "--top":
 		o.top = val
 	case "--lib":
@@ -408,6 +417,16 @@ type session struct {
 	built          map[string]bool                                // the diagnostics of building a design, which tops share
 	onWrite        func(path string, cell int, prev, next uint64) // circuit writes: --changes
 	filters        map[string]*filter                             // the running programs of --view
+}
+
+// colors returns the Painter of an output of the session, s.stdout or
+// s.stderr, by --color.
+func (s *session) colors(w io.Writer) term.Painter {
+	mode := ""
+	if s.opts != nil {
+		mode = s.opts.color
+	}
+	return term.For(w, mode)
 }
 
 func (s *session) usageError(format string, args ...any) int {
@@ -654,7 +673,7 @@ func (s *session) writeText() {
 			}
 			shown++
 		}
-		diag.Write(s.stderr, d)
+		diag.WriteColor(s.stderr, d, s.colors(s.stderr))
 	}
 	if total > shown {
 		fmt.Fprintf(s.stderr, "mhdl %s: %d more errors not shown\n", s.cmd, total-shown)

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ideras/mhdl/source"
+	"github.com/ideras/mhdl/term"
 )
 
 // Severity tells errors from warnings.
@@ -102,19 +103,36 @@ func fileName(s source.Span) string {
 // Write prints d in the format of the language spec: the message, the
 // source line with a caret under the span, and the help line if there is one.
 func Write(w io.Writer, d *Diagnostic) error {
+	return WriteColor(w, d, term.Painter{})
+}
+
+// WriteColor is Write in colors, as gcc and Rust print diagnostics: the
+// place in bold, "error" in red and "warning" in yellow, the message in
+// bold, the line numbers in blue, the carets in the color of the severity,
+// and "help:" in green. With the Painter off it is Write.
+func WriteColor(w io.Writer, d *Diagnostic, p term.Painter) error {
+	color := term.Red
+	if d.Severity == Warning {
+		color = term.Yellow
+	}
 	var b strings.Builder
-	b.WriteString(d.Error())
+	if d.Span.File != nil {
+		b.WriteString(p.Paint(d.Span.Position().String()+":", term.Bold) + " ")
+	}
+	b.WriteString(p.Paint(fmt.Sprintf("%s[%s]:", d.Severity, d.Code), term.Bold, color) + " ")
+	b.WriteString(p.Paint(d.Message, term.Bold))
 	b.WriteByte('\n')
 	if f := d.Span.File; f != nil {
 		pos := d.Span.Position()
 		text := f.Line(pos.Line)
 		num := strconv.Itoa(pos.Line)
 		width := max(5, len(num)+1)
-		fmt.Fprintf(&b, "%*s | %s\n", width, num, text)
-		fmt.Fprintf(&b, "%*s | %s%s\n", width, "", caretPad(text, pos.Col), strings.Repeat("^", caretLen(d.Span, text, pos.Col)))
+		fmt.Fprintf(&b, "%s %s\n", p.Paint(fmt.Sprintf("%*s |", width, num), term.Blue), text)
+		carets := strings.Repeat("^", caretLen(d.Span, text, pos.Col))
+		fmt.Fprintf(&b, "%s %s%s\n", p.Paint(fmt.Sprintf("%*s |", width, ""), term.Blue), caretPad(text, pos.Col), p.Paint(carets, term.Bold, color))
 	}
 	if d.Help != "" {
-		fmt.Fprintf(&b, "  help: %s\n", d.Help)
+		fmt.Fprintf(&b, "  %s %s\n", p.Paint("help:", term.Bold, term.Green), d.Help)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

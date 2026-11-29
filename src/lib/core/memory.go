@@ -14,6 +14,7 @@ var (
 	ROM = &builtin.Spec{
 		Name:     "ROM",
 		Doc:      "rd is the cell at addr; read-only to the circuit, loaded from a file or a test",
+		Example:  "ROM<AW = 4, DW = 7, DEPTH = 16> table(addr <- digit, rd -> seg);",
 		Params:   memParams,
 		Pins:     []builtin.Pin{builtin.In("addr", "AW"), builtin.Out("rd", "DW")},
 		Validate: addressable,
@@ -23,9 +24,10 @@ var (
 	}
 
 	RAM = &builtin.Spec{
-		Name:   "RAM",
-		Doc:    "rd is the cell at addr while re is 1, else 0; a write lands at the edge when we is 1",
-		Params: memParams,
+		Name:    "RAM",
+		Doc:     "rd is the cell at addr while re is 1, else 0; a write lands at the edge when we is 1",
+		Example: "RAM<AW = 4, DW = 8, DEPTH = 16> mem(clk <- clk, addr <- addr, re <- true, wd <- wd, we <- we, rd -> rd);",
+		Params:  memParams,
 		Pins: []builtin.Pin{
 			builtin.Clock("clk"), builtin.In("addr", "AW"), builtin.In("re", "1"),
 			builtin.InEdge("wd", "DW"), builtin.InEdge("we", "1"),
