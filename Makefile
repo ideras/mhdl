@@ -11,7 +11,7 @@ BUILD   := build
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
 GOBUILD := $(GO) -C src build -trimpath -ldflags '-X main.version=$(VERSION)'
 
-.PHONY: all build test test-vscode examples check golden install uninstall vsix clean help
+.PHONY: all build test test-vscode examples check golden install uninstall vsix dist dist-linux dist-windows dist-macos clean help
 
 all: build
 
@@ -66,6 +66,51 @@ vsix: test-vscode
 	@mkdir -p $(BUILD)
 	cd vscode-extension/mhdl-vscode && npx --yes @vscode/vsce package --skip-license --out $(CURDIR)/$(BUILD)/ < /dev/null
 
+# Release archives in build/dist, as the release workflow makes them: mhdl
+# and mips-disasm, with the std folder next to them, LICENSE and INSTALL.md.
+# Linux and Windows x64 build anywhere; the universal macOS binary needs
+# lipo and codesign, so dist makes it only on a Mac.
+DIST     := $(BUILD)/dist
+RELNAME   = mhdl-$(patsubst v%,%,$(VERSION))
+RELBUILD  = CGO_ENABLED=0 $(GO) -C src build -trimpath -ldflags '-s -w -X main.version=$(VERSION)'
+
+define pack
+	mkdir -p $(DIST)/$(1)/std
+	cp std/*.hdl $(DIST)/$(1)/std/
+	cp LICENSE packaging/INSTALL.md $(DIST)/$(1)/
+endef
+
+dist: dist-linux dist-windows
+	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) --no-print-directory dist-macos; fi
+
+dist-linux:
+	rm -rf $(DIST)/$(RELNAME)-linux-x64 $(DIST)/$(RELNAME)-linux-x64.tar.gz
+	GOOS=linux GOARCH=amd64 $(RELBUILD) -o $(CURDIR)/$(DIST)/$(RELNAME)-linux-x64/ ./cmd/mhdl ./cmd/mips-disasm
+	$(call pack,$(RELNAME)-linux-x64)
+	tar -C $(DIST) -czf $(DIST)/$(RELNAME)-linux-x64.tar.gz $(RELNAME)-linux-x64
+
+dist-windows:
+	rm -rf $(DIST)/$(RELNAME)-windows-x64 $(DIST)/$(RELNAME)-windows-x64.zip
+	GOOS=windows GOARCH=amd64 $(RELBUILD) -o $(CURDIR)/$(DIST)/$(RELNAME)-windows-x64/ ./cmd/mhdl ./cmd/mips-disasm
+	$(call pack,$(RELNAME)-windows-x64)
+	cd $(DIST) && zip -qr $(RELNAME)-windows-x64.zip $(RELNAME)-windows-x64
+
+# Both architectures, joined into one binary by lipo and signed ad hoc, which
+# Apple Silicon needs to run it.
+dist-macos:
+	rm -rf $(DIST)/$(RELNAME)-macos-universal $(DIST)/$(RELNAME)-macos-universal.tar.gz $(DIST)/macos-amd64 $(DIST)/macos-arm64
+	for arch in amd64 arm64; do \
+		GOOS=darwin GOARCH=$$arch $(RELBUILD) -o $(CURDIR)/$(DIST)/macos-$$arch/ ./cmd/mhdl ./cmd/mips-disasm || exit 1; \
+	done
+	mkdir -p $(DIST)/$(RELNAME)-macos-universal
+	for p in mhdl mips-disasm; do \
+		lipo -create -output $(DIST)/$(RELNAME)-macos-universal/$$p $(DIST)/macos-amd64/$$p $(DIST)/macos-arm64/$$p && \
+		codesign --force --sign - $(DIST)/$(RELNAME)-macos-universal/$$p || exit 1; \
+	done
+	rm -rf $(DIST)/macos-amd64 $(DIST)/macos-arm64
+	$(call pack,$(RELNAME)-macos-universal)
+	tar -C $(DIST) -czf $(DIST)/$(RELNAME)-macos-universal.tar.gz $(RELNAME)-macos-universal
+
 clean:
 	rm -rf $(BUILD)
 
@@ -79,4 +124,5 @@ help:
 	@echo 'make install      install in PREFIX (default /usr/local; PREFIX=~/.local needs no sudo)'
 	@echo 'make uninstall    remove what install put in PREFIX'
 	@echo 'make vsix         package the VS Code extension in build/'
+	@echo 'make dist         the release archives in build/dist (macOS only on a Mac)'
 	@echo 'make clean        remove build/'

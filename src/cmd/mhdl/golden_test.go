@@ -58,3 +58,22 @@ func TestGolden(t *testing.T) {
 		}
 	}
 }
+
+// A file saved with CRLF line ends, as Windows editors save it, gives the
+// same diagnostics as with LF: the same lines, columns, carets and help.
+func TestCRLF(t *testing.T) {
+	t.Chdir("../../..")
+	for _, name := range []string{"examples/checks/e032_unknown_name.hdl", "examples/checks/e001_missing_semicolon.hdl"} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		crlf := filepath.Join(t.TempDir(), filepath.Base(name))
+		os.WriteFile(crlf, []byte(strings.ReplaceAll(string(src), "\n", "\r\n")), 0o644)
+		_, _, want := mhdl("check", name)
+		_, _, got := mhdl("check", crlf)
+		if got = strings.ReplaceAll(got, crlf, name); got != want {
+			t.Errorf("%s with CRLF:\n%s\nwith LF:\n%s", name, got, want)
+		}
+	}
+}

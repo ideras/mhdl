@@ -1,0 +1,6 @@
+# Every file is text with LF line ends, on Windows too: the golden files
+# compare byte for byte, and run_examples.sh is a bash script. mhdl reads
+# CRLF files just as well (TestCRLF).
+* text=auto eol=lf
+*.bin binary
+*.vsix binary

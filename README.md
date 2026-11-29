@@ -1,5 +1,7 @@
 # Mini-HDL
 
+[![Check](https://github.com/ideras/mhdl/actions/workflows/check.yml/badge.svg)](https://github.com/ideras/mhdl/actions/workflows/check.yml)
+
 Mini-HDL (MHDL) is a small structural hardware description language, plus a command-line simulator, for a Computer Organization course. A chip is defined by wiring other chips together, as in Nand2Tetris, with explicit directions (`pin <- signal`, `pin -> signal`), checked widths and generics, from Nand gates up to a single-cycle MIPS32 processor. Operators on signals and `select` write logic in one line, as shorthand for built-in chips. A chip with state declares its clock, `in clock clk;`, and connects it to every chip with state, as a schematic draws it; registers (`reg state[2];`) are written in clock blocks, `on rising clk { … }`. Arrays of signals (`wire q[8][32];`) and of registers (`reg r[32][32];`, a memory) are indexed at run time by a signal (`q[ra]`). A memory takes its power-on contents and the names of its cells from the design: `init table { 0x3F, 0x06, … }`, `names rf { "$zero", "$at", … }`. The tool, `mhdl`, checks a design, simulates it and grades it with JSON test specs, so an exam platform can use it without parsing text.
 
 ```mhdl
@@ -68,6 +70,10 @@ cycle   pc_out      pc          inst        aluY        regWrite  inst:asm
 mhdl run: stopped at a fixed point after 3 cycles (30 ns)
 ```
 
+## Install
+
+Download the archive for your system from the [latest release](https://github.com/ideras/mhdl/releases/latest): Windows x64, Linux x64, or macOS (one binary for Apple Silicon and Intel). It holds `mhdl`, `mips-disasm` and the std folder; its `INSTALL.md` says how to put them on the `PATH`. The release also has the VS Code extension, `mhdl-VERSION.vsix`.
+
 ## Build
 
 You need Go 1.27 or later and `make`. The tool has no other dependencies.
@@ -88,11 +94,14 @@ make                         # build/mhdl, build/mips-disasm and build/std
 | `make uninstall` | removes what `make install` put in `PREFIX` |
 | `make test-vscode` | runs the tests of the VS Code extension with `build/mhdl` (needs Node.js; `make check` runs them when Node.js is installed) |
 | `make vsix` | packages the VS Code extension in `build/` (needs Node.js) |
+| `make dist` | the release archives in `build/dist`: Linux and Windows x64, and on a Mac the universal macOS binary |
 | `make clean` | removes `build/` |
 
 To install without `sudo`, use a folder of your own: `make install PREFIX=~/.local`, with `~/.local/bin` in your `PATH`. With the default `PREFIX`, run `make` first, then `sudo make install`, which then builds nothing as root.
 
 `mhdl version` prints the version of the build: the output of `git describe` when built with `make`.
+
+**Changes and releases.** `main` takes changes only through pull requests, and the Check workflow tests each one on Linux, Windows and macOS. To publish a release, tag a commit of `main` and push the tag: `git tag v0.1.0 && git push origin v0.1.0`. The Release workflow tests it again, builds the archives and the VS Code extension, runs each archive, and publishes them with their checksums.
 
 ## Use
 
@@ -113,6 +122,8 @@ mhdl chips [files...] [NAME]         list the chips a design can use, or describ
 | `std/` | The reference chips written in MHDL: `core.hdl` and `mips.hdl` |
 | `examples/` | Example circuits with their test specs, which double as the acceptance tests (see [examples/README.md](examples/README.md)) |
 | `docs/` | The language spec, the component model and design proposals |
+| `.github/workflows/` | `check.yml` tests every push and pull request on Linux, Windows and macOS; `release.yml` publishes a release when a version tag (`v0.1.0`) is pushed |
+| `packaging/` | The `INSTALL.md` of the release archives, and the text of a release |
 | `vscode-extension/` | The VS Code extension: syntax highlighting, and diagnostics from `mhdl check` as you save ([its README](vscode-extension/mhdl-vscode/README.md)). In this repository, `.vscode/settings.json` points it at `build/mhdl` |
 
 ## Documentation
