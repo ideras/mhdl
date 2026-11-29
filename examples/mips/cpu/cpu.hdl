@@ -1,6 +1,7 @@
 // The single-cycle MIPS32 datapath from the worked example of the language
 // spec. It uses every chip of the mips library (InstrMem, DataMem, RegFile,
-// ALU) and the MipsControl of std/mips.hdl.
+// ALU) and the MipsControl of std/mips.hdl. behavioral.hdl is the same CPU
+// written with the behavioral constructs.
 //
 //   mhdl test --spec examples/mips/cpu/sum.json
 //

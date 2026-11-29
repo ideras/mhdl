@@ -115,7 +115,7 @@ shows 4 "'clk' is the clock"         -- run $C/counter/counter.hdl --top Counter
 
 echo "== mips"
 for spec in control/control control/alucontrol alu/alu regfile/regfile regfile/toy regfile/mipsregs \
-            cpu/sum cpu/aluops cpu/arraysum cpu_behavioral/sum cpu_behavioral/aluops cpu_behavioral/arraysum; do
+            cpu/sum cpu/aluops cpu/arraysum cpu/behavioral_sum cpu/behavioral_aluops cpu/behavioral_arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
 # a register file with names of its own, and a preset, from the design
@@ -128,7 +128,7 @@ shows 0 '$gp    0x10010000' -- run "${CPU[@]}" --top Cpu --load top.imem=$P/arra
 expect 4      -- run "${CPU[@]}" --top Cpu --load top.imem=$P/sum.hex --load top.nothing=$P/regs.hex
 # the behavioral CPU: a reset in cycle 0, and its register file a register
 # array, whose cells its own path names (top.rf[$a0], not top.rf.r[$a0])
-BCPU=$M/cpu_behavioral/cpu.hdl
+BCPU=$M/cpu/behavioral.hdl
 shows 0 'rf[2]  $v0  0x0000000c' -- run $BCPU --top BehavioralCpu --load top.imem=$P/sum.hex --drive 'rst=0:1, 1:0' \
                      --set 'top.rf[$a0]=5' --set 'top.rf[$a1]=7' --dump 'top.rf@2:4'
 expect 0      -- run $BCPU --top BehavioralCpu --load top.imem=$P/arraysum.hex --load top.dmem=$P/arraysum-data.hex \

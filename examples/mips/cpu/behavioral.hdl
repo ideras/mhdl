@@ -1,10 +1,11 @@
-// The single-cycle MIPS32 CPU of ../cpu/cpu.hdl, written with the behavioral
+// The single-cycle MIPS32 CPU of cpu.hdl, written with the behavioral
 // constructs: registers and register arrays, operators, select and run-time
-// indexes. It runs the same programs, with the same results, and its specs
-// name the same memories (top.imem, top.rf, top.dmem). Only the shifts stay
+// indexes. It runs the same programs, with the same results: its specs,
+// behavioral_*.json, are those of cpu.hdl with a reset, and name the same
+// memories (top.imem, top.rf, top.dmem). Only the shifts stay
 // in a chip, the mips ALU: the language has no shift on signals.
 //
-//   mhdl test --spec examples/mips/cpu_behavioral/sum.json
+//   mhdl test --spec examples/mips/cpu/behavioral_sum.json
 //
 // rst sets the PC to the first instruction, as a reset does in hardware: a
 // run drives it in cycle 0 (--drive 'rst=0:1, 1:0'), and while it is 1 the

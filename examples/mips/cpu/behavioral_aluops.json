@@ -1,8 +1,8 @@
 {
   "kind": "run",
   "top": "BehavioralCpu",
-  "files": ["cpu.hdl"],
-  "load": { "top.imem": "../cpu/programs/aluops.hex" },
+  "files": ["behavioral.hdl"],
+  "load": { "top.imem": "programs/aluops.hex" },
   "drive": { "rst": { "0ns": 1, "10ns": 0 } },
   "maxCycles": 100,
   "expect": {
