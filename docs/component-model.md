@@ -165,6 +165,7 @@ func (p Param) Range(lo, hi uint64) Param { p.Min, p.Max = lo, hi; return p }
 type Spec struct {
 	Name     string
 	Doc      string                                     // one line for `mhdl chips`
+	Example  string                                     // an instance, for the "use" line of `mhdl chips`
 	Params   []Param
 	Pins     []Pin
 	Validate func(p Params) error                       // optional cross-parameter check (E050)
@@ -197,9 +198,10 @@ RegFile<N = 32, NREGS = 32>                        library mips
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
   is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
+  use  RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite, rd1 -> rd1, rd2 -> rd2);
 ```
 
-A chip written in MHDL, such as a std chip, shows its documentation instead: the `//` block above `chip`, and the comment after each port line.
+The `use` line is the spec's `Example`, an instance as a design writes it; `TestBuiltinExamples` in `src/elab` elaborates every built-in's example, so none can be wrong. A chip written in MHDL, such as a std chip, shows its documentation instead: the `//` block above `chip`, and the comment after each port line.
 
 ### Pin timing
 

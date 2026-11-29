@@ -13,6 +13,7 @@ import (
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/stdlib"
+	"github.com/ideras/mhdl/term"
 )
 
 // chipInfo describes one chip for mhdl chips: a built-in, a std chip or a
@@ -28,7 +29,8 @@ type chipInfo struct {
 	Pins      []pinInfo   `json:"pins"`
 	Clocked   bool        `json:"clocked,omitempty"`
 	Loadable  bool        `json:"loadable,omitempty"`
-	Memory    *memoryInfo `json:"memory,omitempty"` // the memory of the instance with the defaults
+	Memory    *memoryInfo `json:"memory,omitempty"`  // the memory of the instance with the defaults
+	Example   string      `json:"example,omitempty"` // an instance of the chip: a built-in's own, else made from its ports
 
 	lines []portLine
 	is    string // the "is" line of a built-in
@@ -139,19 +141,20 @@ func (s *session) chips() int {
 			writeJSON(s.stdout, doc)
 			return exitOK
 		}
+		p := s.colors(s.stdout)
 		if len(files) > 0 {
-			writeGroups(s.stdout, given, "", listColumn(given))
+			writeGroups(s.stdout, given, "", listColumn(given), p)
 			return exitOK
 		}
 		col := listColumn(append(append([]chipGroup{}, libGroups...), stdGroups...))
-		writeGroups(s.stdout, libGroups, "", col)
+		writeGroups(s.stdout, libGroups, "", col, p)
 		fmt.Fprintln(s.stdout)
 		if stdNote == "" {
-			fmt.Fprintf(s.stdout, "std folder %s\n", s.std.Path)
+			fmt.Fprintf(s.stdout, "%s %s\n", p.Paint("std folder", term.Bold), s.std.Path)
 		} else {
-			fmt.Fprintf(s.stdout, "std folder: %s\n", stdNote)
+			fmt.Fprintf(s.stdout, "%s %s\n", p.Paint("std folder:", term.Bold), stdNote)
 		}
-		writeGroups(s.stdout, stdGroups, "  ", col-2)
+		writeGroups(s.stdout, stdGroups, "  ", col-2, p)
 		return exitOK
 	}
 
@@ -187,7 +190,7 @@ func (s *session) chips() int {
 		if i > 0 {
 			fmt.Fprintln(s.stdout)
 		}
-		writeChip(s.stdout, c)
+		writeChip(s.stdout, c, s.colors(s.stdout))
 	}
 	return exitOK
 }
@@ -200,7 +203,7 @@ func (s *session) parseGroups(files []*source.File) ([]chipGroup, bool) {
 	for _, f := range files {
 		a, diags := parser.ParseFile(f)
 		for _, d := range diags {
-			diag.Write(s.stderr, d)
+			diag.WriteColor(s.stderr, d, s.colors(s.stderr))
 			ok = false
 		}
 		g := chipGroup{File: f.Name}
@@ -243,7 +246,7 @@ func (s *session) stdGroups() ([]chipGroup, string) {
 // builtinInfo describes a built-in chip, with the memory of its instance
 // with the default parameters.
 func builtinInfo(lib string, spec *builtin.Spec) chipInfo {
-	c := chipInfo{Name: spec.Name, Signature: spec.Signature(), Library: lib, Doc: spec.Doc, Pins: []pinInfo{}}
+	c := chipInfo{Name: spec.Name, Signature: spec.Signature(), Library: lib, Doc: spec.Doc, Example: spec.Example, Pins: []pinInfo{}}
 	for _, p := range spec.Params {
 		pi := paramInfo{Name: p.Name, Required: p.Required, Min: p.Min, Max: p.Max}
 		if !p.Required {
@@ -357,7 +360,44 @@ func mhdlInfo(file string, ch *ast.Chip) chipInfo {
 		}
 		c.lines = append(c.lines, line)
 	}
+	c.Example = example(ch)
 	return c
+}
+
+// example writes an instance of an MHDL chip, each pin connected to a signal
+// of its name: "HalfAdder halfAdder(a <- a, b <- b, sum -> sum, carry ->
+// carry);". A parameter with no default is written as its name, for the
+// reader to replace.
+func example(ch *ast.Chip) string {
+	name := ch.Name.Name
+	label := strings.ToLower(name[:1]) + name[1:]
+	var args []string
+	named := false
+	for _, prm := range ch.Params {
+		switch {
+		case prm.Default != nil:
+			named = true // a later required parameter needs its name
+		case named:
+			args = append(args, prm.Name.Name+" = "+prm.Name.Name)
+		default:
+			args = append(args, prm.Name.Name)
+		}
+	}
+	generics := ""
+	if len(args) > 0 {
+		generics = "<" + strings.Join(args, ", ") + ">"
+	}
+	var conns []string
+	for _, port := range ch.Ports {
+		for _, d := range port.Decls {
+			arrow := " <- "
+			if port.Dir == ast.Output {
+				arrow = " -> "
+			}
+			conns = append(conns, d.Name.Name+arrow+d.Name.Name)
+		}
+	}
+	return fmt.Sprintf("%s%s %s(%s);", name, generics, label, strings.Join(conns, ", "))
 }
 
 // noteColumn is where the notes on the right of mhdl chips start.
@@ -371,39 +411,66 @@ const noteColumn = 50
 //	  in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
 //	  out  rd1[N], rd2[N]
 //	  is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
-func writeChip(w io.Writer, c chipInfo) {
+//	  use  RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ...);
+//
+// In colors: the chip's name in bold and its parameters and widths in cyan,
+// in green, out in blue and the clock in yellow, the example in bold, and
+// what is about the chip rather than its use (where it is, its limits, the
+// pins' notes, what it is) dimmed.
+func writeChip(w io.Writer, c chipInfo, p term.Painter) {
 	where := "library " + c.Library
 	if c.Library == "" {
 		where = c.File
 	}
-	noted(w, c.Signature, where)
+	noted(w, c.Signature, signature(c, p), p.Paint(where, term.Dim))
 	for _, line := range strings.Split(c.Doc, "\n") {
 		if line != "" {
 			fmt.Fprintf(w, "  %s\n", line)
 		}
 	}
 	if r := ranges(c.Params); r != "" {
-		fmt.Fprintf(w, "  where %s\n", r)
+		fmt.Fprintf(w, "  %s\n", p.Paint("where "+r, term.Dim))
 	}
 	for _, l := range c.lines {
-		var pins []string
-		for _, p := range l.pins {
-			pins = append(pins, pinText(p))
+		var plain, painted []string
+		for _, pin := range l.pins {
+			plain = append(plain, pinText(pin))
+			painted = append(painted, pinColors(pin, p))
 		}
-		noted(w, fmt.Sprintf("  %-4s %s", l.dir, strings.Join(pins, ", ")), l.note)
+		label := fmt.Sprintf("%-4s", l.dir)
+		color := term.Green
+		if l.dir == "out" {
+			color = term.Blue
+		}
+		noted(w, "  "+label+" "+strings.Join(plain, ", "), "  "+p.Paint(label, color)+" "+strings.Join(painted, ", "),
+			p.Paint(l.note, term.Dim))
 	}
 	if c.is != "" {
-		fmt.Fprintf(w, "  is   %s\n", c.is)
+		fmt.Fprintf(w, "  %s\n", p.Paint("is   "+c.is, term.Dim))
+	}
+	if c.Example != "" {
+		fmt.Fprintf(w, "  %s %s\n", p.Paint("use ", term.Bold, term.Magenta), p.Paint(c.Example, term.Bold))
+		if stdlib.IsStd(c.File) {
+			fmt.Fprintf(w, "  %s\n", p.Paint(fmt.Sprintf("     with %s: name it on the command line, or in a spec's \"files\"", c.File), term.Dim))
+		}
 	}
 }
 
-// noted prints text with a note on the right.
-func noted(w io.Writer, text, note string) {
+// noted prints a line with a note on the right. plain is the line as it
+// reads, which sets the column of the note, and painted the line to print.
+func noted(w io.Writer, plain, painted, note string) {
 	if note == "" {
-		fmt.Fprintln(w, text)
+		fmt.Fprintln(w, painted)
 		return
 	}
-	fmt.Fprintf(w, "%-*s %s\n", max(noteColumn, len(text)+1), text, note)
+	pad := max(noteColumn, len(plain)+1) - len(plain)
+	fmt.Fprintf(w, "%s%s %s\n", painted, strings.Repeat(" ", pad), note)
+}
+
+// signature paints a chip's signature: its name in bold, its parameters in
+// cyan.
+func signature(c chipInfo, p term.Painter) string {
+	return p.Paint(c.Name, term.Bold) + p.Paint(c.Signature[len(c.Name):], term.Cyan)
 }
 
 func pinText(p pinInfo) string {
@@ -414,6 +481,17 @@ func pinText(p pinInfo) string {
 		return p.Name
 	}
 	return p.Name + "[" + p.Width + "]"
+}
+
+// pinColors is pinText in colors: the clock in yellow, a width in cyan.
+func pinColors(pin pinInfo, p term.Painter) string {
+	switch {
+	case pin.Clock:
+		return p.Paint("clock", term.Yellow) + " " + pin.Name
+	case pin.Width == "1":
+		return pin.Name
+	}
+	return pin.Name + p.Paint("["+pin.Width+"]", term.Cyan)
 }
 
 // ranges describes the limits of the parameters: "1 <= N <= 64, DEPTH >= 1".
@@ -448,26 +526,29 @@ func listColumn(groups []chipGroup) int {
 }
 
 // writeGroups prints one line per chip, under a heading per group: the
-// signature and the first sentence of the documentation.
-func writeGroups(w io.Writer, groups []chipGroup, indent string, col int) {
+// signature and the first sentence of the documentation. In colors, the
+// headings and the names are bold, and the parameters cyan.
+func writeGroups(w io.Writer, groups []chipGroup, indent string, col int, p term.Painter) {
 	for i, g := range groups {
 		if i > 0 && indent == "" {
 			fmt.Fprintln(w)
 		}
 		if g.Library != "" {
-			fmt.Fprintf(w, "%slibrary %s\n", indent, g.Library)
+			fmt.Fprintf(w, "%s%s\n", indent, p.Paint("library "+g.Library, term.Bold))
 		} else {
-			fmt.Fprintf(w, "%s%s\n", indent, g.File)
+			fmt.Fprintf(w, "%s%s\n", indent, p.Paint(g.File, term.Bold))
 		}
 		for _, c := range g.Chips {
 			syn := ast.Synopsis(c.Doc)
+			sig := signature(c, p)
+			pad := strings.Repeat(" ", max(0, col-len(c.Signature)))
 			switch {
 			case syn == "":
-				fmt.Fprintf(w, "%s  %s\n", indent, c.Signature)
+				fmt.Fprintf(w, "%s  %s\n", indent, sig)
 			case len(c.Signature) > col:
-				fmt.Fprintf(w, "%s  %s\n%s  %-*s  %s\n", indent, c.Signature, indent, col, "", syn)
+				fmt.Fprintf(w, "%s  %s\n%s  %s  %s\n", indent, sig, indent, strings.Repeat(" ", col), syn)
 			default:
-				fmt.Fprintf(w, "%s  %-*s  %s\n", indent, col, c.Signature, syn)
+				fmt.Fprintf(w, "%s  %s%s  %s\n", indent, sig, pad, syn)
 			}
 		}
 	}

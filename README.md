@@ -112,7 +112,7 @@ mhdl test [files...] --spec FILE     run a JSON test spec
 mhdl chips [files...] [NAME]         list the chips a design can use, or describe one
 ```
 
-`mhdl help` lists every flag. `--table`, `--watch`, `--dump`, `--changes` and `--json` show what a run did, and `--trace FILE` writes a VCD trace for GTKWave. Files named `std/NAME.hdl`, such as `std/mips.hdl`, are the reference chips of the std folder, which `mhdl` finds next to itself (`build/std`), in `../share/mhdl/std` from it, or in `$MHDL_STD`.
+`mhdl help` lists every flag. `mhdl chips NAME` describes a chip, with a `use` line to copy into a design. In a terminal, diagnostics and `mhdl chips` are in colors; `--color never`, or the environment variable `NO_COLOR`, turns them off. `--table`, `--watch`, `--dump`, `--changes` and `--json` show what a run did, and `--trace FILE` writes a VCD trace for GTKWave. Files named `std/NAME.hdl`, such as `std/mips.hdl`, are the reference chips of the std folder, which `mhdl` finds next to itself (`build/std`), in `../share/mhdl/std` from it, or in `$MHDL_STD`.
 
 ## Repository layout
 

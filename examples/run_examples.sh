@@ -162,6 +162,7 @@ shows 0 'std/mips.hdl'                -- chips
 shows 0 'Lt<N, SIGNED = 0>'           -- chips --lib core
 shows 0 '!library mips'               -- chips --lib core
 shows 0 'sampled at the clock edge'   -- chips RegFile
+shows 0 'use  Add<32> pcInc(a <- pc'   -- chips Add
 shows 0 'in   clock clk'              -- chips Reg
 shows 0 'the read enable of DataMem'  -- chips MipsControl
 shows 4 "did you mean 'RegFile'?"     -- chips Regfile

@@ -709,15 +709,16 @@ RegFile<N = 32, NREGS = 32>                        library mips
   in   wa[clog2(NREGS)], wd[N], we                 sampled at the clock edge
   out  rd1[N], rd2[N]
   is   Clocked; Memory r[32] of 32 bits with the defaults; Loadable
+  use  RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite, rd1 -> rd1, rd2 -> rd2);
 ```
 
-The `is` line describes the instance with the default parameters, where a required parameter takes its smallest value. An unknown name is exit code 4, with "did you mean" or the library that `--lib` leaves out.
+The `is` line describes the instance with the default parameters, where a required parameter takes its smallest value. The `use` line is an instance to copy: for a built-in, a line from the course's designs; for a chip written in MHDL, its ports connected to signals of their names (a parameter with no default is written as its name), with the file a std chip needs. In a terminal, names, parameters, pin directions and the example are in colors (see *Colors*). An unknown name is exit code 4, with "did you mean" or the library that `--lib` leaves out.
 
 `mhdl help` prints every command and flag, and `mhdl version` (or `mhdl --version`) prints the version of the build. The Makefile stamps it with `git describe`: `mhdl v0.2.0-3-g1a2b3c4` (the third commit after the tag `v0.2.0`), or the commit alone while the repository has no tag. A plain `go build` gives the commit (`mhdl 1a2b3c4`). Either way, `-dirty` marks a build with uncommitted changes.
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--color auto|always|never` (see *Colors*), `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0. A vector cannot set the clock: `tick` advances it.
 
@@ -831,6 +832,8 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
       |                                ^^^
   help: widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>
 ```
+
+**Colors.** In a terminal, diagnostics are in colors, as gcc and Rust print them: the place in bold, `error` in red and `warning` in yellow, the message in bold, the line numbers in blue, the carets in the color of the severity and `help:` in green; `mhdl chips` colors names, parameters and pin directions. Colors are off when the output is a file or a pipe, when the environment variable `NO_COLOR` is set (to anything), and when `TERM` is `dumb`. `--color always` and `--color never` override all three; `--color auto` is the default. Windows 10 and later show them in the console. The text is the same with or without colors.
 
 | Code | Problem | Example message | Example help |
 | --- | --- | --- | --- |

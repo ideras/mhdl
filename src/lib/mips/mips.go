@@ -22,6 +22,7 @@ var (
 	InstrMem = &builtin.Spec{
 		Name:     "InstrMem",
 		Doc:      "instruction memory: 32-bit words at byte addresses; loaded from a program file",
+		Example:  "InstrMem<1024, 0x00400000> imem(addr <- pc, instr -> inst);",
 		Params:   wordParams,
 		Pins:     []builtin.Pin{builtin.In("addr", "32"), builtin.Out("instr", "32")},
 		Validate: wordAligned,
@@ -31,9 +32,10 @@ var (
 	}
 
 	DataMem = &builtin.Spec{
-		Name:   "DataMem",
-		Doc:    "data memory: 32-bit words at byte addresses, read while re is 1, written at the edge when we is 1",
-		Params: wordParams,
+		Name:    "DataMem",
+		Doc:     "data memory: 32-bit words at byte addresses, read while re is 1, written at the edge when we is 1",
+		Example: "DataMem<1024, 0x10010000> dmem(clk <- clk, addr <- aluY, re <- memRead, wd <- rd2, we <- memWrite, rd -> memData);",
+		Params:  wordParams,
 		Pins: []builtin.Pin{
 			builtin.Clock("clk"), builtin.In("addr", "32"), builtin.In("re", "1"),
 			builtin.InEdge("wd", "32"), builtin.InEdge("we", "1"),
@@ -66,9 +68,10 @@ func wordAligned(p builtin.Params) error {
 // RegFile is the MIPS register file: register 0 is hardwired to 0. Its
 // registers have no names until the design gives them ($zero to $ra).
 var RegFile = &builtin.Spec{
-	Name:   "RegFile",
-	Doc:    "two combinational read ports, one write port at the edge; register 0 is hardwired to 0",
-	Params: []builtin.Param{builtin.P("N", 32).Range(1, 64), builtin.P("NREGS", 32).Range(2, 1024)},
+	Name:    "RegFile",
+	Doc:     "two combinational read ports, one write port at the edge; register 0 is hardwired to 0",
+	Example: "RegFile<32, 32> rf(clk <- clk, ra1 <- rs, ra2 <- rt, wa <- wa, wd <- wb, we <- regWrite, rd1 -> rd1, rd2 -> rd2);",
+	Params:  []builtin.Param{builtin.P("N", 32).Range(1, 64), builtin.P("NREGS", 32).Range(2, 1024)},
 	Pins: []builtin.Pin{
 		builtin.Clock("clk"), builtin.In("ra1", "clog2(NREGS)"), builtin.In("ra2", "clog2(NREGS)"),
 		builtin.InEdge("wa", "clog2(NREGS)"), builtin.InEdge("wd", "N"), builtin.InEdge("we", "1"),
@@ -81,9 +84,10 @@ var RegFile = &builtin.Spec{
 
 // ALU is the ALU engine with the course's operation codes (see aluOps).
 var ALU = &builtin.Spec{
-	Name:   "ALU",
-	Doc:    "y = a op b with the course's 4-bit op codes; shifts act on b; zero is 1 when y is 0",
-	Params: []builtin.Param{builtin.P("N", 32).Range(2, 64)},
+	Name:    "ALU",
+	Doc:     "y = a op b with the course's 4-bit op codes; shifts act on b; zero is 1 when y is 0",
+	Example: "ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);",
+	Params:  []builtin.Param{builtin.P("N", 32).Range(2, 64)},
 	Pins: []builtin.Pin{
 		builtin.In("a", "N"), builtin.In("b", "N"), builtin.In("shamt", "clog2(N)"), builtin.In("op", "4"),
 		builtin.Out("y", "N"), builtin.Out("zero", "1"),

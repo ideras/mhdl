@@ -88,6 +88,7 @@ func (p Params) Int(name string) int { return int(p[name]) }
 type Spec struct {
 	Name     string
 	Doc      string // one line for `mhdl chips`
+	Example  string // an instance, as a design writes it, for `mhdl chips`: "Add<32> pcInc(a <- pc, ...);"
 	Params   []Param
 	Pins     []Pin
 	Validate func(p Params) error                       // optional cross-parameter check (E050)
