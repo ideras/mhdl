@@ -200,6 +200,18 @@ if [[ -x $DISASM ]]; then
 else
     echo "SKIP  --view asm=$DISASM (build it with: make)"
 fi
+# the view program of docs/guides/view-programs.md, in Python: a column and a dump
+PY=""
+for py in python3 python; do
+    if "$py" -c 'import sys' >/dev/null 2>&1; then PY=$py; break; fi
+done
+if [[ -n $PY ]]; then
+    shows 0 'w[10]  0x77  A'            -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7.hex \
+                                           --set digit=0xA --cycles 0 --view glyph="$PY examples/views/seg7.py" \
+                                           --watch seg:glyph --dump top.table:glyph
+else
+    echo "SKIP  examples/views/seg7.py (Python is not installed)"
+fi
 
 echo "== checks"
 # Each file runs the command it documents ("//   mhdl check FILE --allow Nand"),

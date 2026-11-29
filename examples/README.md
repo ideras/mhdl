@@ -28,6 +28,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `mips/alu/`, `mips/regfile/` | The `ALU` op table and the `RegFile` as top chips, with no wrapper (so its registers have no names, and `regfile.json` uses their numbers); `regfile/toy.hdl`, the register file of a toy CPU, `RegFile<16, 8>` with names of its own (`zero` to `sp`) and `sp` preset by `init`; `regfile/mipsregs.hdl`, the MIPS register file written as a register array, tested with the vectors of `regfile.json`, by name |
 | `mips/cpu/` | The worked-example CPU and its programs: a function call with arguments preset by a spec's `init`, every ALU operation, and an array sum with `lw`, `sw` and a loop over the data at `$gp`. `cpu.hdl` names its registers (`names rf`) and presets `$gp` (`init rf`) |
 | `mips/cpu_behavioral/` | The same CPU written with the behavioral constructs: `reg pc[32]` with a reset, the register file and both memories as register arrays (`BASE` and `STRIDE`), the control unit as `select` tables. Its specs are those of `cpu/`, with a reset in cycle 0, and expect the same results |
+| `views/` | `seg7.py`, a view program in Python for `--view`: a seven-segment pattern shown as the digit it displays (see `docs/guides/view-programs.md`) |
 | `checks/` | One file per diagnostic code or case (`// expect: E040`, `// expect: W003`), with the command that shows it (`//   mhdl check ...`) and the exact output in a `.golden` file next to it, plus `ok_*` files the checker must accept |
 
 ## Where each spec rule is tested
