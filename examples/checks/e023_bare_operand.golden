@@ -1,4 +1,4 @@
-examples/checks/e023_bare_operand.hdl:8:22: error[E023]: '1' is a bare integer, not a signal
-    8 |         y <- count + 1;
+examples/checks/e023_bare_operand.hdl:9:22: error[E023]: '1' is a bare integer, not a signal
+    9 |         y <- count + 1;
       |                      ^
-  help: write 'd1, which takes the width of 'count', or a sized literal such as 8'd1
+  help: write 'd1, which takes the width of 'count', or 4'd1

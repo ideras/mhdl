@@ -166,18 +166,13 @@ func TestValueSyntaxErrors(t *testing.T) {
 	}
 }
 
-// A bare integer next to an operand: the help names the operand whose width
-// 'd1 would take.
+// A bare integer parses, as an operand or a value, with no error: the
+// checker reports it (E023), with the width it needs (TestBareIntegers in
+// package elab).
 func TestBareOperand(t *testing.T) {
-	tests := []struct{ src, help string }{
-		{"y <- count + 1;", "write 'd1, which takes the width of 'count', or a sized literal such as 8'd1"},
-		{"y <- 2 == sel[1..0];", "write 'd2, which takes the width of 'sel[1..0]'"},
-		{"Mux<8>(a <- 0, b <- x, sel <- s, y -> y);", "write 'd0, which takes the width of what it connects to"},
-	}
-	for _, tt := range tests {
-		_, diags := parse(t, "chip A { impl { "+tt.src+" } }")
-		if len(diags) != 1 || diags[0].Code != "E023" || diags[0].Help != tt.help && !strings.HasPrefix(diags[0].Help, tt.help) {
-			t.Errorf("%s: %v, want E023 with help %q", tt.src, diags, tt.help)
+	for _, src := range []string{"y <- count + 1;", "y <- 2 == sel[1..0];", "Mux<8>(a <- 0, b <- x, sel <- s, y -> y);"} {
+		if _, diags := parse(t, "chip A { impl { "+src+" } }"); len(diags) != 0 {
+			t.Errorf("%s: %v, want no diagnostics", src, diags)
 		}
 	}
 }

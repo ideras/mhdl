@@ -113,6 +113,14 @@ type ctx struct {
 	regs     []*signal // the registers, in declaration order
 	arrays   []*signal // the register arrays
 	mems     []*pendMem
+	// bares holds the bare integers used as signals, each an E023 that is
+	// reported where the width it should have is known; true once reported.
+	bares map[source.Span]bareInt
+}
+
+type bareInt struct {
+	v        rValue
+	reported bool
 }
 
 type pinInfo struct {
@@ -166,6 +174,7 @@ const (
 	vOp      // a binary operator on signals: parts[0] op parts[1]
 	vNot     // ~parts[0]
 	vSelect  // parts[0] is the selector, then the arm values; sel has the arms
+	vBare    // a bare integer, 4: always E023 (bare), reported where its width is known
 )
 
 // rValue is a value with its compile-time parts evaluated.
@@ -220,7 +229,7 @@ func (c *ctx) errorf(code string, span source.Span, format string, args ...any) 
 
 func elaborate(d *Design, t *chipType) {
 	c := &ctx{d: d, t: t, ctNames: map[string]string{}, labels: map[string]source.Span{},
-		auto: map[string]int{}, poisoned: map[string]bool{}, hiddenN: map[string]int{}}
+		auto: map[string]int{}, poisoned: map[string]bool{}, hiddenN: map[string]int{}, bares: map[source.Span]bareInt{}}
 	sc := &scope{vals: map[string]uint64{}, kinds: map[string]string{}}
 	for name, v := range t.params {
 		sc.vals[name], sc.kinds[name], c.ctNames[name] = v, "parameter", "parameter"
@@ -543,6 +552,11 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 		rv.repeat = int(n)
 	case *ast.UnsizedLit:
 		rv.kind, rv.value = vUnsized, v.Value
+	case *ast.IntValue:
+		rv.kind, rv.value = vBare, v.Value
+		if _, seen := c.bares[rv.span]; !seen {
+			c.bares[rv.span] = bareInt{v: rv}
+		}
 	case *ast.ParenValue:
 		return c.value(v.X, sc)
 	case *ast.Not:
@@ -832,6 +846,7 @@ func (c *ctx) build() {
 		}
 	}
 	c.unwrittenRegs()
+	c.unreportedBares()
 	for _, refs := range c.probes {
 		for _, r := range refs {
 			if s := c.t.byName[r.name]; s != nil && s.kind != sigReg && s.count > 0 && !r.index && !r.indexed() {
@@ -1012,6 +1027,9 @@ func (c *ctx) clockInput(pi *pendInst, pin pinInfo, cn rConn) operand {
 			return operand{sig: s, width: 1}
 		}
 	}
+	if v.kind == vBare {
+		c.bares[v.span] = bareInt{v: v, reported: true} // E036 says it: one mistake, one message
+	}
 	d := c.errorf("E036", v.span, "'%s' is not a clock, so it cannot drive pin '%s' of %s", v.text, pin.name, pi.display)
 	c.clockHelp(d, pin.name)
 	c.markUsed(v)
@@ -1057,6 +1075,43 @@ func isAre(names []string) string {
 }
 
 // bitsFor returns the number of bits v needs, at least 1.
+// bare reports a bare integer used as a signal (E023). Its help writes the
+// literal it should be: w is the width it needs, or 0 when nothing gives one,
+// and of names the operand whose width an unsized literal would take, or ""
+// for what it connects to.
+func (c *ctx) bare(v rValue, w int, of string) {
+	c.bares[v.span] = bareInt{v: v, reported: true}
+	d := c.errorf("E023", v.span, "'%s' is a bare integer, not a signal", v.text)
+	takes := "what it connects to"
+	if of != "" {
+		takes = "'" + of + "'"
+	}
+	switch {
+	case w > 0 && !builtin.Fits(v.value, w):
+		d.WithHelp("%d needs %d bits, but %s has %d", v.value, bitsFor(v.value), takes, w)
+	case w > 0:
+		d.WithHelp("write 'd%d, which takes the width of %s, or %d'd%d", v.value, takes, w, v.value)
+	default:
+		d.WithHelp("write a sized literal, such as %d'd%d", bitsFor(v.value), v.value)
+	}
+}
+
+// unreportedBares reports the bare integers no part of the chip reported,
+// such as one in a connection that had another error, so that none goes
+// unsaid.
+func (c *ctx) unreportedBares() {
+	var spans []source.Span
+	for sp, b := range c.bares {
+		if !b.reported {
+			spans = append(spans, sp)
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
+	for _, sp := range spans {
+		c.bare(c.bares[sp].v, 0, "")
+	}
+}
+
 func bitsFor(v uint64) int {
 	n := 1
 	for v > 1 {
@@ -1208,6 +1263,9 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 			return operand{width: w}, false
 		}
 		return operand{width: w, value: v.value}, true
+	case vBare:
+		c.bare(v, w, "")
+		return operand{width: w}, false
 	case vOp, vNot, vSelect:
 		op, ok := c.expr(v, w)
 		if !ok {
@@ -1265,6 +1323,8 @@ func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
 	case vUnsized:
 		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
 			WithHelp("use a sized literal, such as 8'd%d", v.value)
+	case vBare:
+		c.bare(v, 0, "") // a part of a concatenation needs a width of its own
 	case vOp, vNot, vSelect:
 		if c.widthOf(v) > 0 {
 			return c.expr(v, 0)
@@ -1414,6 +1474,9 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 		switch pa.src.kind {
 		case vOp, vNot, vSelect:
 			c.expr(pa.src, 0) // reports what hides the width
+			return
+		case vBare:
+			c.bare(pa.src, 0, "")
 			return
 		case vFill, vComp, vUnsized:
 			c.errorf("E020", pa.target.span, "cannot tell the width of '%s': '%s' takes the width of what it connects to",

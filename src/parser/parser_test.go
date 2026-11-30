@@ -264,24 +264,26 @@ func TestSyntaxErrors(t *testing.T) {
 }
 
 func TestNonFatalDiagnostics(t *testing.T) {
-	// A bare integer (E023) and a literal that does not fit (E022) do not stop
-	// the parser.
+	// A literal that does not fit (E022) does not stop the parser. A bare
+	// integer is no error here: it stays in the tree, and the checker reports
+	// it (E023) with the width it needs.
 	f, diags := parse(t, "chip A { impl { Mux<8> m(a <- 0, b <- 8'd300, sel <- s, y -> y); x <- y; } }")
-	codes := codesOf(diags)
-	if codes != "E023 E022" {
-		t.Errorf("codes = %s, want E023 E022", codes)
+	if codes := codesOf(diags); codes != "E022" {
+		t.Errorf("codes = %s, want E022", codes)
 	}
 	if len(f.Chips) != 1 || len(f.Chips[0].Body) != 2 {
 		t.Errorf("parsing stopped early")
 	}
-	if d := diags[0]; d.Message != "'0' is a bare integer, not a signal" || !strings.Contains(d.Help, "8'd0") {
-		t.Errorf("E023 = %q, help %q", d.Message, d.Help)
+	if inst, ok := f.Chips[0].Body[0].(*ast.InstanceStmt); !ok {
+		t.Errorf("not an instance: %T", f.Chips[0].Body[0])
+	} else if _, bare := inst.Conns[0].Signal.(*ast.IntValue); !bare {
+		t.Errorf("pin a: %T, want *ast.IntValue", inst.Conns[0].Signal)
 	}
 
 	// Lexer problems past the syntax error are dropped; earlier ones stay.
-	_, diags = parse(t, "chip A { impl { Nand(a <- 0) } } chip B { impl { x <- 8'd300; } }")
-	if codes := codesOf(diags); codes != "E023 E001" {
-		t.Errorf("codes = %s, want E023 E001", codes)
+	_, diags = parse(t, "chip A { impl { x <- 8'd300; Nand(a <- y) } } chip B { impl { x <- 8'd300; } }")
+	if codes := codesOf(diags); codes != "E022 E001" {
+		t.Errorf("codes = %s, want E022 E001", codes)
 	}
 	// The chips before a syntax error are returned.
 	f, _ = parse(t, "chip A { impl { } } chip B { impl { Nand() } }")

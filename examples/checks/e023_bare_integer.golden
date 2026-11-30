@@ -1,4 +1,4 @@
 examples/checks/e023_bare_integer.hdl:7:23: error[E023]: '0' is a bare integer, not a signal
     7 |         Mux<8> m(a <- 0, b <- x, sel <- sel, y -> y);
       |                       ^
-  help: write 'd0, which takes the width of what it connects to, or a sized literal such as 8'd0
+  help: write 'd0, which takes the width of what it connects to, or 8'd0

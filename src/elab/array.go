@@ -595,20 +595,22 @@ func (c *ctx) buildArrayWrite(pa *pendAssign, s *signal) {
 	}
 	where := fmt.Sprintf("the register array '%s'", s.name)
 	data, en, hold := c.holds(pa.src, isHold)
-	we := operand{width: 1, value: 1}
+	// As for a register, the enable and the data are both built, even when
+	// one has an error.
+	we, weOK := operand{width: 1, value: 1}, true
 	if hold {
-		var ok bool
-		if we, ok = c.input(en, 1, where); !ok {
-			fail()
-			return
-		}
+		we, weOK = c.input(en, 1, where)
 	}
-	d := operand{width: s.width}
+	d, dataOK := operand{width: s.width}, true
 	if data != nil {
-		var ok bool
-		if d, ok = c.input(*data, s.width, where); !ok {
-			return
-		}
+		d, dataOK = c.input(*data, s.width, where)
+	}
+	if !weOK {
+		fail()
+		return
+	}
+	if !dataOK {
+		return
 	}
 	s.mem.write = &writePort{addr: addr, data: d, en: we}
 }
