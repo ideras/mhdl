@@ -1,0 +1,8 @@
+examples/checks/e060_nested_constructs.hdl:9:17: error[E060]: '&' is an And, which is not allowed in this exercise
+    9 |         y <- (a & b) | c;
+      |                 ^
+  help: the built-in chips allowed here are: Nand
+examples/checks/e060_nested_constructs.hdl:9:22: error[E060]: '|' is an Or, which is not allowed in this exercise
+    9 |         y <- (a & b) | c;
+      |                      ^
+  help: the built-in chips allowed here are: Nand

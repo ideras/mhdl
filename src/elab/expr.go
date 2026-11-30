@@ -112,14 +112,18 @@ func (c *ctx) notExpr(v rValue, w int) (operand, bool) {
 	if r == 0 {
 		r = w
 	}
+	allowed := c.allowed(v, "Not")
+	if v.parts[0].kind == vBare {
+		c.bare(v.parts[0], r, "")
+		return operand{}, false
+	}
 	if r == 0 {
 		return c.noWidth(v)
 	}
-	if !c.allowed(v, "Not") {
-		return operand{}, false
-	}
+	// The operand is built even when '~' is not allowed, so that what it
+	// holds is checked too (E060 for each construct).
 	x, ok := c.input(v.parts[0], r, "'"+v.text+"'")
-	if !ok {
+	if !allowed || !ok {
 		return operand{}, false
 	}
 	return c.lower(v.text, v.span, core.Not, builtin.Params{"N": uint64(r)}, []operand{x}, r), true
@@ -144,6 +148,27 @@ func (c *ctx) operandWidths(v rValue) (int, bool) {
 	return max(wx, wy), true
 }
 
+// bareOperands reports the bare integers among the operands of a binary
+// operator (E023), and says whether there were any. w is the width of the
+// operands, or 0 when nothing gives one; the help names the other operand
+// when its width is the one an unsized literal would take.
+func (c *ctx) bareOperands(v rValue, w int) bool {
+	found := false
+	for i, p := range v.parts {
+		if p.kind != vBare {
+			continue
+		}
+		found = true
+		other := v.parts[1-i]
+		of := ""
+		if other.kind != vBare && c.widthOf(other) > 0 {
+			of = other.text
+		}
+		c.bare(p, w, of)
+	}
+	return found
+}
+
 func abs(n int) int {
 	if n < 0 {
 		return -n
@@ -161,20 +186,24 @@ func (c *ctx) arithExpr(v rValue, w int) (operand, bool) {
 	if r == 0 {
 		r = w
 	}
+	chips := map[ast.SigOp][]string{ast.SigAnd: {"And"}, ast.SigOr: {"Or"}, ast.SigXor: {"Xor"},
+		ast.SigAdd: {"Add"}, ast.SigSub: {"Add", "Not"}}[v.op]
+	allowed := c.allowed(v, chips...)
+	if c.bareOperands(v, r) {
+		c.markUsed(v)
+		return operand{}, false
+	}
 	if r == 0 {
 		return c.noWidth(v)
 	}
-	chips := map[ast.SigOp][]string{ast.SigAnd: {"And"}, ast.SigOr: {"Or"}, ast.SigXor: {"Xor"},
-		ast.SigAdd: {"Add"}, ast.SigSub: {"Add", "Not"}}[v.op]
-	if !c.allowed(v, chips...) {
-		return operand{}, false
-	}
-	if v.op == ast.SigAdd || v.op == ast.SigSub {
+	if allowed && (v.op == ast.SigAdd || v.op == ast.SigSub) {
 		c.warnOnes(v, r)
 	}
+	// The operands are built even when the operator is not allowed, so that
+	// what they hold is checked too (E060 for each construct).
 	x, ok1 := c.input(v.parts[0], r, "'"+v.text+"'")
 	y, ok2 := c.input(v.parts[1], r, "'"+v.text+"'")
-	if !ok1 || !ok2 {
+	if !allowed || !ok1 || !ok2 {
 		return operand{}, false
 	}
 	n := builtin.Params{"N": uint64(r)}
@@ -209,6 +238,13 @@ func (c *ctx) compareExpr(v rValue) (operand, bool) {
 	if !ok {
 		return operand{}, false
 	}
+	chips := map[ast.SigOp][]string{ast.SigEq: {"Eq"}, ast.SigNe: {"Eq", "Not"}, ast.SigLt: {"Lt"},
+		ast.SigGt: {"Lt"}, ast.SigLe: {"Lt", "Not"}, ast.SigGe: {"Lt", "Not"}}[v.op]
+	allowed := c.allowed(v, chips...)
+	if c.bareOperands(v, r) {
+		c.markUsed(v)
+		return operand{}, false
+	}
 	if r == 0 {
 		if c.unknownRefs(v) {
 			return operand{}, false
@@ -217,15 +253,14 @@ func (c *ctx) compareExpr(v rValue) (operand, bool) {
 			WithHelp("give one of them a width of its own, such as 8'd1 instead of 'd1")
 		return operand{}, false
 	}
-	chips := map[ast.SigOp][]string{ast.SigEq: {"Eq"}, ast.SigNe: {"Eq", "Not"}, ast.SigLt: {"Lt"},
-		ast.SigGt: {"Lt"}, ast.SigLe: {"Lt", "Not"}, ast.SigGe: {"Lt", "Not"}}[v.op]
-	if !c.allowed(v, chips...) {
-		return operand{}, false
+	if allowed {
+		c.warnOnes(v, r)
 	}
-	c.warnOnes(v, r)
+	// As in arithExpr, the operands are built even when the operator is not
+	// allowed.
 	x, ok1 := c.input(v.parts[0], r, "'"+v.text+"'")
 	y, ok2 := c.input(v.parts[1], r, "'"+v.text+"'")
-	if !ok1 || !ok2 {
+	if !allowed || !ok1 || !ok2 {
 		return operand{}, false
 	}
 	xt, yt := paren(v.parts[0]), paren(v.parts[1])
@@ -381,16 +416,18 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 	if r == 0 {
 		return c.noWidth(v)
 	}
-	if !c.allowed(v, "Mux") {
-		return operand{}, false
-	}
+	allowed := c.allowed(v, "Mux")
+	// Every arm is built, even when select is not allowed or an arm has an
+	// error, so that each construct and each mistake is reported.
 	ins := []operand{sel}
+	armsOK := true
 	for _, arm := range v.sel.arms {
 		op, ok := c.input(arm.value, r, "an arm of '"+v.text+"'")
-		if !ok {
-			return operand{}, false
-		}
+		armsOK = armsOK && ok
 		ins = append(ins, op)
+	}
+	if !allowed || !armsOK {
+		return operand{}, false
 	}
 	arm := func(x uint64) int {
 		if a, ok := armOf[x]; ok {
@@ -428,6 +465,9 @@ func (c *ctx) selectorOperand(v rValue) (operand, bool) {
 		}
 	case vBad:
 		c.markUsed(v)
+		return operand{}, false
+	case vBare:
+		c.bare(v, 0, "")
 		return operand{}, false
 	}
 	c.errorf("E020", v.span, "cannot tell the width of the selector '%s'", v.text).

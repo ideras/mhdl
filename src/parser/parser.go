@@ -2,9 +2,10 @@
 //
 // The parser is hand-written recursive descent. It stops at the first syntax
 // error (E001) in a file, as the language spec asks, since later messages
-// would only be noise. It also reports the problems it can see without
-// looking names up, which do not stop it: E022 for a literal that does not fit
-// (found by the lexer) and E023 for a bare integer used as a signal.
+// would only be noise. It also reports a literal that does not fit (E022,
+// found by the lexer), which does not stop it. A bare integer used as a
+// signal is kept in the tree as an *ast.IntValue: the checker reports it
+// (E023), since only it knows the width the value should have.
 package parser
 
 import (
@@ -55,9 +56,8 @@ type parser struct {
 	prevEnd  int         // where the previous token ended
 	diags    diag.List
 	fatal    *diag.Diagnostic
-	bare     map[*ast.IntValue]*diag.Diagnostic // the E023 of each bare integer value
-	strs     bool                               // inside the braces of init or names: strings are cell names
-	paths    bool                               // in the target of init or names: '.' joins labels
+	strs     bool // inside the braces of init or names: strings are cell names
+	paths    bool // in the target of init or names: '.' joins labels
 }
 
 // bailout unwinds the parser after the first syntax error.
@@ -65,7 +65,7 @@ type bailout struct{}
 
 func newParser(f *source.File) *parser {
 	toks, lexDiags := lexer.Tokenize(f)
-	return &parser{file: f, toks: toks, lexDiags: lexDiags, tok: toks[0], bare: map[*ast.IntValue]*diag.Diagnostic{}}
+	return &parser{file: f, toks: toks, lexDiags: lexDiags, tok: toks[0]}
 }
 
 func (p *parser) run(body func()) {

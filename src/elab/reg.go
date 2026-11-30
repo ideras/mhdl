@@ -106,20 +106,23 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 	data, en, hold := c.holds(pa.src, func(v rValue) bool {
 		return v.kind == vRef && v.ref.name == r.name && !v.ref.index && !v.ref.indexed()
 	})
-	we := operand{width: 1, value: 1}
+	// The enable and the data are both built, even when one has an error, so
+	// that each construct is checked (E060 for both a select and the '+' in
+	// one of its arms).
+	we, weOK := operand{width: 1, value: 1}, true
 	if hold {
-		var ok bool
-		if we, ok = c.input(en, 1, where); !ok {
-			fail()
-			return
-		}
+		we, weOK = c.input(en, 1, where)
 	}
-	d := operand{width: w}
+	d, dataOK := operand{width: w}, true
 	if data != nil {
-		var ok bool
-		if d, ok = c.input(*data, w, where); !ok {
-			return
-		}
+		d, dataOK = c.input(*data, w, where)
+	}
+	if !weOK {
+		fail()
+		return
+	}
+	if !dataOK {
+		return
 	}
 	c.addReg(s, d, we)
 }

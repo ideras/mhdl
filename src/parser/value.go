@@ -1,10 +1,7 @@
 package parser
 
 import (
-	"fmt"
-
 	"github.com/ideras/mhdl/ast"
-	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/lexer"
 	"github.com/ideras/mhdl/source"
 )
@@ -39,7 +36,6 @@ func (p *parser) binaryRest(x ast.Value, minPrec int) ast.Value {
 		y := p.binaryValue(op.Precedence() + 1)
 		e := &ast.Operation{Op: op, OpAt: opAt, X: x, Y: y}
 		p.checkMix(e)
-		p.bareOperands(e)
 		x = e
 	}
 }
@@ -74,23 +70,6 @@ func (p *parser) checkMix(e *ast.Operation) {
 		p.fail(p.errAt(y.OpAt, "'%s' and '%s' need parentheses here", e.Op, y.Op).
 			WithHelp("add parentheses: (%s %s %s) %s %s, or %s %s (%s)",
 				text(e.X), e.Op, text(y.X), y.Op, text(y.Y), text(e.X), e.Op, text(y)))
-	}
-}
-
-// bareOperands makes the help of a bare integer operand name the operand
-// whose width an unsized literal would take: "write 'd1, which takes the
-// width of 'count'".
-func (p *parser) bareOperands(e *ast.Operation) {
-	for _, pair := range [][2]ast.Value{{e.X, e.Y}, {e.Y, e.X}} {
-		n, ok := pair[0].(*ast.IntValue)
-		if !ok || p.bare[n] == nil {
-			continue
-		}
-		if _, alsoBare := pair[1].(*ast.IntValue); alsoBare {
-			continue
-		}
-		p.bare[n].Help = fmt.Sprintf("write 'd%d, which takes the width of '%s', or a sized literal such as 8'd%d",
-			n.Value, pair[1].Span().Text(), n.Value)
 	}
 }
 
@@ -138,13 +117,8 @@ func (p *parser) primaryValue() ast.Value {
 		v.At = t.Span.To(end.Span)
 		return v
 	case lexer.Int:
-		p.next()
-		d := diag.Errorf("E023", t.Span, "'%s' is a bare integer, not a signal", t.Text).
-			WithHelp("write 'd%d, which takes the width of what it connects to, or a sized literal such as 8'd%d", t.Value, t.Value)
-		p.diags = append(p.diags, d)
-		n := &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
-		p.bare[n] = d
-		return n
+		p.next() // a bare integer: the checker reports it (E023)
+		return &ast.IntValue{At: t.Span, Text: t.Text, Value: t.Value}
 	case lexer.LBrace:
 		return p.braced()
 	case lexer.LParen:

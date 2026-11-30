@@ -303,7 +303,7 @@ Operators on signals and `select` write logic in one line, and registers with cl
 Precedence, from tightest: `~`; `+ -`; `< <= > >=`; `== !=`; `&`; `^`; `|`. **Parentheses are required where `&`, `|` or `^` meet each other, a comparison or arithmetic** (E001). C reads `a & b == c` as `a & (b == c)`, a classic trap, so Mini-HDL asks which one is meant, and its help writes both. There is no `&&`, `||` or `!` on signals: on one bit, `&`, `|` and `~` mean the same.
 
 - **Widths.** Both operands of a binary operator have one width (E020); nothing extends by itself. A value with no width of its own (`'0`, `'1`, `$NAME`, or an unsized literal) takes the other operand's. When neither operand has one, the expression takes the width of what it drives, and otherwise it is E020 "cannot tell the width". A comparison is 1 bit wide.
-- **Numbers next to signals are unsized literals** (no bare integers, E023): a base and digits with no width, `'d1`, `'h3F` or `'b101`. An unsized literal is zero-extended to the width of the other operand, or of what it drives, and must fit (E022). Inside a concatenation it has no width, so it is E020, as `'0` is.
+- **Numbers next to signals are unsized literals** (no bare integers, E023): a base and digits with no width, `'d1`, `'h3F` or `'b101`. An unsized literal is zero-extended to the width of the other operand, or of what it drives, and must fit (E022). Inside a concatenation it has no width, so it is E020, as `'0` is. The help of E023 writes the number both ways, with the width it needs: `count + 1` for a 4-bit `count` gets `write 'd1, which takes the width of 'count', or 4'd1`.
 - **`'1` is not the number 1.** It is the fill literal, every bit 1, so `count + '1` subtracts 1. As an operand of `+`, `-` or a comparison it gets warning W005.
 - **A carry or a wider result** is written with concatenation: `wire s9[9] <- {1'b0, a} + {1'b0, b};`, then `sum <- s9[7..0]; cout <- s9[8];`.
 - **No shifts on signals.** A shift by a constant is wiring, `{a[6..0], 1'b0}` (see Slices, concatenation and repetition), and `<<` or `>>` on signals is E001 with that help. A shift by a run-time amount is logic, and stays inside the `ALU`.
@@ -351,7 +351,7 @@ aluCtl <- select aluOp {
 | `reg` | `Reg` |
 | A register array (`reg r[32][32];`) | `RAM`, or `ROM` when nothing writes it |
 
-- The message names the construct: `'&' is an And, which is not allowed in this exercise`, with the help line of E060.
+- The message names the construct: `'&' is an And, which is not allowed in this exercise`, with the help line of E060. Every construct that is not allowed is reported, the ones inside another one too: `(a & b) | c` under `--allow Nand` gets an E060 for the `|` and one for the `&`, and a `select` whose arm is `value + 'd1` one for each. So one run lists every chip a design needs, as it does for instances.
 - The constructs always use the `core` chips: `--lib` chooses the chips a design may name, and a user chip called `And` (W003) does not change `&`.
 - Their chips and results are hidden. A result is a signal named after its text (`count + 'd1`), which messages and loop reports use (`combinational loop: t -> a + t -> t`), but which has no path for `--watch` and is not in traces. To watch a value, give it a name: `wire next <- count + 'd1;`.
 
@@ -846,7 +846,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E020 | Width mismatch, including the width of a run-time index, and an array used as a whole | `expected 32 bits, got 16`; `the index 'ra' has 4 bits, but 'q' has 8 elements: it needs 3` | `widen 'imm' with SignExt<16, 32> or ZeroExt<16, 32>`; `use 3 bits of it, as in 'ra[2..0]'` |
 | E021 | Slice or index out of range | `'inst[31..26]' used but 'inst' has 16 bits`; `'q' has 8 elements, so q[8] is outside it` | `the bits of 'inst' are 15..0`; `its elements are q[0] to q[7]` |
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` | `8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300` |
-| E023 | Bare integer or parameter used as a signal | `'1' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `write 'd1, which takes the width of 'count', or a sized literal such as 8'd1`; `use '$LIMIT' to make a signal from its value` |
+| E023 | Bare integer or parameter used as a signal | `'1' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `write 'd1, which takes the width of 'count', or 8'd1`; `use '$LIMIT' to make a signal from its value` |
 | E024 | `select` does not cover every value of its selector | `select on 'op' does not cover 2 and 3` | `add a '_:' arm, or the missing values` |
 | E030 | Bit has two drivers | `bit 3 of 'z' has two drivers: 'u1.y' and 'u2.y'` | `drive each bit from one place, or choose between the values with a Mux` |
 | E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |

@@ -557,7 +557,7 @@ With them, `mhdl check --period 600ps` could answer "the longest path, imem → 
 | a register array | `RAM`, or `ROM` when nothing writes it |
 | arrays of signals, `init`, `names`, `in clock`, `on rising` | nothing |
 
-The message names the construct: `error[E060]: '&' is an And, which is not allowed in this exercise`, with today's help line listing the allowed chips.
+The message names the construct: `error[E060]: '&' is an And, which is not allowed in this exercise`, with today's help line listing the allowed chips. Every construct that is not allowed is reported, the ones inside another one too (decision 65).
 
 **`--lib` does not restrict the constructs** (decided at stage 1). `--lib` chooses the chips a design may name, and `&` is part of the language, so the constructs always use the `core` chips, even under `--lib mips` or with a user chip called `And` (W003). Only `--allow` restricts them.
 
@@ -683,7 +683,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 
 ## 13. Decisions
 
-**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 55 on Nov 28, 56 to 64 on Nov 29):**
+**Decided by the instructor (1 to 17 on Nov 27, 2026, 18 to 55 on Nov 28, 56 to 66 on Nov 29):**
 
 1. Parentheses are required when bitwise operators meet each other, comparisons or arithmetic (§1).
 2. No bare integers as operands. A number next to an operand is an unsized literal, `'d1`, `'h3F` or `'b101`, which takes the other operand's width (§1).
@@ -749,5 +749,7 @@ Later, each a proposal of its own: the timing check (§7), a bench chip (§7), w
 62. A wire array that nothing drives (E031) or uses (W001) is reported once, not for each element; a register array that nothing reads is W001 (§4).
 63. Arrays of arrays, arrays as ports and arrays driven in their declaration are E001 (§4).
 64. The behavioral CPU comes with stage 5, in `examples/mips/cpu/behavioral.hdl`, next to the structural CPU: a reset in cycle 0, its memories at the structural CPU's paths, and the structural CPU's specs and results (§3, §4).
+65. Under `--allow`, every construct that is not allowed is reported (E060), the ones inside another one too, each at its operator: one run lists every chip a design needs, as it does for instances (§8). Until then only the outermost construct of an expression was.
+66. A bare integer is reported by the checker, not the parser, since only the checker knows the width it should have: E023's help writes the literal with that width, `'d1` or `4'd1` for a 4-bit operand (§1).
 
 **Open:** none. Every stage of the build order (§12) is built. Later, each a proposal of its own: the timing check (§7), a bench chip (§7), wildcard labels (§2), a `reg` driving an `out` port (§3), arrays as ports, two write ports and reads that wait for the clock (§4).

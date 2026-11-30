@@ -275,7 +275,8 @@ type CompValue struct {
 }
 
 // IntValue is a bare integer where a signal is expected. It is always an
-// error (E023); the parser keeps it so that the error can point at it.
+// error (E023), which the checker reports, since it knows the width the value
+// should have. It is also a select label and an entry of init or names.
 type IntValue struct {
 	At    source.Span
 	Text  string

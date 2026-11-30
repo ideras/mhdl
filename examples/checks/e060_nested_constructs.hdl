@@ -1,0 +1,11 @@
+// expect: E060  '|' is an Or and '&' an And: each construct is reported
+// Every construct that is not allowed is reported, the ones inside another
+// one too, so one run lists every chip the line needs.
+//   mhdl check examples/checks/e060_nested_constructs.hdl --lib core --allow Nand
+chip AndOr {
+    in  a, b, c;
+    out y;
+    impl {
+        y <- (a & b) | c;
+    }
+}

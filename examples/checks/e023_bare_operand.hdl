@@ -1,9 +1,10 @@
-// expect: E023  '1' is a bare integer, not a signal; write 'd1
-// A number next to an operand is an unsized literal, which takes its width.
+// expect: E023  '1' is a bare integer, not a signal; write 'd1 or 4'd1
+// A number next to an operand is an unsized literal, which takes its width:
+// the help writes the sized literal with the 4 bits of count.
 //   mhdl check examples/checks/e023_bare_operand.hdl
 chip Increment {
-    in  count[8];
-    out y[8];
+    in  count[4];
+    out y[4];
     impl {
         y <- count + 1;
     }
