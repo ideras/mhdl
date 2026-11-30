@@ -1,6 +1,6 @@
 # Mini-HDL: Future Additions (Proposal)
 
-Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Nothing here is built.** The tool stays as it is, v0.2.1, until the end of the Q4 2026 period, the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
+Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Nothing here is built.** Until the end of the Q4 2026 period the tool takes bug fixes only, as v0.2 releases (v0.2.1, then v0.2.2), the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
 
 This document refines the instructor's first draft, `mini-hdl-zero-cost-abstractions-proposal.md` (structs for bits, and enums). It adds his bench chip, in the syntax he gave on Nov 30, and records his decision to keep one clock (§7). It also gathers what earlier proposals left for later:
 - the timing check, wildcard cases and registered out ports from `behavioral-constructs.md`;
@@ -32,7 +32,7 @@ This document refines the instructor's first draft, `mini-hdl-zero-cost-abstract
 | 4 | Registered out ports | `out reg count[N];` | a `Reg` driving the port | small | removes `reg value[N];` + `count <- value;` |
 | 5 | Bench chips | tests written in Mini-HDL | a test, not hardware | large | students test their designs without JSON |
 | 6 | Timing check | the longest path, with delays | an analysis | medium | the cycle time of deck 05; single-cycle against pipelined |
-| 7 | One clock (decided) | slow parts and delays use enables | — | none | dividers and delays, in v0.2.1 today |
+| 7 | One clock (decided) | slow parts and delays use enables | — | none | dividers and delays, in v0.2 today |
 | 8 | Smaller items | arrays as ports, two write ports, synchronous reads, byte access | — | — | as the course needs them |
 
 ## 1. Enums
@@ -320,7 +320,7 @@ Times follow the rule of run specs and `--drive`, so a bench never races with th
 - A time that is not a multiple of the period is an error, as in `--drive`: `'25ns' is inside cycle 2, which runs from 20 ns to 30 ns: a change happens at the start of a cycle, so write 20ns or 30ns`.
 - An `expect` checks the sample of its cycle, after the logic settles and before the edge: the row a table prints.
 
-The example passes. With the same waveforms, v0.2.1 shows `count` at 0 in cycle 2 (20 ns) and at 5 in cycle 7 (70 ns):
+The example passes. With the same waveforms, v0.2 shows `count` at 0 in cycle 2 (20 ns) and at 5 in cycle 7 (70 ns):
 
 ```
 $ mhdl run examples/core/behavioral/registers.hdl --lib core --top 'RegCounter<4>' \
@@ -397,7 +397,7 @@ That is deck 05 slide 18's `lw` row: 200 + 100 + 200 + 200 + 100 = 800 ps, so a 
 
 The instructor's question of Nov 30: could any signal act as a clock, for a clock divider or a delay? **Decided: no.** A design keeps one clock, as today.
 
-A slow part or a delay uses an enable, as the spec's *Slow circuits* says, and v0.2.1 already does it. A counter is 1 in one cycle of every N, and the slow part's registers hold in the other cycles:
+A slow part or a delay uses an enable, as the spec's *Slow circuits* says, and v0.2 already does it. A counter is 1 in one cycle of every N, and the slow part's registers hold in the other cycles:
 
 ```
 // One cycle of every N: tick is 1 in it, and the slow part of the circuit
@@ -417,7 +417,7 @@ chip Prescaler<N> {
 }
 ```
 
-The traffic light of the question runs this way. On a 1 kHz clock (`--period 1ms`), `Prescaler<1000>` ticks once a second, and a second counter, of those ticks, gives each light its time. v0.2.1 runs it with red for 2 s, green for 3 s and yellow for 1 s.
+The traffic light of the question runs this way. On a 1 kHz clock (`--period 1ms`), `Prescaler<1000>` ticks once a second, and a second counter, of those ticks, gives each light its time. v0.2 runs it with red for 2 s, green for 3 s and yellow for 1 s.
 
 Why one clock:
 - a clock made by logic can glitch on a board, which a zero-delay simulation never shows;
