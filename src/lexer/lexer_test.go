@@ -98,6 +98,7 @@ func TestLiteralsThatDoNotFit(t *testing.T) {
 	tests := []struct{ src, want string }{
 		{"8'd300 x", "E022 '8'd300' does not fit in 8 bits"},
 		{"4'hF0 x", "E022 '4'hF0' does not fit in 4 bits"},
+		{"1'd2 x", "E022 '1'd2' does not fit in 1 bit"},
 		{"65'd0 x", "E022 '65'd0' is 65 bits wide, but a signal has 1 to 64 bits"},
 		{"0'd0 x", "E022 '0'd0' is 0 bits wide, but a signal has 1 to 64 bits"},
 		{"18446744073709551616 x", "E022 '18446744073709551616' does not fit in 64 bits"},

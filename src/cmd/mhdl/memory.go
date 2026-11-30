@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 )
@@ -154,9 +155,9 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v v
 		return
 	}
 	if size == l.Depth {
-		fmt.Fprintf(w, "%s: %d cells of %d bits\n", path, l.Depth, l.Width)
+		fmt.Fprintf(w, "%s: %d cells of %s\n", path, l.Depth, diag.Count(l.Width, "bit"))
 	} else {
-		fmt.Fprintf(w, "%s: %d of %d cells of %d bits\n", path, size, l.Depth, l.Width)
+		fmt.Fprintf(w, "%s: %d of %d cells of %s\n", path, size, l.Depth, diag.Count(l.Width, "bit"))
 	}
 	var rows [][]string
 	for i := first; i < first+size; i++ {

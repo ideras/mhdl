@@ -1,4 +1,4 @@
 examples/checks/e020_concat_part.hdl:9:15: error[E020]: ''1' has no width of its own, so it cannot be part of '{'1, a}'
     9 |         y <- {'1, a};
       |               ^^
-  help: use a sized literal, such as 4'hF
+  help: use a sized literal, such as 1'h1

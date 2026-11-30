@@ -81,3 +81,31 @@ func TestNoPosition(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestCount(t *testing.T) {
+	for _, tt := range []struct {
+		n          int
+		noun, want string
+	}{
+		{0, "bit", "0 bits"}, {1, "bit", "1 bit"}, {2, "bit", "2 bits"},
+		{1, "cycle", "1 cycle"}, {1, "more error", "1 more error"}, {3, "more error", "3 more errors"},
+	} {
+		if got := Count(tt.n, tt.noun); got != tt.want {
+			t.Errorf("Count(%d, %q) = %q, want %q", tt.n, tt.noun, got, tt.want)
+		}
+	}
+}
+
+func TestHolds(t *testing.T) {
+	for _, tt := range []struct {
+		n    int
+		want string
+	}{
+		{1, "1 bit holds 0 to 1"}, {2, "2 bits hold 0 to 3"}, {8, "8 bits hold 0 to 255"},
+		{64, "64 bits hold 0 to 18446744073709551615"},
+	} {
+		if got := Holds(tt.n); got != tt.want {
+			t.Errorf("Holds(%d) = %q, want %q", tt.n, got, tt.want)
+		}
+	}
+}

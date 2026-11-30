@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/source"
 )
 
 func init() {
@@ -44,7 +46,11 @@ func (Hex) Decode(r io.Reader, l builtin.Layout, _ Options) (Image, error) {
 	line := 0
 	for sc.Scan() {
 		line++
-		text := strings.TrimSpace(stripComment(sc.Text()))
+		text := sc.Text()
+		if line == 1 { // a UTF-8 byte order mark, which Windows editors write
+			text = string(source.TrimBOM([]byte(text)))
+		}
+		text = strings.TrimSpace(stripComment(text))
 		switch {
 		case text == "":
 			continue
@@ -112,11 +118,11 @@ func parseHex(s string, width int) (uint64, error) {
 	v, err := strconv.ParseUint(t, 16, 64)
 	switch {
 	case t != "" && errors.Is(err, strconv.ErrRange):
-		return 0, fmt.Errorf("'%s' does not fit in a cell of %d bits", s, width)
+		return 0, fmt.Errorf("'%s' does not fit in a cell of %s", s, diag.Count(width, "bit"))
 	case err != nil:
 		return 0, fmt.Errorf("'%s' is not a hex value", s)
 	case !builtin.Fits(v, width):
-		return 0, fmt.Errorf("'%s' does not fit in a cell of %d bits", s, width)
+		return 0, fmt.Errorf("'%s' does not fit in a cell of %s", s, diag.Count(width, "bit"))
 	}
 	return v, nil
 }
@@ -160,10 +166,10 @@ func (Bin) Decode(r io.Reader, l builtin.Layout, opt Options) (Image, error) {
 		return nil, err
 	}
 	if int64(len(data)) == limit {
-		return nil, lineErr(0, "the file is larger than the memory, which holds %d cells of %d bytes", l.Depth, size)
+		return nil, lineErr(0, "the file is larger than the memory, which holds %s of %s", diag.Count(l.Depth, "cell"), diag.Count(size, "byte"))
 	}
 	if len(data)%size != 0 {
-		return nil, lineErr(0, "the file has %d bytes, which is not a whole number of %d-byte cells", len(data), size)
+		return nil, lineErr(0, "the file has %s, which is not a whole number of %d-byte cells", diag.Count(len(data), "byte"), size)
 	}
 	if len(data) == 0 {
 		return nil, nil
@@ -180,7 +186,7 @@ func (Bin) Decode(r io.Reader, l builtin.Layout, opt Options) (Image, error) {
 			}
 		}
 		if !builtin.Fits(v, l.Width) {
-			return nil, lineErr(0, "cell %d (byte %d) is 0x%x, which does not fit in a cell of %d bits", k, k*size, v, l.Width)
+			return nil, lineErr(0, "cell %d (byte %d) is 0x%x, which does not fit in a cell of %s", k, k*size, v, diag.Count(l.Width, "bit"))
 		}
 		cells[k] = v
 	}

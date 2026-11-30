@@ -367,7 +367,7 @@ func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *s
 			}
 		} else {
 			if pos >= len(params) {
-				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, plural(len(params), "generic argument"), len(args)).
+				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, diag.Count(len(params), "generic argument"), len(args)).
 					WithHelp("%s", genericsHelp(chip, params))
 				return nil, false
 			}
@@ -426,13 +426,6 @@ func hasParam(ps []param, name string) bool {
 		}
 	}
 	return false
-}
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // thousands writes n with commas: 100,000.

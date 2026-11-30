@@ -692,7 +692,7 @@ func (s *session) writeText() {
 		diag.WriteColor(s.stderr, d, s.colors(s.stderr))
 	}
 	if total > shown {
-		fmt.Fprintf(s.stderr, "mhdl %s: %d more errors not shown\n", s.cmd, total-shown)
+		fmt.Fprintf(s.stderr, "mhdl %s: %s not shown\n", s.cmd, diag.Count(total-shown, "more error"))
 	}
 }
 
@@ -912,14 +912,14 @@ func (s *session) simulate() int {
 	case sim.Settled:
 		msg = "settled the logic once (--cycles 0)"
 	case sim.FixedPoint:
-		msg = fmt.Sprintf("stopped at a fixed point after %d cycles (%s)", r.Cycles, took)
+		msg = fmt.Sprintf("stopped at a fixed point after %s (%s)", diag.Count(r.Cycles, "cycle"), took)
 	case sim.Until:
-		msg = fmt.Sprintf("stopped at %s after %d cycles (%s)", s.opts.until, r.Cycles, took)
+		msg = fmt.Sprintf("stopped at %s after %s (%s)", s.opts.until, diag.Count(r.Cycles, "cycle"), took)
 	case sim.CycleLimit:
 		msg = fmt.Sprintf("reached the cycle ceiling of %d (%s)", r.Cycles, took)
 		code = exitRuntime
 	case sim.TimedOut:
-		msg = fmt.Sprintf("timed out after %v (%d cycles)", s.opts.timeout, r.Cycles)
+		msg = fmt.Sprintf("timed out after %v (%s)", s.opts.timeout, diag.Count(r.Cycles, "cycle"))
 		code = exitRuntime
 	case sim.Faulted:
 		msg = sm.Fault().Error()
@@ -986,7 +986,7 @@ func setValue(sm *sim.Sim, kv string) error {
 		return err
 	} else if ok {
 		if !builtin.Fits(v, op.Width) {
-			return fmt.Errorf("%d does not fit in '%s', which has %d bits", v, name, op.Width)
+			return fmt.Errorf("%d does not fit in '%s', which has %s", v, name, diag.Count(op.Width, "bit"))
 		}
 		sm.Set(op, v)
 		return nil
@@ -1000,7 +1000,7 @@ func setValue(sm *sim.Sim, kv string) error {
 		return fmt.Errorf("'%s' cannot be set from outside the circuit", name)
 	}
 	if !builtin.Fits(v, m.Layout().Width) {
-		return fmt.Errorf("%d does not fit in a cell of %d bits", v, m.Layout().Width)
+		return fmt.Errorf("%d does not fit in a cell of %s", v, diag.Count(m.Layout().Width, "bit"))
 	}
 	lm.Poke(cell, v)
 	return nil
@@ -1060,7 +1060,7 @@ func (s *session) driven(sm *sim.Sim) ([]sim.Input, error) {
 		if last := points[len(points)-1].Key; s.opts.cycles == 0 && w.Last() > 0 {
 			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but --cycles 0 only settles the logic once", name, last, w.Last())
 		} else if s.opts.cycles > 0 && w.Last() >= s.opts.cycles {
-			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but the run stops at its ceiling of %d cycles (--cycles)", name, last, w.Last(), s.opts.cycles)
+			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but the run stops at its ceiling of %s (--cycles)", name, last, w.Last(), diag.Count(s.opts.cycles, "cycle"))
 		}
 		inputs = append(inputs, sim.Input{Op: op, Wave: w})
 	}

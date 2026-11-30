@@ -6,6 +6,7 @@ import (
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/builtin/state"
+	"github.com/ideras/mhdl/diag"
 )
 
 // Memories. A ROM is read-only to the circuit (it has no Tick), but the tool
@@ -68,7 +69,7 @@ func addressable(p builtin.Params) error {
 		return fmt.Errorf("the last cell's address does not fit in 64 bits")
 	}
 	if aw := p.Int("AW"); !builtin.Fits(last, aw) {
-		return fmt.Errorf("the last cell is at address 0x%x, which 'addr' (AW = %d bits) cannot reach", last, aw)
+		return fmt.Errorf("the last cell is at address 0x%x, which 'addr' (AW = %s) cannot reach", last, diag.Count(aw, "bit"))
 	}
 	return nil
 }

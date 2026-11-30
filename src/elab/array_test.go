@@ -15,6 +15,10 @@ func TestArrayErrors(t *testing.T) {
 	}{
 		{"index width", head + "y <- q[wide]; b <- q[0][0];" + tail,
 			"E020", "the index 'wide' has 4 bits, but 'q' has 8 elements: it needs 3", "as in 'wide[2..0]'", nil},
+		{"index of one bit", head + "y <- q[one]; b <- q[0][0];" + tail,
+			"E020", "the index 'one' has 1 bit, but 'q' has 8 elements: it needs 3", "8 elements take an index of 3 bits", nil},
+		{"index wider than one bit", "chip A { in a[8], ra[3]; out y[8]; impl { wire p[2][8]; p[0] <- a; p[1] <- a; y <- p[ra]; } }",
+			"E020", "the index 'ra' has 3 bits, but 'p' has 2 elements: it needs 1", "use 1 bit of it, as in 'ra[0]'", nil},
 		{"outside", head + "y <- q[8]; b <- q[0][0];" + tail,
 			"E021", "'q' has 8 elements, so q[8] is outside it", "its elements are q[0] to q[7]", nil},
 		{"a bit outside an element", head + "y <- q[0]; b <- q[1][8];" + tail,

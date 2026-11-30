@@ -109,7 +109,7 @@ func (s *Sim) applyNames(d *memDiags, st *elab.MemStmt, m builtin.Memory, named 
 		}
 		if cell >= l.Depth {
 			d.add("E054", e.ValAt, "'%s' would go to %s, past the end of %s (%s)", e.Name, cellText(l, cell), st.Target, l.Bounds()).
-				WithHelp("%s has %d cells", st.Target, l.Depth)
+				WithHelp("%s has %s", st.Target, diag.Count(l.Depth, "cell"))
 			return false
 		}
 		switch prev, twice := given[cell]; {
@@ -177,17 +177,17 @@ func (s *Sim) applyInit(d *memDiags, st *elab.MemStmt, m builtin.Memory, badName
 		switch prev, twice := given[cell]; {
 		case cell >= l.Depth:
 			d.add("E053", e.ValAt, "%s would go to %s, past the end of %s (%s)", value, cellText(l, cell), st.Target, l.Bounds()).
-				WithHelp("%s has %d cells", st.Target, l.Depth)
+				WithHelp("%s has %s", st.Target, diag.Count(l.Depth, "cell"))
 			return
 		case twice:
 			d.add("E053", e.At, "%s of %s is given twice, also by '%s'", cellText(l, cell), st.Target, prev.At.Text()).
 				WithHelp("give each cell one value")
 		case e.Width > 0 && e.Width != l.Width:
-			d.add("E020", e.ValAt, "'%s' has %d bits, but the cells of %s have %d", value, e.Width, st.Target, l.Width).
-				WithHelp("write it with %d bits, or as a number, %d", l.Width, e.Value)
+			d.add("E020", e.ValAt, "'%s' has %s, but the cells of %s have %d", value, diag.Count(e.Width, "bit"), st.Target, l.Width).
+				WithHelp("write it with %s, or as a number, %d", diag.Count(l.Width, "bit"), e.Value)
 		case !builtin.Fits(e.Value, l.Width):
-			d.add("E022", e.ValAt, "%s does not fit in the %d bits of a cell of %s", value, l.Width, st.Target).
-				WithHelp("%d bits hold 0 to %d", l.Width, builtin.Mask(l.Width))
+			d.add("E022", e.ValAt, "%s does not fit in the %s of a cell of %s", value, diag.Count(l.Width, "bit"), st.Target).
+				WithHelp("%s", diag.Holds(l.Width))
 		default:
 			lm.Poke(cell, e.Value)
 			if got := m.Peek(cell); got != e.Value {

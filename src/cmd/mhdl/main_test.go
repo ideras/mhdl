@@ -200,6 +200,30 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// A count of one is not printed as a plural — 1 cycle, 1 bit — and a
+// vector without a name is not reported as `vector "vector 1"`.
+func TestSingularCounts(t *testing.T) {
+	dir := t.TempDir()
+	n := write(t, dir, "n.hdl", "chip N { in x; out y; impl { Not n(x <- x, y -> y); } }\n")
+	if _, _, errOut := mhdl("run", n, "--set", "x=2"); !strings.Contains(errOut, "2 does not fit in 'x', which has 1 bit") {
+		t.Errorf("one bit:\n%s", errOut)
+	}
+	c := write(t, dir, "c.hdl", counter)
+	if _, _, errOut := mhdl("run", c, "--top", "Counter<4>", "--set", "en=0"); !strings.Contains(errOut, "stopped at a fixed point after 1 cycle (") {
+		t.Errorf("one cycle:\n%s", errOut)
+	}
+	run := write(t, dir, "run.json", `{ "kind": "run", "top": "N", "files": ["n.hdl"],
+		"expect": { "signals": { "y": 1 } } }`)
+	if _, out, _ := mhdl("test", "--spec", run, "--json"); !strings.Contains(out, "stopped after 1 cycle (") {
+		t.Errorf("run spec, one cycle:\n%s", out)
+	}
+	vec := write(t, dir, "vec.json", `{ "kind": "chip", "top": "N", "files": ["n.hdl"],
+		"vectors": [ { "set": { "x": 2 } } ] }`)
+	if _, _, errOut := mhdl("test", "--spec", vec); !strings.Contains(errOut, "vector 1: 2 does not fit in 'x', which has 1 bit") {
+		t.Errorf("unnamed vector:\n%s", errOut)
+	}
+}
+
 func TestTest(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "c.hdl", counter)

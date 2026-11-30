@@ -235,10 +235,10 @@ func (l *Lexer) sized(start int, widthText string) Token {
 		l.problem(t, "'%s' is %s bits wide, but a signal has 1 to 64 bits", text, widthText)
 	case p == overflow || (width < 64 && v>>width != 0):
 		t.Width = int(width)
-		d := l.problem(t, "'%s' does not fit in %d bits", text, width)
+		d := l.problem(t, "'%s' does not fit in %s", text, diag.Count(int(width), "bit"))
 		if p != overflow {
 			need := 64 - bits.LeadingZeros64(v)
-			d.WithHelp("%d bits hold 0 to %d; %s needs %d bits, as in %d'%s", width, uint64(1)<<width-1, rest[1:], need, need, rest)
+			d.WithHelp("%s; %s needs %d bits, as in %d'%s", diag.Holds(int(width)), rest[1:], need, need, rest)
 		}
 	default:
 		t.Width = int(width)

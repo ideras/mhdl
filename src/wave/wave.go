@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
 )
 
 // Time is a length of simulated time, in picoseconds.
@@ -184,7 +185,7 @@ func New(points []Point, period Time, width int) (Waveform, error) {
 				p.Key, c, keys[w[n-1].Cycle], w[n-1].Cycle)
 		}
 		if !builtin.Fits(p.Value, width) {
-			return nil, fmt.Errorf("at '%s': %d does not fit in %d bits", p.Key, p.Value, width)
+			return nil, fmt.Errorf("at '%s': %d does not fit in %s", p.Key, p.Value, diag.Count(width, "bit"))
 		}
 		keys[c] = p.Key
 		w = append(w, Change{Cycle: c, Value: p.Value})
