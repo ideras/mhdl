@@ -28,9 +28,7 @@ type Lexer struct {
 // New returns a lexer for f.
 func New(f *source.File) *Lexer {
 	l := &Lexer{file: f, src: f.Src}
-	if bytes.HasPrefix(l.src, []byte("\xEF\xBB\xBF")) { // UTF-8 byte order mark
-		l.off = 3
-	}
+	l.off = len(l.src) - len(source.TrimBOM(l.src)) // skips a byte order mark
 	return l
 }
 

@@ -106,6 +106,7 @@ type ctx struct {
 	auto     map[string]int
 	poisoned map[string]bool   // names a failed instance would have declared
 	maxIdx   map[string]uint64 // every name's largest bit index, after 'for' is expanded
+	idxWidth map[string]bound  // maxIdx+1 as the loops' bound, "N"; no text unless every reference agrees
 	insts    []*pendInst
 	assigns  []*pendAssign
 	probes   [][]rRef
@@ -230,7 +231,7 @@ func (c *ctx) errorf(code string, span source.Span, format string, args ...any) 
 
 func elaborate(d *Design, t *chipType) {
 	c := &ctx{d: d, t: t, ctNames: map[string]string{}, labels: map[string]source.Span{},
-		auto: map[string]int{}, poisoned: map[string]bool{}, maxIdx: map[string]uint64{},
+		auto: map[string]int{}, poisoned: map[string]bool{}, maxIdx: map[string]uint64{}, idxWidth: map[string]bound{},
 		hiddenN: map[string]int{}, bares: map[source.Span]bareInt{}}
 	sc := &scope{vals: map[string]uint64{}, kinds: map[string]string{}}
 	for name, v := range t.params {
@@ -416,6 +417,7 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 			}
 			for i := from; i <= to; i++ {
 				inner := sc.child()
+				inner.loop = s
 				if !c.defineCT(inner, s.Var, i, "loop variable") {
 					break
 				}
@@ -485,10 +487,70 @@ func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
 		lo, ok2 := c.eval(r.Lo, sc)
 		rr.hi, rr.lo, rr.bad = hi, lo, rr.bad || !ok1 || !ok2
 	}
-	if rr.index && rr.hi > c.maxIdx[rr.name] {
-		c.maxIdx[rr.name] = rr.hi // the widest bit the name needs, for E032's help
+	if rr.index {
+		// The widest bit the name needs, for E032's help: a number, and the
+		// same width written with the bound of the loops that index it.
+		c.maxIdx[rr.name] = max(c.maxIdx[rr.name], rr.hi)
+		var b bound
+		if !rr.slice && r.Elem == nil {
+			b = loopWidth(r.Hi, sc)
+		}
+		if prev, seen := c.idxWidth[rr.name]; seen && prev != b {
+			b = bound{}
+		}
+		c.idxWidth[rr.name] = b
 	}
 	return rr
+}
+
+// bound is the width a bus needs, written with a loop's bound: "N", 4.
+type bound struct {
+	text  string
+	width uint64
+}
+
+// loopWidth writes the width a bus needs when hi, a bit index, is the
+// variable of a 'for': the loop's bound plus one, N for 'for i = 0 .. N-1'.
+// It has no text unless the bound names only parameters and consts of the
+// chip, so that a declaration at the chip's level can name them too, nor for
+// a bound that is a number: the help then writes the number.
+func loopWidth(hi ast.Expr, sc *scope) bound {
+	id, ok := hi.(*ast.Ident)
+	if !ok {
+		return bound{}
+	}
+	ls := sc.owner(id.Name)
+	if ls == nil || ls.loop == nil || ls.loop.Var.Name != id.Name {
+		return bound{}
+	}
+	names := ast.Names(ls.loop.To)
+	if len(names) == 0 {
+		return bound{}
+	}
+	for _, n := range names {
+		at := ls.parent.owner(n.Name)
+		if at == nil || at.parent != nil || (at.kinds[n.Name] != "parameter" && at.kinds[n.Name] != "const") {
+			return bound{}
+		}
+	}
+	to, err := ast.Eval(ls.loop.To, ls.parent.fn())
+	if err != nil {
+		return bound{}
+	}
+	return bound{plusOne(ls.loop.To), to + 1}
+}
+
+// plusOne writes e + 1 as a person would: N for N-1, N+1 for N.
+func plusOne(e ast.Expr) string {
+	if b, ok := e.(*ast.Binary); ok {
+		if one, ok := b.Y.(*ast.IntLit); ok && one.Value == 1 && b.Op == ast.Sub {
+			return b.X.Span().Text()
+		}
+		if b.Op.Precedence() < ast.Add.Precedence() {
+			return "(" + e.Span().Text() + ")+1"
+		}
+	}
+	return e.Span().Text() + "+1"
 }
 
 func (c *ctx) value(v ast.Value, sc *scope) rValue {
@@ -1356,13 +1418,16 @@ func (c *ctx) noOwnWidth(v rValue, whole string, gap int) {
 		d.WithHelp("%d needs %s, but the other parts leave room for %d", v.value, diag.Count(bitsFor(v.value), "bit"), gap)
 		return
 	}
+	// With no gap, the example has 4 bits for a fill and 8 for a value,
+	// or the bits the value needs.
+	example := max(8, bitsFor(v.value))
 	switch v.kind {
 	case vComp:
 		name := compName(v.text)
 		if gap > 0 {
 			d.WithHelp("give it a width, such as ${%s:%d}", name, gap)
 		} else {
-			d.WithHelp("give it a width of its own, such as ${%s:8}", name)
+			d.WithHelp("give it a width of its own, such as ${%s:%d}", name, example)
 		}
 	case vFill:
 		if gap > 0 {
@@ -1372,13 +1437,14 @@ func (c *ctx) noOwnWidth(v rValue, whole string, gap int) {
 			}
 			d.WithHelp("use a sized literal, such as %d'h%X", gap, ones)
 		} else {
-			d.WithHelp("use a sized literal with the width this part needs")
+			d.WithHelp("use a sized literal with the width this part needs, such as 4'h%s for 4 bits",
+				map[uint64]string{0: "0", 1: "F"}[v.value])
 		}
 	case vUnsized:
 		if gap > 0 {
 			d.WithHelp("use a sized literal, such as %d'd%d", gap, v.value)
 		} else {
-			d.WithHelp("use a sized literal with the width this part needs")
+			d.WithHelp("use a sized literal with the width this part needs, such as %d'd%d for %d bits", example, v.value, example)
 		}
 	}
 }
@@ -1481,8 +1547,13 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 			d.WithHelp("declare the array first, as in 'wire %s[N][%d];', to drive its elements", r.name, w)
 		case r.index || r.indexed():
 			// The name's largest bit index over every reference, after 'for' is
-			// expanded, not just the one being reported.
-			d.WithHelp("declare it first, as in 'wire %s[%d];', to drive it bit by bit", r.name, c.maxIdx[r.name]+1)
+			// expanded, not just the one being reported; written with the
+			// loops' bound when they all agree.
+			width := fmt.Sprint(c.maxIdx[r.name] + 1)
+			if b := c.idxWidth[r.name]; b.text != "" && b.width == c.maxIdx[r.name]+1 {
+				width = b.text // every bit up to the bound is referenced
+			}
+			d.WithHelp("declare it first, as in 'wire %s[%s];', to drive it bit by bit", r.name, width)
 		default:
 			if near := Suggest(r.name, c.signalNames()); near != "" {
 				d.WithHelp("did you mean '%s'?", near)

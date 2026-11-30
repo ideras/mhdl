@@ -113,6 +113,10 @@ func TestValueSyntaxErrors(t *testing.T) {
 			"add parentheses: (a & b) | (c & d), or a & (b | (c & d))"},
 		{"chip A { impl { y <- a | b & c ¦^ d; } }", "'&' and '^' need parentheses here",
 			"add parentheses: (b & c) ^ d, or b & (c ^ d)"},
+		{"chip A { impl { y <- a == b + c ¦| d; } }", "'==' and '|' need parentheses here",
+			"add parentheses: (a == b + c) | d, or a == ((b + c) | d)"},
+		{"chip A { impl { y <- a | b + c ¦== d; } }", "'|' and '==' need parentheses here",
+			"add parentheses: (a | (b + c)) == d, or a | (b + c == d)"},
 		{"chip A { impl { y <- a + b ¦& c; } }", "'+' and '&' need parentheses here", "(a + b) & c"},
 		{"chip A { impl { y <- a & b ¦+ c; } }", "'&' and '+' need parentheses here", "(a & b) + c, or a & (b + c)"},
 		// Compile-time operators that signals do not have.
@@ -190,6 +194,8 @@ func TestMixedOperatorFormsParse(t *testing.T) {
 		"y <- (a & b) | (c & d);", "y <- a & (b | (c & d));",
 		"y <- (b & c) ^ d;", "y <- b & (c ^ d);",
 		"y <- (a & b) == c;", "y <- a & (b == c);",
+		"y <- (a == b + c) | d;", "y <- a == ((b + c) | d);",
+		"y <- (a | (b + c)) == d;", "y <- a | (b + c == d);",
 	} {
 		if _, diags := parse(t, "chip A { in a, b, c, d; out y; impl { "+src+" } }"); len(diags) != 0 {
 			t.Errorf("%s: %v, want no diagnostics", src, diags)

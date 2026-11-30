@@ -487,6 +487,7 @@ type scope struct {
 	parent *scope
 	vals   map[string]uint64
 	kinds  map[string]string
+	loop   *ast.ForStmt // the 'for' whose variable this scope defines, if any
 }
 
 func (s *scope) child() *scope {
@@ -511,6 +512,16 @@ func (s *scope) lookup(name string) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// owner returns the scope that defines name, nil when none does.
+func (s *scope) owner(name string) *scope {
+	for ; s != nil; s = s.parent {
+		if _, ok := s.vals[name]; ok {
+			return s
+		}
+	}
+	return nil
 }
 
 func (s *scope) kind(name string) (string, bool) {

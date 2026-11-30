@@ -14,8 +14,9 @@ import (
 // Out-File write at the start of a file.
 var bom = []byte("\xEF\xBB\xBF")
 
-// TrimBOM returns src without a leading UTF-8 byte order mark. The lexer
-// already skips one in .hdl files; the reader of every other input does too.
+// TrimBOM returns src without a leading UTF-8 byte order mark. The lexer, the
+// .hex reader and spec.Load use it, so every text file the tool reads may
+// start with one.
 func TrimBOM(src []byte) []byte { return bytes.TrimPrefix(src, bom) }
 
 // File is one source file. Offsets into it are byte offsets.

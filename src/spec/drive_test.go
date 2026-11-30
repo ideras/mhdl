@@ -74,6 +74,8 @@ func TestDrive(t *testing.T) {
 		{`{ "kind": "run", "drive": { "en": 1 } }`, "give an object of times and values"},
 		{`{ "kind": "run", "expect": { "signals": { "clk": 1 } } }`, "\"final state\" expects 'clk', the clock, which has no value during a cycle"},
 		{`{ "kind": "chip", "vectors": [ { "set": { "clk": 1 } } ] }`, "vector 1 sets 'clk', the clock of Counter: \"tick\" advances it"},
+		{`{ "kind": "chip", "vectors": [ { "expect": { "nope": 1 } } ] }`, "vector 1 expects 'nope', which Counter does not have"},
+		{`{ "kind": "chip", "vectors": [ { "name": "start", "expect": { "nope": 1 } } ] }`, "vector \"start\" expects 'nope', which Counter does not have"},
 	} {
 		_, err := runSpec(t, tt.json, "Counter")
 		if err == nil || !strings.Contains(err.Error(), tt.want) {

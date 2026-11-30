@@ -342,7 +342,7 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			return nil, &RuntimeError{err.Error()}
 		}
 		opt.sample()
-		c, err := compareSignals(s, name, v.Expect)
+		c, err := compareSignals(s, name, label, v.Expect)
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +378,7 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	}
 	c := Case{Name: "final state", OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 	if f.Expect != nil {
-		sc, err := compareSignals(s, c.Name, f.Expect.Signals)
+		sc, err := compareSignals(s, c.Name, fmt.Sprintf("%q", c.Name), f.Expect.Signals)
 		if err != nil {
 			return nil, err
 		}
@@ -472,20 +472,22 @@ func merge(c *Case, other Case) {
 	c.OK = c.OK && other.OK
 }
 
-func compareSignals(s *sim.Sim, name string, expect map[string]Value) (Case, error) {
+// compareSignals checks the signals of the case name. label names the case
+// in a message: vector "reset", vector 1, "final state".
+func compareSignals(s *sim.Sim, name, label string, expect map[string]Value) (Case, error) {
 	c := Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 	nl := s.Netlist()
 	for _, k := range sortedKeys(expect) {
 		op, ok := nl.Lookup(k)
 		if !ok {
-			return c, specErr("%q expects '%s', which %s does not have", name, k, nl.Top)
+			return c, specErr("%s expects '%s', which %s does not have", label, k, nl.Top)
 		}
 		if s.IsClock(sim.Watch{Op: op}) {
-			return c, specErr("%q expects '%s', the clock, which has no value during a cycle", name, k)
+			return c, specErr("%s expects '%s', the clock, which has no value during a cycle", label, k)
 		}
 		want := expect[k].V
 		if !builtin.Fits(want, op.Width) {
-			return c, specErr("%q: %d does not fit in '%s', which has %s", name, want, k, diag.Count(op.Width, "bit"))
+			return c, specErr("%s: %d does not fit in '%s', which has %s", label, want, k, diag.Count(op.Width, "bit"))
 		}
 		got := s.Get(op)
 		c.Expected[k], c.Actual[k] = sim.Format(want, op.Width), sim.Format(got, op.Width)
