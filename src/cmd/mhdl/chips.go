@@ -300,9 +300,9 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 	if m, ok := comp.(builtin.Memory); ok {
 		l := m.Layout()
 		c.Memory = &memoryInfo{Cell: l.Cell, Depth: l.Depth, Width: l.Width, Base: l.Base, Stride: max(l.Stride, 1)}
-		text := fmt.Sprintf("Memory %s[%d] of %s", l.Cell, l.Depth, bits(l.Width))
+		text := fmt.Sprintf("Memory %s[%d] of %s", l.Cell, l.Depth, diag.Count(l.Width, "bit"))
 		if l.Depth == 1 {
-			text = "Memory: one cell of " + bits(l.Width)
+			text = "Memory: one cell of " + diag.Count(l.Width, "bit")
 		}
 		if len(spec.Params) > 0 {
 			text += " with the defaults"
@@ -320,13 +320,6 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 		parts = append(parts, "combinational")
 	}
 	c.is = strings.Join(parts, "; ")
-}
-
-func bits(n int) string {
-	if n == 1 {
-		return "1 bit"
-	}
-	return fmt.Sprintf("%d bits", n)
 }
 
 // mhdlInfo describes a chip written in Mini-HDL, with the doc comments of

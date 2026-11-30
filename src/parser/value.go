@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"fmt"
+
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/lexer"
 	"github.com/ideras/mhdl/source"
@@ -60,17 +62,39 @@ func (p *parser) notOnSignals() {
 // checkMix reports &, | and ^ meeting each other, a comparison or arithmetic
 // without parentheses: C reads a & b == c as a & (b == c), a classic trap.
 func (p *parser) checkMix(e *ast.Operation) {
-	text := func(v ast.Value) string { return v.Span().Text() }
-	if x, ok := e.X.(*ast.Operation); ok && x.Op != e.Op && (e.Op.Bitwise() || x.Op.Bitwise()) {
+	if x, ok := e.X.(*ast.Operation); ok && mixes(x.Op, e.Op) {
 		p.fail(p.errAt(e.OpAt, "'%s' and '%s' need parentheses here", x.Op, e.Op).
-			WithHelp("add parentheses: (%s) %s %s, or %s %s (%s %s %s)",
-				text(x), e.Op, text(e.Y), text(x.X), x.Op, text(x.Y), e.Op, text(e.Y)))
+			WithHelp("add parentheses: %s %s %s, or %s %s (%s %s %s)",
+				mixText(x, e.Op), e.Op, mixText(e.Y, e.Op),
+				mixText(x.X, x.Op), x.Op, mixText(x.Y, e.Op), e.Op, mixText(e.Y, e.Op)))
 	}
-	if y, ok := e.Y.(*ast.Operation); ok && y.Op != e.Op && (e.Op.Bitwise() || y.Op.Bitwise()) {
+	if y, ok := e.Y.(*ast.Operation); ok && mixes(e.Op, y.Op) {
 		p.fail(p.errAt(y.OpAt, "'%s' and '%s' need parentheses here", e.Op, y.Op).
 			WithHelp("add parentheses: (%s %s %s) %s %s, or %s %s (%s)",
-				text(e.X), e.Op, text(y.X), y.Op, text(y.Y), text(e.X), e.Op, text(y)))
+				mixText(e.X, e.Op), e.Op, mixText(y.X, e.Op), y.Op, mixText(y.Y, y.Op),
+				mixText(e.X, e.Op), e.Op, opText(y)))
 	}
+}
+
+// mixes reports whether operators a and b need parentheses to meet: they
+// differ, and one of them is &, | or ^.
+func mixes(a, b ast.SigOp) bool { return a != b && (a.Bitwise() || b.Bitwise()) }
+
+// mixText writes v as E001's help suggests it: an operand that is itself an
+// operation whose operator mixes with op goes in parentheses too,
+// recursively, so what the help suggests raises no E001.
+func mixText(v ast.Value, op ast.SigOp) string {
+	x, ok := v.(*ast.Operation)
+	if !ok || !mixes(x.Op, op) {
+		return v.Span().Text()
+	}
+	return "(" + opText(x) + ")"
+}
+
+// opText writes the operation x as its operator joins its operands, each one
+// parenthesized by mixText when it mixes with x's operator.
+func opText(x *ast.Operation) string {
+	return fmt.Sprintf("%s %s %s", mixText(x.X, x.Op), x.Op, mixText(x.Y, x.Op))
 }
 
 func (p *parser) unaryValue() ast.Value {

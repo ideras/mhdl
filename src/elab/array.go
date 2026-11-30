@@ -6,6 +6,7 @@ import (
 
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/lib/core"
 	"github.com/ideras/mhdl/source"
 )
@@ -276,10 +277,10 @@ func (r rRef) indexed() bool { return r.elem != nil || r.pick != nil }
 // the reference goes on into the element (a bit, a slice or a run-time bit,
 // in rest). It reports a reference that names no element.
 func (c *ctx) split(s *signal, r rRef) (el *rIndex, rest rRef, ok bool) {
-	what := "an array of " + plural(s.count, "element")
+	what := "an array of " + diag.Count(s.count, "element")
 	example := s.name + "[0]"
 	if s.kind == sigReg {
-		what = "a register array of " + plural(s.count, "cell")
+		what = "a register array of " + diag.Count(s.count, "cell")
 	}
 	if r.elem != nil {
 		rest = r
@@ -313,7 +314,7 @@ func (c *ctx) readIndexed(s *signal, r rRef) (operand, bool) {
 	if s.count == 0 {
 		if r.elem != nil {
 			c.errorf("E021", r.span, "'%s' is not an array, so '%s' takes one index", s.name, r.text).
-				WithHelp("'%s' is a bus of %s: %s[0] is one bit and %s[%d..0] a slice", s.name, plural(s.width, "bit"), s.name, s.name, s.width-1)
+				WithHelp("'%s' is a bus of %s: %s[0] is one bit and %s[%d..0] a slice", s.name, diag.Count(s.width, "bit"), s.name, s.name, s.width-1)
 			return fail()
 		}
 		return c.pickBit(operand{sig: s, width: s.width}, s.name, r)
@@ -413,11 +414,15 @@ func (c *ctx) indexOperand(v rValue, name string, n int, noun string) (operand, 
 		return operand{}, false
 	}
 	if w := c.widthOf(v); w > 0 && w != need {
-		d := c.errorf("E020", v.span, "the index '%s' has %d bits, but '%s' has %d %s: it needs %d", v.text, w, name, n, noun, need)
+		d := c.errorf("E020", v.span, "the index '%s' has %s, but '%s' has %d %s: it needs %d", v.text, diag.Count(w, "bit"), name, n, noun, need)
 		if v.kind == vRef && !v.ref.index && !v.ref.indexed() && w > need {
-			d.WithHelp("use %d bits of it, as in '%s[%d..0]'", need, v.text, need-1)
+			as := fmt.Sprintf("%s[%d..0]", v.text, need-1)
+			if need == 1 {
+				as = v.text + "[0]"
+			}
+			d.WithHelp("use %s of it, as in '%s'", diag.Count(need, "bit"), as)
 		} else {
-			d.WithHelp("%d %s take an index of %d bits", n, noun, need)
+			d.WithHelp("%d %s take an index of %s", n, noun, diag.Count(need, "bit"))
 		}
 		c.markUsed(v)
 		return operand{}, false
@@ -487,7 +492,7 @@ func (c *ctx) targetIndexed(s *signal, r rRef, w int, where, desc string, at sou
 		return fail()
 	case s.count == 0:
 		c.errorf("E021", r.span, "'%s' is not an array, so '%s' takes one index", s.name, r.text).
-			WithHelp("'%s' is a bus of %s: %s[0] is one bit and %s[%d..0] a slice", s.name, plural(s.width, "bit"), s.name, s.name, s.width-1)
+			WithHelp("'%s' is a bus of %s: %s[0] is one bit and %s[%d..0] a slice", s.name, diag.Count(s.width, "bit"), s.name, s.name, s.width-1)
 		return fail()
 	case s.kind == sigReg:
 		s.bad = true
@@ -504,7 +509,7 @@ func (c *ctx) targetIndexed(s *signal, r rRef, w int, where, desc string, at sou
 		return fail()
 	}
 	if el.at >= uint64(s.count) {
-		c.errorf("E021", el.span, "'%s' has %d elements, so %s[%d] is outside it", s.name, s.count, s.name, el.at).
+		c.errorf("E021", el.span, "'%s' has %s, so %s[%d] is outside it", s.name, diag.Count(s.count, "element"), s.name, el.at).
 			WithHelp("its elements are %s[0] to %s[%d]", s.name, s.name, s.count-1)
 		return fail()
 	}
@@ -567,7 +572,7 @@ func (c *ctx) buildArrayWrite(pa *pendAssign, s *signal) {
 	var addr operand
 	if el.pick == nil {
 		if el.at >= uint64(s.count) {
-			c.errorf("E021", el.span, "'%s' has %d cells, so %s[%d] is outside it", s.name, s.count, s.name, el.at).
+			c.errorf("E021", el.span, "'%s' has %s, so %s[%d] is outside it", s.name, diag.Count(s.count, "cell"), s.name, el.at).
 				WithHelp("its cells are %s[0] to %s[%d]", s.name, s.name, s.count-1)
 			fail()
 			return

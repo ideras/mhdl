@@ -10,6 +10,7 @@ import (
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/builtin/state"
+	"github.com/ideras/mhdl/diag"
 )
 
 // Library holds every chip of the core library.
@@ -246,7 +247,7 @@ var (
 		Pins:    []builtin.Pin{builtin.Clock("clk"), builtin.InEdge("d", "N"), builtin.InEdge("we", "1"), builtin.Out("q", "N")},
 		Validate: func(p builtin.Params) error {
 			if !builtin.Fits(p.U64("INIT"), p.Int("N")) {
-				return fmt.Errorf("'INIT' (0x%x) does not fit in %d bits", p.U64("INIT"), p.Int("N"))
+				return fmt.Errorf("'INIT' (0x%x) does not fit in %s", p.U64("INIT"), diag.Count(p.Int("N"), "bit"))
 			}
 			return nil
 		},

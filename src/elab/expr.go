@@ -7,6 +7,7 @@ import (
 
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/lib/core"
 	"github.com/ideras/mhdl/source"
 )
@@ -341,12 +342,12 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 			case lb.any:
 				anyArm = ai
 			case lb.width > 0 && lb.width != s:
-				c.errorf("E020", lb.span, "label '%s' has %d bits, but the selector '%s' has %d", lb.text, lb.width, selector.text, s).
-					WithHelp("write the label with %d bits, or as a number, %d", s, lb.value)
+				c.errorf("E020", lb.span, "label '%s' has %s, but the selector '%s' has %d", lb.text, diag.Count(lb.width, "bit"), selector.text, s).
+					WithHelp("write the label with %s, or as a number, %d", diag.Count(s, "bit"), lb.value)
 				good = false
 			case !builtin.Fits(lb.value, s):
-				c.errorf("E022", lb.span, "label '%s' does not fit in the %d bits of '%s'", lb.text, s, selector.text).
-					WithHelp("%d bits hold 0 to %d", s, builtin.Mask(s))
+				c.errorf("E022", lb.span, "label '%s' does not fit in the %s of '%s'", lb.text, diag.Count(s, "bit"), selector.text).
+					WithHelp("%s", diag.Holds(s))
 				good = false
 			case dup:
 				d := c.errorf("E035", lb.span, "label %s is given twice", lb.text)
@@ -449,7 +450,7 @@ func (c *ctx) selectorOperand(v rValue) (operand, bool) {
 	case vRef:
 		return c.read(v.ref)
 	case vCat:
-		return c.catValue(v)
+		return c.catValue(v, 0)
 	case vConst:
 		return operand{width: v.width, value: v.value}, true
 	case vComp:

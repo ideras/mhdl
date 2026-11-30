@@ -54,6 +54,10 @@ func TestHexDecode(t *testing.T) {
 		{"values are always hex", builtin.Layout{Width: 12, Depth: 4, Stride: 1}, "10\n0b1\n",
 			memfile.Image{{0, []uint64{0x10, 0x0B1}}}},
 		{"an empty file loads nothing", rom7, "// nothing\n", nil},
+		{"a byte order mark, as Windows editors write", rom7, "\xEF\xBB\xBF3F\n06\n",
+			memfile.Image{{0, []uint64{0x3F, 0x06}}}},
+		{"a byte order mark before a comment", rom7, "\xEF\xBB\xBF// rom\n3F\n",
+			memfile.Image{{0, []uint64{0x3F}}}},
 	}
 	for _, tt := range tests {
 		got, err := decode(t, memfile.Hex{}, tt.l, tt.src)

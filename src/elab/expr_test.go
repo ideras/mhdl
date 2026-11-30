@@ -29,7 +29,7 @@ func TestExprErrors(t *testing.T) {
 		{"unsized does not fit", chip("y <- a + 'd300; z <- c;"),
 			"E022", "''d300' is 300, which does not fit in 8 bits", "300 needs 9 bits", nil},
 		{"unsized in a concatenation", chip("y <- {'d1, b}; z <- c;"),
-			"E020", "''d1' has no width of its own, so it cannot be part of '{'d1, b}'", "8'd1", nil},
+			"E020", "''d1' has no width of its own, so it cannot be part of '{'d1, b}'", "4'd1", nil},
 		{"select not covered", chip("y <- select s { 0: a, 1: a }; z <- c;"),
 			"E024", "select on 's' does not cover 2 and 3", "add a '_:' arm", nil},
 		{"select not covered, many", "chip A { in s[8]; out y; impl { y <- select s { 3: '1 }; } }",

@@ -65,7 +65,7 @@ func TestDrive(t *testing.T) {
 			"drive 'en': '15ns' is inside cycle 1, which runs from 10 ns to 20 ns: a change happens at the start of a cycle, so write 10ns or 20ns"},
 		{`{ "kind": "run", "drive": { "en": { "2": 1, "1": 0 } } }`, "'1' (cycle 1) comes after '2' (cycle 2)"},
 		{`{ "kind": "run", "drive": { "en": { "1": 1, "10ns": 0 } } }`, "'1' and '10ns' are both cycle 1"},
-		{`{ "kind": "run", "drive": { "en": { "0": 2 } } }`, "at '0': 2 does not fit in 1 bits"},
+		{`{ "kind": "run", "drive": { "en": { "0": 2 } } }`, "at '0': 2 does not fit in 1 bit"},
 		{`{ "kind": "run", "maxCycles": 5, "drive": { "en": { "0": 1, "50ns": 0 } } }`,
 			"drive 'en': '50ns' is cycle 5, but the run stops at its ceiling of 5 cycles (\"maxCycles\")"},
 		{`{ "kind": "run", "drive": { "clk": { "0": 1 } } }`, "drive 'clk': 'clk' is the clock of Counter; the tool drives it"},
@@ -73,7 +73,9 @@ func TestDrive(t *testing.T) {
 		{`{ "kind": "run", "drive": { "en": {} } }`, "drive 'en' has no changes"},
 		{`{ "kind": "run", "drive": { "en": 1 } }`, "give an object of times and values"},
 		{`{ "kind": "run", "expect": { "signals": { "clk": 1 } } }`, "\"final state\" expects 'clk', the clock, which has no value during a cycle"},
-		{`{ "kind": "chip", "vectors": [ { "set": { "clk": 1 } } ] }`, "vector \"vector 1\" sets 'clk', the clock of Counter: \"tick\" advances it"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "clk": 1 } } ] }`, "vector 1 sets 'clk', the clock of Counter: \"tick\" advances it"},
+		{`{ "kind": "chip", "vectors": [ { "expect": { "nope": 1 } } ] }`, "vector 1 expects 'nope', which Counter does not have"},
+		{`{ "kind": "chip", "vectors": [ { "name": "start", "expect": { "nope": 1 } } ] }`, "vector \"start\" expects 'nope', which Counter does not have"},
 	} {
 		_, err := runSpec(t, tt.json, "Counter")
 		if err == nil || !strings.Contains(err.Error(), tt.want) {

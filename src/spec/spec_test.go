@@ -146,3 +146,19 @@ func TestValues(t *testing.T) {
 		}
 	}
 }
+
+// A UTF-8 byte order mark, as Windows editors and PowerShell write it, does
+// not stop a spec from loading: the lexer already skips one in .hdl files.
+func TestBOM(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "not.hdl"), "chip Not { in x; out y; impl { Nand(a <- x, b <- x, y -> y); } }\n")
+	p := write(t, filepath.Join(dir, "bom.json"),
+		"\xEF\xBB\xBF{ \"kind\": \"chip\", \"top\": \"Not\", \"files\": [\"not.hdl\"], \"vectors\": [ { \"set\": { \"x\": 0 }, \"expect\": { \"y\": 1 } } ] }\n")
+	f, err := Load(p, nil, stdlib.Dir{})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if f.Kind != "chip" || f.Top != "Not" || len(f.Vectors) != 1 {
+		t.Errorf("loaded %+v", f)
+	}
+}

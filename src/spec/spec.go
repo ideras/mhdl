@@ -20,6 +20,7 @@ import (
 	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
+	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/stdlib"
 	"github.com/ideras/mhdl/wave"
 )
@@ -119,7 +120,7 @@ func Load(path string, includes []string, std stdlib.Dir) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := json.NewDecoder(bytes.NewReader(source.TrimBOM(data)))
 	dec.DisallowUnknownFields()
 	f := &File{Dir: filepath.Dir(path), Includes: includes, Std: std}
 	if err := dec.Decode(f); err != nil {
@@ -317,20 +318,22 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	clock, hasClock := nl.ClockName()
 	for vi, v := range f.Vectors {
 		name := v.Name
+		label := fmt.Sprintf("vector %q", name)
 		if name == "" {
 			name = fmt.Sprintf("vector %d", vi+1)
+			label = name // unnamed: not `vector "vector 1"`, which says it twice
 		}
 		for _, k := range sortedKeys(v.Set) {
 			i, ok := inputs[strings.TrimPrefix(k, "top.")]
 			if hasClock && strings.TrimPrefix(k, "top.") == clock {
-				return nil, specErr("vector %q sets '%s', the clock of %s: \"tick\" advances it", name, k, nl.Top)
+				return nil, specErr("%s sets '%s', the clock of %s: \"tick\" advances it", label, k, nl.Top)
 			}
 			if !ok {
-				return nil, specErr("vector %q sets '%s', which is not an input of %s", name, k, nl.Top)
+				return nil, specErr("%s sets '%s', which is not an input of %s", label, k, nl.Top)
 			}
 			w := nl.Signals[i].Width
 			if !builtin.Fits(v.Set[k].V, w) {
-				return nil, specErr("vector %q: %d does not fit in '%s', which has %d bits", name, v.Set[k].V, k, w)
+				return nil, specErr("%s: %d does not fit in '%s', which has %s", label, v.Set[k].V, k, diag.Count(w, "bit"))
 			}
 			s.Set(elab.Operand{Sig: i, Width: w}, v.Set[k].V)
 		}
@@ -339,7 +342,7 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			return nil, &RuntimeError{err.Error()}
 		}
 		opt.sample()
-		c, err := compareSignals(s, name, v.Expect)
+		c, err := compareSignals(s, name, label, v.Expect)
 		if err != nil {
 			return nil, err
 		}
@@ -375,7 +378,7 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	}
 	c := Case{Name: "final state", OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 	if f.Expect != nil {
-		sc, err := compareSignals(s, c.Name, f.Expect.Signals)
+		sc, err := compareSignals(s, c.Name, fmt.Sprintf("%q", c.Name), f.Expect.Signals)
 		if err != nil {
 			return nil, err
 		}
@@ -390,9 +393,9 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	}
 	if r.Stop == sim.CycleLimit && !f.AllowCycleLimit {
 		c.OK = false
-		c.Message = fmt.Sprintf("the run did not stop within %d cycles", max)
+		c.Message = fmt.Sprintf("the run did not stop within %s", diag.Count(max, "cycle"))
 	} else {
-		c.Message = fmt.Sprintf("stopped after %d cycles (%s)", r.Cycles, f.Period().Of(r.Cycles).Text())
+		c.Message = fmt.Sprintf("stopped after %s (%s)", diag.Count(r.Cycles, "cycle"), f.Period().Of(r.Cycles).Text())
 	}
 	return []Case{c}, nil
 }
@@ -428,8 +431,8 @@ func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
 			return nil, specErr("drive '%s': %v", name, err)
 		}
 		if w.Last() >= max {
-			return nil, specErr("drive '%s': '%s' is cycle %d, but the run stops at its ceiling of %d cycles (\"maxCycles\")",
-				name, points[len(points)-1].Key, w.Last(), max)
+			return nil, specErr("drive '%s': '%s' is cycle %d, but the run stops at its ceiling of %s (\"maxCycles\")",
+				name, points[len(points)-1].Key, w.Last(), diag.Count(max, "cycle"))
 		}
 		out = append(out, sim.Input{Op: elab.Operand{Sig: i, Width: nl.Signals[i].Width}, Wave: w})
 	}
@@ -469,20 +472,22 @@ func merge(c *Case, other Case) {
 	c.OK = c.OK && other.OK
 }
 
-func compareSignals(s *sim.Sim, name string, expect map[string]Value) (Case, error) {
+// compareSignals checks the signals of the case name. label names the case
+// in a message: vector "reset", vector 1, "final state".
+func compareSignals(s *sim.Sim, name, label string, expect map[string]Value) (Case, error) {
 	c := Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 	nl := s.Netlist()
 	for _, k := range sortedKeys(expect) {
 		op, ok := nl.Lookup(k)
 		if !ok {
-			return c, specErr("%q expects '%s', which %s does not have", name, k, nl.Top)
+			return c, specErr("%s expects '%s', which %s does not have", label, k, nl.Top)
 		}
 		if s.IsClock(sim.Watch{Op: op}) {
-			return c, specErr("%q expects '%s', the clock, which has no value during a cycle", name, k)
+			return c, specErr("%s expects '%s', the clock, which has no value during a cycle", label, k)
 		}
 		want := expect[k].V
 		if !builtin.Fits(want, op.Width) {
-			return c, specErr("%q: %d does not fit in '%s', which has %d bits", name, want, k, op.Width)
+			return c, specErr("%s: %d does not fit in '%s', which has %s", label, want, k, diag.Count(op.Width, "bit"))
 		}
 		got := s.Get(op)
 		c.Expected[k], c.Actual[k] = sim.Format(want, op.Width), sim.Format(got, op.Width)
@@ -567,7 +572,7 @@ func compareMemory(s *sim.Sim, path string, raw json.RawMessage) (Case, error) {
 		}
 		want := cells[key].V
 		if !builtin.Fits(want, l.Width) {
-			return c, specErr("'%s': %d does not fit in a cell of %d bits", path, want, l.Width)
+			return c, specErr("'%s': %d does not fit in a cell of %s", path, want, diag.Count(l.Width, "bit"))
 		}
 		name := path
 		if l.Depth > 1 {
@@ -603,7 +608,7 @@ func initState(f *File, s *sim.Sim) error {
 				return specErr("init '%s': %v", path, err)
 			}
 			if !builtin.Fits(cells[key].V, l.Width) {
-				return specErr("init '%s': %d does not fit in a cell of %d bits", path, cells[key].V, l.Width)
+				return specErr("init '%s': %d does not fit in a cell of %s", path, cells[key].V, diag.Count(l.Width, "bit"))
 			}
 			lm.Poke(i, cells[key].V)
 		}

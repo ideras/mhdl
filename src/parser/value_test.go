@@ -107,6 +107,16 @@ func TestValueSyntaxErrors(t *testing.T) {
 		{"chip A { impl { y <- a == b ¦& c; } }", "'==' and '&' need parentheses here", "add parentheses: (a == b) & c, or a == (b & c)"},
 		{"chip A { impl { y <- a & b ¦| c; } }", "'&' and '|' need parentheses here", "(a & b) | c, or a & (b | c)"},
 		{"chip A { impl { y <- a | b ¦^ c; } }", "'|' and '^' need parentheses here", "(a | b) ^ c"},
+		// ... and so does an operand that is itself a mixed operation: what
+		// the help suggests must need no more parentheses.
+		{"chip A { impl { y <- a & b ¦| c & d; } }", "'&' and '|' need parentheses here",
+			"add parentheses: (a & b) | (c & d), or a & (b | (c & d))"},
+		{"chip A { impl { y <- a | b & c ¦^ d; } }", "'&' and '^' need parentheses here",
+			"add parentheses: (b & c) ^ d, or b & (c ^ d)"},
+		{"chip A { impl { y <- a == b + c ¦| d; } }", "'==' and '|' need parentheses here",
+			"add parentheses: (a == b + c) | d, or a == ((b + c) | d)"},
+		{"chip A { impl { y <- a | b + c ¦== d; } }", "'|' and '==' need parentheses here",
+			"add parentheses: (a | (b + c)) == d, or a | (b + c == d)"},
 		{"chip A { impl { y <- a + b ¦& c; } }", "'+' and '&' need parentheses here", "(a + b) & c"},
 		{"chip A { impl { y <- a & b ¦+ c; } }", "'&' and '+' need parentheses here", "(a & b) + c, or a & (b + c)"},
 		// Compile-time operators that signals do not have.
@@ -172,6 +182,22 @@ func TestValueSyntaxErrors(t *testing.T) {
 func TestBareOperand(t *testing.T) {
 	for _, src := range []string{"y <- count + 1;", "y <- 2 == sel[1..0];", "Mux<8>(a <- 0, b <- x, sel <- s, y -> y);"} {
 		if _, diags := parse(t, "chip A { impl { "+src+" } }"); len(diags) != 0 {
+			t.Errorf("%s: %v, want no diagnostics", src, diags)
+		}
+	}
+}
+
+// The forms E001's help suggests need no parentheses more themselves: the
+// help parenthesizes an operand that is itself a mixed operation.
+func TestMixedOperatorFormsParse(t *testing.T) {
+	for _, src := range []string{
+		"y <- (a & b) | (c & d);", "y <- a & (b | (c & d));",
+		"y <- (b & c) ^ d;", "y <- b & (c ^ d);",
+		"y <- (a & b) == c;", "y <- a & (b == c);",
+		"y <- (a == b + c) | d;", "y <- a == ((b + c) | d);",
+		"y <- (a | (b + c)) == d;", "y <- a | (b + c == d);",
+	} {
+		if _, diags := parse(t, "chip A { in a, b, c, d; out y; impl { "+src+" } }"); len(diags) != 0 {
 			t.Errorf("%s: %v, want no diagnostics", src, diags)
 		}
 	}

@@ -367,7 +367,7 @@ func (d *Design) bind(chip string, params []param, args []*ast.GenericArg, sc *s
 			}
 		} else {
 			if pos >= len(params) {
-				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, plural(len(params), "generic argument"), len(args)).
+				report("E050", a.Value.Span(), "chip %s takes %s, got %d", chip, diag.Count(len(params), "generic argument"), len(args)).
 					WithHelp("%s", genericsHelp(chip, params))
 				return nil, false
 			}
@@ -426,13 +426,6 @@ func hasParam(ps []param, name string) bool {
 		}
 	}
 	return false
-}
-
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // thousands writes n with commas: 100,000.
@@ -494,6 +487,7 @@ type scope struct {
 	parent *scope
 	vals   map[string]uint64
 	kinds  map[string]string
+	loop   *ast.ForStmt // the 'for' whose variable this scope defines, if any
 }
 
 func (s *scope) child() *scope {
@@ -518,6 +512,16 @@ func (s *scope) lookup(name string) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// owner returns the scope that defines name, nil when none does.
+func (s *scope) owner(name string) *scope {
+	for ; s != nil; s = s.parent {
+		if _, ok := s.vals[name]; ok {
+			return s
+		}
+	}
+	return nil
 }
 
 func (s *scope) kind(name string) (string, bool) {

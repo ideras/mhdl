@@ -104,7 +104,9 @@ type ctx struct {
 	ctNames  map[string]string // every compile-time name of the chip, with its kind
 	labels   map[string]source.Span
 	auto     map[string]int
-	poisoned map[string]bool // names a failed instance would have declared
+	poisoned map[string]bool   // names a failed instance would have declared
+	maxIdx   map[string]uint64 // every name's largest bit index, after 'for' is expanded
+	idxWidth map[string]bound  // the bound of the loops whose variable indexes a name, "N"; none when they differ
 	insts    []*pendInst
 	assigns  []*pendAssign
 	probes   [][]rRef
@@ -229,7 +231,8 @@ func (c *ctx) errorf(code string, span source.Span, format string, args ...any) 
 
 func elaborate(d *Design, t *chipType) {
 	c := &ctx{d: d, t: t, ctNames: map[string]string{}, labels: map[string]source.Span{},
-		auto: map[string]int{}, poisoned: map[string]bool{}, hiddenN: map[string]int{}, bares: map[source.Span]bareInt{}}
+		auto: map[string]int{}, poisoned: map[string]bool{}, maxIdx: map[string]uint64{}, idxWidth: map[string]bound{},
+		hiddenN: map[string]int{}, bares: map[source.Span]bareInt{}}
 	sc := &scope{vals: map[string]uint64{}, kinds: map[string]string{}}
 	for name, v := range t.params {
 		sc.vals[name], sc.kinds[name], c.ctNames[name] = v, "parameter", "parameter"
@@ -414,6 +417,7 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 			}
 			for i := from; i <= to; i++ {
 				inner := sc.child()
+				inner.loop = s
 				if !c.defineCT(inner, s.Var, i, "loop variable") {
 					break
 				}
@@ -483,7 +487,72 @@ func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
 		lo, ok2 := c.eval(r.Lo, sc)
 		rr.hi, rr.lo, rr.bad = hi, lo, rr.bad || !ok1 || !ok2
 	}
+	if rr.index {
+		// The widest bit the name needs, for E032's help: a number, and the
+		// width written with the bound of the loops whose variable indexes
+		// it, c[i]. Other indexes, such as c[i-1] in a carry chain, count
+		// only in the number.
+		c.maxIdx[rr.name] = max(c.maxIdx[rr.name], rr.hi)
+		if !rr.slice && r.Elem == nil {
+			if b := loopWidth(r.Hi, sc); b.text != "" {
+				if prev, seen := c.idxWidth[rr.name]; seen && prev != b {
+					b = bound{} // loops with different bounds: the help writes the number
+				}
+				c.idxWidth[rr.name] = b
+			}
+		}
+	}
 	return rr
+}
+
+// bound is the width a bus needs, written with a loop's bound: "N", 4.
+type bound struct {
+	text  string
+	width uint64
+}
+
+// loopWidth writes the width a bus needs when hi, a bit index, is the
+// variable of a 'for': the loop's bound plus one, N for 'for i = 0 .. N-1'.
+// It has no text unless the bound names only parameters and consts of the
+// chip, so that a declaration at the chip's level can name them too, nor for
+// a bound that is a number: the help then writes the number.
+func loopWidth(hi ast.Expr, sc *scope) bound {
+	id, ok := hi.(*ast.Ident)
+	if !ok {
+		return bound{}
+	}
+	ls := sc.owner(id.Name)
+	if ls == nil || ls.loop == nil || ls.loop.Var.Name != id.Name {
+		return bound{}
+	}
+	names := ast.Names(ls.loop.To)
+	if len(names) == 0 {
+		return bound{}
+	}
+	for _, n := range names {
+		at := ls.parent.owner(n.Name)
+		if at == nil || at.parent != nil || (at.kinds[n.Name] != "parameter" && at.kinds[n.Name] != "const") {
+			return bound{}
+		}
+	}
+	to, err := ast.Eval(ls.loop.To, ls.parent.fn())
+	if err != nil {
+		return bound{}
+	}
+	return bound{plusOne(ls.loop.To), to + 1}
+}
+
+// plusOne writes e + 1 as a person would: N for N-1, N+1 for N.
+func plusOne(e ast.Expr) string {
+	if b, ok := e.(*ast.Binary); ok {
+		if one, ok := b.Y.(*ast.IntLit); ok && one.Value == 1 && b.Op == ast.Sub {
+			return b.X.Span().Text()
+		}
+		if b.Op.Precedence() < ast.Add.Precedence() {
+			return "(" + e.Span().Text() + ")+1"
+		}
+	}
+	return e.Span().Text() + "+1"
 }
 
 func (c *ctx) value(v ast.Value, sc *scope) rValue {
@@ -530,7 +599,7 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 				c.errorf("E052", v.Width.Span(), "the width of '%s' is %d, but a signal has 1 to 64 bits", rv.text, w)
 				rv.kind = vBad
 			case !builtin.Fits(val, int(w)):
-				c.errorf("E022", v.At, "'%s' is %d, which does not fit in %d bits", rv.text, val, w).
+				c.errorf("E022", v.At, "'%s' is %d, which does not fit in %s", rv.text, val, diag.Count(int(w), "bit")).
 					WithHelp("%d needs %d bits: write ${%s:%d}", val, bitsFor(val), v.Name.Name, bitsFor(val))
 				rv.kind = vBad
 			default:
@@ -1112,6 +1181,14 @@ func (c *ctx) unreportedBares() {
 	}
 }
 
+// compName returns the name in the text of a compile-time value: K in $K,
+// ${K} and ${K:8}.
+func compName(text string) string {
+	name := strings.TrimPrefix(strings.TrimPrefix(text, "${"), "$")
+	name, _, _ = strings.Cut(name, ":")
+	return strings.TrimSuffix(name, "}")
+}
+
 func bitsFor(v uint64) int {
 	n := 1
 	for v > 1 {
@@ -1220,9 +1297,11 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 			return operand{width: w}, false
 		}
 		if !op.sig.bad && op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d (signal '%s')", where, w, op.width, v.text)
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d (signal '%s')", where, diag.Count(w, "bit"), op.width, v.text)
 			if op.width < w {
 				d.WithHelp("widen '%s' with SignExt<%d, %d> or ZeroExt<%d, %d>", v.text, op.width, w, op.width, w)
+			} else if w == 1 {
+				d.WithHelp("use one of its bits, such as '%s[%d]'", v.ref.name, op.lo)
 			} else {
 				d.WithHelp("use a slice of %d bits, such as '%s[%d..%d]'", w, v.ref.name, op.lo+w-1, op.lo)
 			}
@@ -1231,7 +1310,7 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 		return op, true
 	case vConst:
 		if v.width != w {
-			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d (literal '%s')", where, w, v.width, v.text).
+			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d (literal '%s')", where, diag.Count(w, "bit"), v.width, v.text).
 				WithHelp("write a %d-bit literal, such as %d'd%d, or a fill literal ('0 or '1), which takes the pin's width", w, w, v.value&builtin.Mask(w))
 			return operand{width: w}, false
 		}
@@ -1244,22 +1323,21 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 	case vComp:
 		if v.width == 0 {
 			if !builtin.Fits(v.value, w) {
-				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w).
-					WithHelp("%d bits hold 0 to %d; %d needs %d bits", w, builtin.Mask(w), v.value, bitsFor(v.value))
+				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %s", v.text, v.value, diag.Count(w, "bit")).
+					WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
 				return operand{width: w}, false
 			}
 		} else if v.width != w {
-			name := strings.TrimPrefix(strings.TrimPrefix(v.text, "${"), "$")
-			name, _, _ = strings.Cut(name, ":")
-			c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, v.width, v.text).
+			name := compName(v.text)
+			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), v.width, v.text).
 				WithHelp("write ${%s:%d}, or $%s, which takes the width of the pin", name, w, name)
 			return operand{width: w}, false
 		}
 		return operand{width: w, value: v.value}, true
 	case vUnsized:
 		if !builtin.Fits(v.value, w) {
-			c.errorf("E022", v.span, "'%s' is %d, which does not fit in %d bits", v.text, v.value, w).
-				WithHelp("%d bits hold 0 to %d; %d needs %d bits", w, builtin.Mask(w), v.value, bitsFor(v.value))
+			c.errorf("E022", v.span, "'%s' is %d, which does not fit in %s", v.text, v.value, diag.Count(w, "bit")).
+				WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
 			return operand{width: w}, false
 		}
 		return operand{width: w, value: v.value}, true
@@ -1272,7 +1350,7 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 			return operand{width: w}, false
 		}
 		if op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, op.width, v.text)
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), op.width, v.text)
 			if v.kind == vOp && v.op.Compare() {
 				d.WithHelp("a comparison gives 1 bit")
 			}
@@ -1280,14 +1358,14 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 		}
 		return op, true
 	case vCat:
-		op, ok := c.catValue(v)
+		op, ok := c.catValue(v, w)
 		if !ok {
 			return operand{width: w}, false
 		}
 		if op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %d bits, got %d ('%s')", where, w, op.width, v.text)
+			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), op.width, v.text)
 			if op.width < w {
-				d.WithHelp("its parts add up to %d bits; add %d more, such as %d'd0 in front", op.width, w-op.width, w-op.width)
+				d.WithHelp("its parts add up to %s; add %d more, such as %d'd0 in front", diag.Count(op.width, "bit"), w-op.width, w-op.width)
 			} else {
 				d.WithHelp("its parts add up to %d bits, %d too many", op.width, op.width-w)
 			}
@@ -1302,7 +1380,8 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 }
 
 // ownWidth resolves a part of a concatenation, which needs a width of its
-// own.
+// own. A part that takes the width of what it connects to — '0, 'd1, ${N} —
+// is left to catValue, which knows the width it needs to complete the bus.
 func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
 	switch v.kind {
 	case vRef:
@@ -1310,19 +1389,11 @@ func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
 	case vConst:
 		return operand{width: v.width, value: v.value}, true
 	case vCat:
-		return c.catValue(v)
+		return c.catValue(v, 0)
 	case vComp:
 		if v.width > 0 {
 			return operand{width: v.width, value: v.value}, true
 		}
-		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
-			WithHelp("give it a width, such as ${%s:8}", strings.TrimPrefix(strings.Trim(v.text, "${}"), "$"))
-	case vFill:
-		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
-			WithHelp("use a sized literal, such as 4'h%s", map[uint64]string{0: "0", 1: "F"}[v.value])
-	case vUnsized:
-		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
-			WithHelp("use a sized literal, such as 8'd%d", v.value)
 	case vBare:
 		c.bare(v, 0, "") // a part of a concatenation needs a width of its own
 	case vOp, vNot, vSelect:
@@ -1339,13 +1410,60 @@ func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
 	return operand{}, false
 }
 
-// catValue builds the bus of a concatenation or repetition. Constant parts
-// fold into one constant; otherwise the bus is a hidden signal, driven part
-// by part from the high bits down.
-func (c *ctx) catValue(v rValue) (operand, bool) {
+// noOwnWidth reports a part of a concatenation that has no width of its own.
+// gap is the width that completes the bus, 0 when it cannot be told: the
+// target has no width, more than one part takes it, or another part failed.
+func (c *ctx) noOwnWidth(v rValue, whole string, gap int) {
+	d := c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole)
+	if gap > 0 && v.kind != vFill && !builtin.Fits(v.value, gap) {
+		// A width of gap bits would not hold the value: that help is E022.
+		d.WithHelp("%d needs %s, but the other parts leave room for %d", v.value, diag.Count(bitsFor(v.value), "bit"), gap)
+		return
+	}
+	// With no gap, the example has 4 bits for a fill and 8 for a value,
+	// or the bits the value needs.
+	example := max(8, bitsFor(v.value))
+	switch v.kind {
+	case vComp:
+		name := compName(v.text)
+		if gap > 0 {
+			d.WithHelp("give it a width, such as ${%s:%d}", name, gap)
+		} else {
+			d.WithHelp("give it a width of its own, such as ${%s:%d}", name, example)
+		}
+	case vFill:
+		if gap > 0 {
+			ones := uint64(0) // '0 fills with zeros, '1 with ones
+			if v.value == 1 {
+				ones = builtin.Mask(gap)
+			}
+			d.WithHelp("use a sized literal, such as %d'h%X", gap, ones)
+		} else {
+			d.WithHelp("use a sized literal with the width this part needs, such as 4'h%s for 4 bits",
+				map[uint64]string{0: "0", 1: "F"}[v.value])
+		}
+	case vUnsized:
+		if gap > 0 {
+			d.WithHelp("use a sized literal, such as %d'd%d", gap, v.value)
+		} else {
+			d.WithHelp("use a sized literal with the width this part needs, such as %d'd%d for %d bits", example, v.value, example)
+		}
+	}
+}
+
+// catValue builds the bus of a concatenation or repetition. w is the width
+// the bus must have, 0 when it is not known. Constant parts fold into one
+// constant; otherwise the bus is a hidden signal, driven part by part from
+// the high bits down.
+func (c *ctx) catValue(v rValue, w int) (operand, bool) {
 	var ops []operand
 	width, ok, constant := 0, true, true
+	var widthless []rValue // the parts with no width of their own
 	for _, p := range v.parts {
+		if p.kind == vFill || p.kind == vUnsized || (p.kind == vComp && p.width == 0) {
+			widthless = append(widthless, p)
+			continue
+		}
 		op, good := c.ownWidth(p, v.text)
 		if !good {
 			ok = false
@@ -1354,6 +1472,21 @@ func (c *ctx) catValue(v rValue) (operand, bool) {
 		ops = append(ops, op)
 		width += op.width
 		constant = constant && op.sig == nil
+	}
+	if len(widthless) > 0 {
+		// The width a widthless part needs is what the other parts leave
+		// of the width the bus must have — but only one part can take it,
+		// and only when every other part has its width (ok).
+		gap := 0
+		if ok && len(widthless) == 1 && w > 0 && v.repeat > 0 && w%v.repeat == 0 {
+			if g := w/v.repeat - width; g >= 1 && g <= 64 {
+				gap = g
+			}
+		}
+		for _, p := range widthless {
+			c.noOwnWidth(p, v.text, gap)
+		}
+		ok = false
 	}
 	if !ok {
 		return operand{}, false
@@ -1415,7 +1548,14 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 		case (r.index && !r.slice || r.elem != nil) && w > 1:
 			d.WithHelp("declare the array first, as in 'wire %s[N][%d];', to drive its elements", r.name, w)
 		case r.index || r.indexed():
-			d.WithHelp("declare it first, as in 'wire %s[%d];', to drive it bit by bit", r.name, r.hi+1)
+			// The name's largest bit index over every reference, after 'for' is
+			// expanded, not just the one being reported; written with the
+			// loops' bound when that bound is the largest index.
+			width := fmt.Sprint(c.maxIdx[r.name] + 1)
+			if b := c.idxWidth[r.name]; b.text != "" && b.width == c.maxIdx[r.name]+1 {
+				width = b.text // every bit up to the bound is referenced
+			}
+			d.WithHelp("declare it first, as in 'wire %s[%s];', to drive it bit by bit", r.name, width)
 		default:
 			if near := Suggest(r.name, c.signalNames()); near != "" {
 				d.WithHelp("did you mean '%s'?", near)
@@ -1453,8 +1593,8 @@ func (c *ctx) targetSignal(s *signal, r rRef, w int, where, desc string, at sour
 		return operand{}, false
 	}
 	if w >= 0 && !s.bad && width != w {
-		c.errorf("E020", r.span, "width mismatch on %s: expected %d bits, got %d (signal '%s')", where, w, width, r.text).
-			WithHelp("the pin has %d bits, so the signal it drives needs %d bits too", w, w)
+		c.errorf("E020", r.span, "width mismatch on %s: expected %s, got %d (signal '%s')", where, diag.Count(w, "bit"), width, r.text).
+			WithHelp("the pin has %s, so the signal it drives needs %s too", diag.Count(w, "bit"), diag.Count(w, "bit"))
 		return operand{}, false
 	}
 	s.drivers = append(s.drivers, driver{lo: lo, width: width, desc: desc, span: at})
@@ -1484,7 +1624,7 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 				WithHelp("declare it with 'wire %s[N];', or give the value a width, such as ${NAME:N}", pa.target.name)
 			return
 		case vCat:
-			c.catValue(pa.src) // reports the part without a width
+			c.catValue(pa.src, 0) // reports the part without a width
 			return
 		case vRef:
 			c.read(pa.src.ref) // reports the unknown source

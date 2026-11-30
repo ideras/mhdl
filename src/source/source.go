@@ -3,11 +3,21 @@
 package source
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
+
+// bom is the UTF-8 byte order mark, which Windows editors and PowerShell's
+// Out-File write at the start of a file.
+var bom = []byte("\xEF\xBB\xBF")
+
+// TrimBOM returns src without a leading UTF-8 byte order mark. The lexer, the
+// .hex reader and spec.Load use it, so every text file the tool reads may
+// start with one.
+func TrimBOM(src []byte) []byte { return bytes.TrimPrefix(src, bom) }
 
 // File is one source file. Offsets into it are byte offsets.
 type File struct {

@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/diag"
 )
 
 // Image is what a file holds: runs of consecutive cells, by address.
@@ -161,7 +162,7 @@ func Load(dst builtin.Loadable, img Image) error {
 				return err
 			}
 			if !builtin.Fits(v, l.Width) {
-				return fmt.Errorf("the value 0x%x at address %s does not fit in a cell of %d bits", v, l.FormatAddr(addr), l.Width)
+				return fmt.Errorf("the value 0x%x at address %s does not fit in a cell of %s", v, l.FormatAddr(addr), diag.Count(l.Width, "bit"))
 			}
 			pokes = append(pokes, poke{i, v})
 		}
