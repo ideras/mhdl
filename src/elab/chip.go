@@ -106,7 +106,7 @@ type ctx struct {
 	auto     map[string]int
 	poisoned map[string]bool   // names a failed instance would have declared
 	maxIdx   map[string]uint64 // every name's largest bit index, after 'for' is expanded
-	idxWidth map[string]bound  // maxIdx+1 as the loops' bound, "N"; no text unless every reference agrees
+	idxWidth map[string]bound  // the bound of the loops whose variable indexes a name, "N"; none when they differ
 	insts    []*pendInst
 	assigns  []*pendAssign
 	probes   [][]rRef
@@ -489,16 +489,18 @@ func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
 	}
 	if rr.index {
 		// The widest bit the name needs, for E032's help: a number, and the
-		// same width written with the bound of the loops that index it.
+		// width written with the bound of the loops whose variable indexes
+		// it, c[i]. Other indexes, such as c[i-1] in a carry chain, count
+		// only in the number.
 		c.maxIdx[rr.name] = max(c.maxIdx[rr.name], rr.hi)
-		var b bound
 		if !rr.slice && r.Elem == nil {
-			b = loopWidth(r.Hi, sc)
+			if b := loopWidth(r.Hi, sc); b.text != "" {
+				if prev, seen := c.idxWidth[rr.name]; seen && prev != b {
+					b = bound{} // loops with different bounds: the help writes the number
+				}
+				c.idxWidth[rr.name] = b
+			}
 		}
-		if prev, seen := c.idxWidth[rr.name]; seen && prev != b {
-			b = bound{}
-		}
-		c.idxWidth[rr.name] = b
 	}
 	return rr
 }
@@ -1548,7 +1550,7 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 		case r.index || r.indexed():
 			// The name's largest bit index over every reference, after 'for' is
 			// expanded, not just the one being reported; written with the
-			// loops' bound when they all agree.
+			// loops' bound when that bound is the largest index.
 			width := fmt.Sprint(c.maxIdx[r.name] + 1)
 			if b := c.idxWidth[r.name]; b.text != "" && b.width == c.maxIdx[r.name]+1 {
 				width = b.text // every bit up to the bound is referenced

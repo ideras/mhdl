@@ -99,6 +99,8 @@ func TestErrors(t *testing.T) {
 			"E032", "unknown name 'c'", "'wire c[4];'"},
 		{"unknown bus driven bit by bit in a loop", "chip Inv<N = 4> { in a[N]; out y[N]; impl { for i = 0 .. N-1 { Not n[i](x <- a[i], y -> c[i]); } y <- c; } }",
 			"E032", "unknown name 'c'", "'wire c[N];'"},
+		{"unknown bus, a carry chain that also reads c[i-1]", "chip R<N = 4> { in a[N], cin; out y[N]; impl { for i = 0 .. N-1 { if (i == 0) { Xor x[i](a <- a[i], b <- cin, y -> c[i]); } else { Xor x[i](a <- a[i], b <- c[i-1], y -> c[i]); } } y <- c; } }",
+			"E032", "unknown name 'c'", "'wire c[N];'"},
 		{"unknown bus, a loop bound with a const", "chip A { in a[4]; out y[4]; impl { const W = 4; for i = 0 .. W-1 { c[i] <- a[i]; } y <- c; } }",
 			"E032", "unknown name 'c'", "'wire c[W];'"},
 		{"unknown bus, a loop bound plus one", "chip A<N = 3> { in a[N+1]; out y[N+1]; impl { for i = 0 .. N { c[i] <- a[i]; } y <- c; } }",
