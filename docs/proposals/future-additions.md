@@ -4,7 +4,8 @@ Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Nothing here is
 
 This document refines the instructor's first draft, `mini-hdl-zero-cost-abstractions-proposal.md` (structs for bits, and enums). It adds his bench chip, in the syntax he gave on Nov 30, and records his decision to keep one clock (§7). It also gathers what earlier proposals left for later:
 - the timing check, wildcard cases and registered out ports from `behavioral-constructs.md`;
-- the spec's open questions.
+- the spec's open questions;
+- the instructor's requests of Dec 8: memory cells in a chip test's `set` and `expect` (§8).
 
 §11 lists the decisions, which the instructor took on Nov 30. None is open.
 
@@ -33,7 +34,7 @@ This document refines the instructor's first draft, `mini-hdl-zero-cost-abstract
 | 5 | Bench chips | tests written in Mini-HDL | a test, not hardware | large | students test their designs without JSON |
 | 6 | Timing check | the longest path, with delays | an analysis | medium | the cycle time of deck 05; single-cycle against pipelined |
 | 7 | One clock (decided) | slow parts and delays use enables | — | none | dividers and delays, in v0.2 today |
-| 8 | Smaller items | arrays as ports, two write ports, synchronous reads, byte access | — | — | as the course needs them |
+| 8 | Smaller items | memory cells in a chip test's `set` and `expect`, arrays as ports, two write ports, synchronous reads, byte access | — | — | as the course needs them |
 
 ## 1. Enums
 
@@ -428,8 +429,23 @@ FPGA designs use enables for the same reasons.
 
 ## 8. Smaller items
 
-From `behavioral-constructs.md` §4 and the spec's open questions, each to be taken when the course needs it:
+From `behavioral-constructs.md` §4, the spec's open questions and the course's requests, each to be taken when the course needs it:
 
+- **Memory cells in a chip test's `set` and `expect`** (the instructor's requests, Dec 8). A test of a single-cycle CPU checks the registers after each instruction, and sets them between instructions:
+
+  ```json
+  { "name": "Ciclo 1", "expect": { "top.pc": "0x400004", "top.rf.r[4]": 10 }, "tick": 1 },
+  { "name": "Ciclo 2", "set": { "top.rf.r[8]": 10, "top.rf.r[9]": 20 }, "expect": { "top.pc": "0x400008" }, "tick": 1 }
+  ```
+
+  v0.2 stops both. A vector's `expect` takes signals only (`vector "Ciclo 1" expects 'top.rf.r[4]', which Mips32CpuSingleCycle does not have`), and its `set` takes inputs of the top chip only (`vector "Ciclo 2" sets 'top.rf.r[8]', which is not an input of Mips32CpuSingleCycle`). Today a cell is set only by `init`, once, before the first vector (`"init": { "top.rf": { "8": 10 } }`), and checked only in a run test's `expect.state`, once, at the end of the run.
+  - A key of a vector's `set` or `expect` may name a cell, by the path `--set` and `--watch` already take: `top.rf.r[4]`, `top.rf.r[$a0]` when the design names its registers, `top.dmem.w[0x10010000]`, and `top.pcReg` for a one-cell memory.
+  - A cell that a vector sets takes its value as an `init` value does: with the vector's inputs, before the logic settles, and not as a circuit write, so `--changes` does not show it. The circuit may write it again at the next edge. A memory that cannot be set from outside the circuit keeps today's message for `init`.
+  - A cell is compared as a signal is, after the logic settles and before the vector's `tick`. So a register that an instruction writes shows its new value in the next vector.
+  - A run test's `expect.signals` takes cells the same way.
+  - Small: in `src/spec/spec.go`, the vector loop's `set` and `compareSignals` fall back to `Sim.Cell` when a key is not an input or a signal, and a key that is neither keeps today's message.
+  - Open: whether a vector may also take memory objects in the shape of `init` and a run test's `expect.state` (`"top.rf": { "4": 10 }`), which set or check many cells of one memory in one key.
+  - Until then, `init` sets the registers before the first vector; a chip test checks what an instruction writes, before its `tick` (`regWrite`, the write address and the write data); and a run test with `maxCycles` and `"allowCycleLimit": true` checks the registers after a given number of cycles, one spec for each point.
 - **Arrays as ports** (`in d[8][8]`), so a register file's 8 outputs can leave the chip as one array.
 - **Two write ports** in a register array, which need a rule for one cell written twice in a cycle.
 - **Memories with a synchronous read,** as real SRAM, which a pipeline may want.
