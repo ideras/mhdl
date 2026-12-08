@@ -68,6 +68,7 @@ type operand struct {
 	lo    int
 	width int
 	value uint64
+	text  string // a constant: as the source writes it, for diagrams; "" when the tool makes it
 }
 
 // inst is an instance of a built-in chip (spec) or of a user chip (child).
@@ -79,8 +80,9 @@ type inst struct {
 	child   *chipType
 	inputs  []operand // in pin or port order, without the clock
 	outputs []operand
-	clock   operand // what drives the clock pin, when the chip has one
-	hidden  bool    // made by an operator or a select: it has no path of its own
+	clock   operand  // what drives the clock pin, when the chip has one
+	hidden  bool     // made by an operator or a select: it has no path of its own
+	pins    []string // how a diagram names the inputs, when not by the chip's pins: a select's labels
 }
 
 // copyOp copies bits from src to dst: an assignment, or a part of a
@@ -1314,12 +1316,12 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 				WithHelp("write a %d-bit literal, such as %d'd%d, or a fill literal ('0 or '1), which takes the pin's width", w, w, v.value&builtin.Mask(w))
 			return operand{width: w}, false
 		}
-		return operand{width: w, value: v.value}, true
+		return operand{width: w, value: v.value, text: v.text}, true
 	case vFill:
 		if v.value == 1 {
-			return operand{width: w, value: builtin.Mask(w)}, true
+			return operand{width: w, value: builtin.Mask(w), text: v.text}, true
 		}
-		return operand{width: w}, true
+		return operand{width: w, text: v.text}, true
 	case vComp:
 		if v.width == 0 {
 			if !builtin.Fits(v.value, w) {
@@ -1333,14 +1335,14 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 				WithHelp("write ${%s:%d}, or $%s, which takes the width of the pin", name, w, name)
 			return operand{width: w}, false
 		}
-		return operand{width: w, value: v.value}, true
+		return operand{width: w, value: v.value, text: v.text}, true
 	case vUnsized:
 		if !builtin.Fits(v.value, w) {
 			c.errorf("E022", v.span, "'%s' is %d, which does not fit in %s", v.text, v.value, diag.Count(w, "bit")).
 				WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
 			return operand{width: w}, false
 		}
-		return operand{width: w, value: v.value}, true
+		return operand{width: w, value: v.value, text: v.text}, true
 	case vBare:
 		c.bare(v, w, "")
 		return operand{width: w}, false
@@ -1503,7 +1505,7 @@ func (c *ctx) catValue(v rValue, w int) (operand, bool) {
 				val = val<<op.width | op.value
 			}
 		}
-		return operand{width: total, value: val}, true
+		return operand{width: total, value: val, text: v.text}, true
 	}
 	bus := c.hiddenSignal(v.text, total, v.span).sig
 	lo := total

@@ -436,12 +436,28 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 		}
 		return anyArm
 	}
+	// A diagram names an arm's input by its labels, with the arm's value
+	// when it is a constant: "6'h23: 9'b0_1_1_1_1_0_0_00".
+	pin := func(labels string, a int) string {
+		if ins[1+a].sig == nil {
+			return labels + ": " + v.sel.arms[a].value.text
+		}
+		return labels
+	}
 	if s == 1 { // a Mux gives b when sel is 1
 		return c.lower(v.text, v.span, core.Mux, builtin.Params{"N": uint64(r)},
-			[]operand{ins[1+arm(0)], ins[1+arm(1)], sel}, r), true
+			[]operand{ins[1+arm(0)], ins[1+arm(1)], sel}, r, pin("0", arm(0)), pin("1", arm(1)), "sel"), true
+	}
+	pins := []string{"sel"}
+	for a, arm := range v.sel.arms {
+		var labels []string
+		for _, lb := range arm.labels {
+			labels = append(labels, lb.text)
+		}
+		pins = append(pins, pin(strings.Join(labels, ", "), a))
 	}
 	spec := tableSpec(len(v.sel.arms), s, armOf, anyArm)
-	return c.lower(v.text, v.span, spec, builtin.Params{"S": uint64(s), "W": uint64(r)}, ins, r), true
+	return c.lower(v.text, v.span, spec, builtin.Params{"S": uint64(s), "W": uint64(r)}, ins, r, pins...), true
 }
 
 // selectorOperand resolves a selector, which needs a width of its own.
@@ -516,8 +532,9 @@ func tableSpec(arms, selWidth int, armOf map[uint64]int, anyArm int) *builtin.Sp
 
 // lower adds a hidden instance of spec, whose first output is a new hidden
 // signal named name, and returns that signal. Other outputs, such as Add's
-// cout, are left unconnected.
-func (c *ctx) lower(name string, at source.Span, spec *builtin.Spec, params builtin.Params, in []operand, width int) operand {
+// cout, are left unconnected. pins, when given, name the inputs in a
+// diagram, in place of the chip's pins.
+func (c *ctx) lower(name string, at source.Span, spec *builtin.Spec, params builtin.Params, in []operand, width int, pins ...string) operand {
 	out := c.hiddenSignal(name, width, at)
 	var outs []operand
 	for _, p := range spec.Pins {
@@ -527,7 +544,7 @@ func (c *ctx) lower(name string, at source.Span, spec *builtin.Spec, params buil
 	}
 	outs[0] = out
 	c.t.insts = append(c.t.insts, &inst{label: out.sig.name, at: at, spec: spec, params: params,
-		inputs: in, outputs: outs, hidden: true})
+		inputs: in, outputs: outs, hidden: true, pins: pins})
 	return out
 }
 

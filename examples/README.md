@@ -54,6 +54,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | `mhdl chips` lists the built-ins and std chips, `--lib` limits it, a name describes one chip, an unknown name suggests one | `run_examples.sh` ("mhdl chips") |
 | A `//` block above `chip` and a comment after a port line are documentation | `std/*.hdl`, through `mhdl chips MipsControl` |
 | `--view` prints a column or a dump through a program; `mips-disasm` matches MARS and the comments of the programs | `run_examples.sh` ("observing a run"), `src/cmd/mips-disasm` tests |
+| `mhdl graph` draws one chip, one level deep: instances as boxes with their pins, each construct as the box of its chip (an operator its `core` chip, a `select` a multiplexer with its labels, a register its `Reg`, a register array its memory) with a dashed border, every box in the color of its family, concatenations as buses; a loop is drawn, not reported; Graphviz reads every diagram | `TestGraph*` in `src/elab` (`TestGraphFamilies`: every chip of `core` and `mips` has a family), `TestWriteDOT` in `src/graph`, `TestGraph` in `src/cmd/mhdl`, `run_examples.sh` ("mhdl graph", read back by `dot` when Graphviz is installed) |
 | Every diagnostic code prints the same text, caret and help line included | `checks/*.golden`, compared by `TestGolden` in `src/cmd/mhdl` (`make golden` rewrites them) |
 | A user chip may replace a built-in (W003) | `checks/w003_shadow.hdl` |
 | Operators and `select` give what Go's arithmetic gives, at widths 1 to 64 | `TestOperators` and `TestSelect` in `src/sim` |

@@ -19,6 +19,7 @@ import (
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/graph"
 	"github.com/ideras/mhdl/parser"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/stdlib"
@@ -150,19 +151,13 @@ func (e *UsageError) Error() string { return e.Msg }
 // "RippleAdder<8>", and flattens it. It returns nil when the design has
 // errors; they are in Diagnostics.
 func (d *Design) Netlist(top string) (*Netlist, error) {
-	name, args, diags := parser.ParseChipRef("--top", top)
-	if len(diags) > 0 {
-		return nil, &UsageError{fmt.Sprintf("bad top chip '%s': %s", top, diags[0].Message)}
-	}
-	if chip, ok := d.chips[name.Name]; ok {
-		params, ok := d.bindUser(chip, args, nil, name.At, d.errorf)
-		if !ok {
-			return nil, nil
-		}
-		t := d.typeFor(chip, params, name.At)
-		if t == nil || !t.ok {
-			return nil, nil
-		}
+	t, name, args, user, err := d.userTop(top)
+	switch {
+	case err != nil:
+		return nil, err
+	case user && t == nil:
+		return nil, nil
+	case user:
 		return d.flatten(t), nil
 	}
 	if spec, ok := d.builtins[name.Name]; ok {
@@ -182,11 +177,61 @@ func (d *Design) Netlist(top string) (*Netlist, error) {
 		}
 		return builtinNetlist(top, spec, params, widths, name.At), nil
 	}
-	msg := fmt.Sprintf("no chip named '%s'", name.Name)
-	if s := Suggest(name.Name, d.allNames()); s != "" {
+	return nil, d.noChip(name.Name)
+}
+
+// Graph elaborates the user chip that top names, as Netlist does, and
+// returns its diagram: the chip's ports, the chips inside it as boxes (a
+// user chip is not opened) and the signals between them. It returns nil
+// when the design has errors; they are in Diagnostics. A combinational loop
+// is not an error here: the diagram is how to find it.
+func (d *Design) Graph(top string) (*graph.Graph, error) {
+	t, name, _, user, err := d.userTop(top)
+	switch {
+	case err != nil:
+		return nil, err
+	case user && t == nil:
+		return nil, nil
+	case user:
+		return draw(t), nil
+	}
+	if _, ok := d.builtins[name.Name]; ok {
+		return nil, &UsageError{fmt.Sprintf("'%s' is a built-in chip, whose behavior is written in Go: it has no circuit to draw; 'mhdl chips %s' lists its pins",
+			name.Name, name.Name)}
+	}
+	return nil, d.noChip(name.Name)
+}
+
+// userTop finds the chip that a --top such as "RippleAdder<8>" names. For a
+// user chip (user is true) it binds the generic arguments and elaborates
+// the chip type; t is nil when that fails, and the errors are in
+// Diagnostics. Otherwise name and args are what top gives, for a built-in.
+func (d *Design) userTop(top string) (t *chipType, name *ast.Ident, args []*ast.GenericArg, user bool, err error) {
+	name, args, diags := parser.ParseChipRef("--top", top)
+	if len(diags) > 0 {
+		return nil, nil, nil, false, &UsageError{fmt.Sprintf("bad top chip '%s': %s", top, diags[0].Message)}
+	}
+	chip, ok := d.chips[name.Name]
+	if !ok {
+		return nil, name, args, false, nil
+	}
+	params, ok := d.bindUser(chip, args, nil, name.At, d.errorf)
+	if !ok {
+		return nil, name, args, true, nil
+	}
+	if t = d.typeFor(chip, params, name.At); t == nil || !t.ok {
+		return nil, name, args, true, nil
+	}
+	return t, name, args, true, nil
+}
+
+// noChip is the error of a --top that names no chip.
+func (d *Design) noChip(name string) error {
+	msg := fmt.Sprintf("no chip named '%s'", name)
+	if s := Suggest(name, d.allNames()); s != "" {
 		msg += fmt.Sprintf("; did you mean '%s'?", s)
 	}
-	return nil, &UsageError{msg}
+	return &UsageError{msg}
 }
 
 func (d *Design) allNames() []string {
