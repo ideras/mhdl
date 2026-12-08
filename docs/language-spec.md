@@ -690,7 +690,7 @@ gtkwave cpu.vcd
 
 ## Test specs and command line
 
-The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports pass/fail through both JSON output and the exit code, so an exam platform can grade a submission without parsing text.
+The `mhdl` tool has five commands, and `mhdl test` reads a JSON spec and reports pass/fail through both JSON output and the exit code, so an exam platform can grade a submission without parsing text.
 
 | Command | Purpose |
 | --- | --- |
@@ -698,6 +698,7 @@ The `mhdl` tool has four commands, and `mhdl test` reads a JSON spec and reports
 | `mhdl run files... --top Cpu [flags]` | Simulate; print traces and dumps |
 | `mhdl test [files...] --spec spec.json [--json] [--trace FILE]` | Run a test spec, with the spec's own `files`, and report results |
 | `mhdl chips [files...] [name]` | List the chips a design can use: the built-ins by library, with their generics and documentation, and the std chips of the std folder. Given files, list their chips; given a name, describe that chip: its generics and their limits, its pins (marking those sampled at the edge, with the pin documentation of an MHDL chip), and for a built-in what it is (`Clocked`, `Memory`, `Loadable`). `--lib` limits the libraries, and `--json` gives the same data to tools such as the VS Code extension |
+| `mhdl graph files... [--top NAME] [-o FILE]` | Draw one chip as a diagram for Graphviz (see *Diagrams* below) |
 
 ```
 $ mhdl chips RegFile
@@ -714,11 +715,30 @@ RegFile<N = 32, NREGS = 32>                        library mips
 
 The `is` line describes the instance with the default parameters, where a required parameter takes its smallest value. The `use` line is an instance to copy: for a built-in, a line from the course's designs; for a chip written in MHDL, its ports connected to signals of their names (a parameter with no default is written as its name), with the file a std chip needs. In a terminal, names, parameters, pin directions and the example are in colors (see *Colors*). An unknown name is exit code 4, with "did you mean" or the library that `--lib` leaves out.
 
+**Diagrams.** `mhdl graph` draws one chip as a diagram, in the DOT language of [Graphviz](https://graphviz.org), which turns it into a picture:
+
+```
+mhdl graph cpu.hdl std/mips.hdl --top Cpu -o cpu.dot
+dot -Tsvg cpu.dot -o cpu.svg
+```
+
+Without `-o` the diagram goes to the standard output. `-o` is the safer way on Windows, where the `>` of PowerShell 5.1 writes UTF-16, which Graphviz cannot read. Without `--top`, the files must define one chip, as for `mhdl run`. The diagram is one level of the design, drawn left to right:
+
+- **Ports** are at the edges: `in` ports at the left in green, `out` ports at the right in blue, the clock in yellow. A port or wire shows its width as its declaration does, `a[8]`. An element of a wire array shows only its name, `q[3]`, since `q[3][8]` would read as a bit of it.
+- **Instances** are boxes with their label and chip, `alu` and `ALU<32>` (a chip's parameters are written in order, leaving out the defaults at the end but the first), with the inputs on the left side and the outputs on the right. A user chip is not opened: `mhdl graph` with that chip as `--top` draws its inside.
+- **Colors** say what family of hardware a box is: multiplexers amber (`Mux`, `Mux4`, a `select`, a run-time index), arithmetic and comparison salmon (`Add`, `Eq`, `Lt`, `ALU`), logic teal (the gates, `AndReduce`, `OrReduce`, `Decoder`), storage purple (`Reg`, `DFF`, `RegFile`, the memories, a register array) and wiring gray (`SignExt`, `ZeroExt`, `ShiftL`). A user chip is white, even when it has a built-in's name. A legend under the title shows the families the diagram uses.
+- **Constructs** are boxes with a dashed border, of the chips they become, which `--allow` counts too. An operator is its `core` chip, named after its expression: `pc + 'd4` is an `Add<32>`. A `select` is a multiplexer whose inputs are its labels, with the value of a constant arm (`6'h23: 9'b0_1_1_1_1_0_0_00`). A run-time index is a multiplexer as well. A register is the `Reg` named after it, and a hold arm becomes its enable. A register array is its memory (`RAM, 32 × 32 bits`, or `ROM` when nothing writes it), with a read port for each index it is read at. The constants the tool supplies show too, such as a register's `we <- 1'b1` and an adder's `cin <- 1'b0`.
+- **Signals.** A wire is its name in a dotted lavender ellipse. A concatenation is a dashed peach box, and each signal it takes parts from reaches it once. A constant tied to a pin is written in the pin, as the source writes it (`b <- 'd4`); a constant that drives a wire is a node of its own.
+- **Edges** go from what drives bits to what reads them. An edge of more than one bit is thicker, and one that carries part of a signal says which bits: `[11..2]` for the bits it reads, `→ [3]` for the bits it drives.
+- **The clock** is a mark, `▷ clk`, on each box it drives, with no edge.
+
+A design with errors draws nothing and exits with code 2, as `mhdl check` does. A combinational loop (E040) is not an error here, since the diagram helps find it. A built-in chip has no circuit to draw: exit code 4, as for a `--top` that names no chip.
+
 `mhdl help` prints every command and flag, and `mhdl version` (or `mhdl --version`) prints the version of the build. The Makefile stamps it with `git describe`: `mhdl v0.2.0-3-g1a2b3c4` (the third commit after the tag `v0.2.0`), or the commit alone while the repository has no tag. A plain `go build` gives the commit (`mhdl 1a2b3c4`). Either way, `-dirty` marks a build with uncommitted changes.
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--color auto|always|never` (see *Colors*), `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--color auto|always|never` (see *Colors*), `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `-o FILE` (for `mhdl graph`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0. A vector cannot set the clock: `tick` advances it.
 
@@ -993,6 +1013,7 @@ This draft makes forty-three choices on your behalf, and each is easy to reverse
 - The clock has no value during a cycle: tables and JSON rows leave it out, and naming it in `--set`, `--drive`, `--until`, a vector or `expect` is an error.
 - Registers are declared after the ports (`reg value[N];`) and written in clock blocks (`on rising clk { … }`), one statement per register; a hold names the register itself and becomes its enable; a register starts at 0 and gets other start values from a reset.
 - A register is a `Reg` named after it, so `top.value` is both its signal and its one-cell memory.
+- `mhdl graph` draws one chip, one level deep, in Graphviz's DOT: a user chip inside is a box that is not opened, and each construct is the box of the chip it becomes, so a behavioral design shows its hardware. DOT rather than Mermaid, because a schematic needs edges that meet a pin of a box, which Mermaid cannot draw. The `graph` package holds the diagram apart from its writer, so another format can be added.
 
 **Open questions**
 
@@ -1004,7 +1025,7 @@ Pipelining needs no new language features: stage registers are `Reg` chips, and 
 
 **Go package layout**
 
-The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, the behavioral shorthand, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `wave` (times, the period and waveforms), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
+The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with these packages: `source` (files and positions), `diag` (diagnostics, in the text and JSON forms above), `lexer`, `ast` (the syntax tree, with a printer for its canonical form), `parser` (hand-written recursive descent, a position on every node for diagnostics), `elab` (generics, `for` / `if`, the behavioral shorthand, flattening, and the checks: names, widths, drivers, loops), `sim` (netlist compiled to an ordered list of operations, one 64-bit word per signal), `builtin` (the chip interfaces, `Spec` and `Library`), `builtin/state` (cell storage for chips that hold data), `builtin/testkit` (contract tests for every chip), `lib/core` and `lib/mips` (the two libraries), `memfile` (memory file formats), `trace` (VCD writer), `wave` (times, the period and waveforms), `graph` (the diagram of a chip and its DOT writer), `spec` (JSON tests), `stdlib` (finds the std folder) and `cmd/mhdl`. The reference chips are the folder `std/`, and the reference disassembler is `src/cmd/mips-disasm`, a program of its own. The companion document [*Mini-HDL Component Model*](component-model.md) describes the `builtin` interfaces.
 
 **Build order**
 

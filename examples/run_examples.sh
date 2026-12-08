@@ -70,6 +70,19 @@ vcd() {
     fi
 }
 
+# gv FILE: Graphviz reads the diagram, without a warning (checked only when
+# dot is installed).
+gv() {
+    if ! command -v dot >/dev/null; then
+        echo "SKIP  dot $1 (Graphviz is not installed)"
+    elif dot -Tsvg "$1" -o "$TMP/g.svg" 2>"$TMP/dot.err" && [[ ! -s $TMP/dot.err ]]; then
+        pass=$((pass + 1)); echo "PASS  dot $1"
+    else
+        fail=$((fail + 1)); echo "FAIL  dot $1"
+        sed 's/^/      /' "$TMP/dot.err" | head -20
+    fi
+}
+
 C=examples/core
 M=examples/mips
 CPU=("$M/cpu/cpu.hdl" std/mips.hdl)
@@ -168,6 +181,24 @@ shows 0 'the read enable of DataMem'  -- chips MipsControl
 shows 4 "did you mean 'RegFile'?"     -- chips Regfile
 shows 4 'which --lib leaves out'      -- chips RegFile --lib core
 shows 0 'RippleAdder<N = 32>'         -- chips $C/adders/adders.hdl
+
+echo "== mhdl graph"
+# one chip, one level deep: user chips are boxes, constructs the boxes of their chips
+shows 0 'digraph "FullAdder"'         -- graph $C/adders/adders.hdl --top FullAdder
+shows 0 '<b>fa[7]</b>'                -- graph $C/adders/adders.hdl --top 'RippleAdder<8>'
+shows 0 'RAM, 32 × 32 bits'           -- graph $M/cpu/behavioral.hdl
+shows 0 "6'h23: 9'b0_1_1_1_1_0_0_00"  -- graph $M/cpu/behavioral.hdl
+expect 0      -- graph $M/cpu/behavioral.hdl -o "$TMP/behavioral.dot"
+gv "$TMP/behavioral.dot"
+expect 0      -- graph "${CPU[@]}" --top Cpu -o "$TMP/cpu.dot"
+gv "$TMP/cpu.dot"
+expect 0      -- graph $C/arrays/arrays.hdl --top RegFile8 -o "$TMP/regfile8.dot"
+gv "$TMP/regfile8.dot"
+expect 0      -- graph $C/behavioral/registers.hdl --top TrafficLight -o "$TMP/traffic.dot"
+gv "$TMP/traffic.dot"
+expect 2 E032 -- graph examples/checks/e032_unknown_name.hdl
+shows 4 'has no circuit to draw'      -- graph $C/adders/adders.hdl --top Add
+shows 4 '--top is required'           -- graph $C/adders/adders.hdl
 
 echo "== observing a run"
 # --watch adds signals, pins and cells, with views; a path that matches nothing is W002

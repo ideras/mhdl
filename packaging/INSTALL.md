@@ -53,6 +53,20 @@ highlights MHDL files and underlines the errors `mhdl check` finds when a
 file is saved. In VS Code: Extensions view, `...` menu, **Install from
 VSIX...**. It finds `mhdl` on the PATH.
 
+## 5. Diagrams (optional)
+
+`mhdl graph` draws a chip as a diagram for Graphviz. To see it as a picture,
+install Graphviz from https://graphviz.org/download/ (on macOS, `brew
+install graphviz`; on Ubuntu, `sudo apt install graphviz`), then:
+
+```
+mhdl graph design.hdl --top Chip -o chip.dot
+dot -Tsvg chip.dot -o chip.svg
+```
+
+and open `chip.svg` in a web browser. Write the diagram with `-o`, not
+with `>`: in PowerShell 5.1, `>` writes a file Graphviz cannot read.
+
 ## More
 
 `mhdl help` lists every command and flag. The language, the tool and the

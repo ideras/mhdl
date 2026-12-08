@@ -53,6 +53,9 @@ Commands:
   chips [files...] [NAME]       list the chips a design can use: the built-ins
                                 and the std chips; or the chips of the files;
                                 or describe the chip NAME
+  graph files... [--top NAME]   draw a chip as a Graphviz (DOT) diagram: its
+                                ports, the chips inside it, its constructs
+                                and the signals between them
   help                          show this help
   version                       print the version of mhdl
 
@@ -72,6 +75,10 @@ Flags for every command:
 
 Flags for check, test and chips:
   --json            print one JSON document instead of text (run has it too)
+
+Flags for graph:
+  -o FILE           write the diagram to FILE, not to the standard output; see
+                    it with Graphviz, as in: dot -Tsvg FILE -o chip.svg
 
 Flags for test:
   -I DIR            also look for the files a spec names in DIR, and let the
@@ -187,7 +194,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		fmt.Fprintf(stdout, "mhdl %s\n", versionText())
 		return exitOK
-	case "check", "run", "test", "chips":
+	case "check", "run", "test", "chips", "graph":
 	default:
 		fmt.Fprintf(stderr, "mhdl: unknown command '%s'\n\n%s", cmd, usage)
 		return exitUsage
@@ -206,6 +213,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return s.simulate()
 	case "chips":
 		return s.chips()
+	case "graph":
+		return s.graph()
 	default:
 		return s.test()
 	}
@@ -228,6 +237,7 @@ type options struct {
 	bigEndian                   bool
 	watches                     []watchFlag // --watch, in order
 	trace                       string      // --trace FILE
+	output                      string      // -o FILE
 	traceAll, changes           bool
 	noStd                       bool                // --no-std
 	color                       string              // --color: auto, always or never
@@ -239,14 +249,14 @@ type options struct {
 
 var (
 	valueFlags = map[string]string{ // flag: the commands it applies to
-		"--top": "check run test", "--lib": "check run test chips", "--allow": "check run test",
+		"--top": "check run test graph", "--lib": "check run test chips graph", "--allow": "check run test graph",
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
 		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
-		"--view": "run", "--period": "run", "--drive": "run", "--color": "check run test chips",
+		"--view": "run", "--period": "run", "--drive": "run", "--color": "check run test chips graph", "-o": "graph",
 	}
 	boolFlags = map[string]string{
 		"--json": "check run test chips", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
-		"--trace-all": "run test", "--changes": "run", "--no-std": "check run test chips",
+		"--trace-all": "run test", "--changes": "run", "--no-std": "check run test chips graph",
 	}
 	warningCode = regexp.MustCompile(`^W[0-9]{3}$`)
 )
@@ -393,6 +403,8 @@ func (o *options) setValue(name, val string) error {
 		return o.parseViewFlag(val)
 	case "--trace":
 		o.trace = val
+	case "-o":
+		o.output = val
 	case "--endian":
 		switch val {
 		case "little":
