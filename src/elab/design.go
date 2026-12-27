@@ -49,7 +49,7 @@ type Design struct {
 	allow    map[string]bool
 	types    map[string]*chipType
 	stack    []string // chip types being elaborated, outermost first
-	diags    diagSet
+	diags    diag.Set
 }
 
 // New collects the chips of files. Two chips with one name are E034; a chip
@@ -111,10 +111,10 @@ func New(files []*ast.File, opts Options) *Design {
 }
 
 // Diagnostics returns every problem found so far, without duplicates.
-func (d *Design) Diagnostics() diag.List { return d.diags.list }
+func (d *Design) Diagnostics() diag.List { return d.diags.List }
 
 // HasErrors reports whether any error has been found.
-func (d *Design) HasErrors() bool { return d.diags.list.HasErrors() }
+func (d *Design) HasErrors() bool { return d.diags.List.HasErrors() }
 
 // DefaultTops returns the chips that `mhdl check` checks when it is given no
 // --top: those whose generics all have defaults, in file order.
@@ -247,32 +247,11 @@ func (d *Design) allNames() []string {
 type reportFunc func(code string, span source.Span, format string, args ...any) *diag.Diagnostic
 
 func (d *Design) errorf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
-	return d.diags.add(diag.Errorf(code, span, format, args...))
+	return d.diags.Add(diag.Errorf(code, span, format, args...))
 }
 
 func (d *Design) warnf(code string, span source.Span, format string, args ...any) *diag.Diagnostic {
-	return d.diags.add(diag.Warningf(code, span, format, args...))
-}
-
-// diagSet is a diagnostic list without duplicates: the same problem in the
-// same place is reported once, even when several tops reach it.
-type diagSet struct {
-	list diag.List
-	seen map[string]*diag.Diagnostic
-}
-
-func (s *diagSet) add(d *diag.Diagnostic) *diag.Diagnostic {
-	key := fmt.Sprintf("%s|%p|%d|%d|%s", d.Code, d.Span.File, d.Span.Start, d.Span.End, d.Message)
-	if s.seen == nil {
-		s.seen = map[string]*diag.Diagnostic{}
-	}
-	if prev, ok := s.seen[key]; ok {
-		// Help set on the returned value must not reach the list twice.
-		return &diag.Diagnostic{Code: prev.Code, Severity: prev.Severity, Span: prev.Span, Message: prev.Message}
-	}
-	s.seen[key] = d
-	s.list = append(s.list, d)
-	return d
+	return d.diags.Add(diag.Warningf(code, span, format, args...))
 }
 
 // typeName returns the name of a chip type: "RippleAdder<8>", or the plain

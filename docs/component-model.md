@@ -474,7 +474,7 @@ var InstrMem = &builtin.Spec{
 2. Embed `*state.Array` if it holds data.
 3. Add its `Spec` to a library.
 
-The conformance suite then covers it automatically. The exam platform can register its own library through the Go package in the same way, for example for a lab-specific device.
+The conformance suite then covers it automatically.
 
 ## Libraries
 

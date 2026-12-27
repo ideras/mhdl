@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"os"
-	"strings"
 
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/graph"
 	"github.com/ideras/mhdl/memfile"
 )
@@ -16,34 +16,20 @@ func (s *session) graph() int {
 	if len(s.opts.files) == 0 {
 		return s.usageError("no input files")
 	}
-	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
+	b, err := compile.Select(s.opts.lib, splitList(s.opts.allow))
 	if err != nil {
 		return s.usageError("%v", err)
 	}
 	if !s.readNamed() {
 		return exitUsage
 	}
-	d := s.compile(libs, allow)
-	if d == nil {
-		s.finish(nil)
-		s.writeText()
-		return exitCompile
-	}
-	top := s.opts.top
-	if top == "" {
-		chips := d.Chips()
-		if len(chips) != 1 {
-			return s.usageError("--top is required: the files define %s", strings.Join(chips, ", "))
-		}
-		top = chips[0]
-	}
-	g, err := d.Graph(top)
-	s.finish(d)
-	s.writeText()
+	d := s.compile(b)
+	g, err := d.Graph(s.opts.top)
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	if g == nil || s.diags.HasErrors() {
+	s.writeText(s.found(d))
+	if g == nil {
 		return exitCompile
 	}
 	var dot bytes.Buffer

@@ -191,3 +191,25 @@ func (d *Diagnostic) Record() Record {
 	return Record{Code: d.Code, File: pos.File, Line: pos.Line, Col: pos.Col, EndLine: end.Line, EndCol: end.Col,
 		Message: d.Message, Help: d.Help}
 }
+
+// Set is a list of diagnostics without duplicates: the same problem in the
+// same place is reported once, however many ways lead to it.
+type Set struct {
+	List List
+	seen map[string]bool
+}
+
+// Add adds d, unless the set has it, and returns the diagnostic to put a
+// help line on. For a duplicate, that is one that reaches no list.
+func (s *Set) Add(d *Diagnostic) *Diagnostic {
+	key := fmt.Sprintf("%s|%p|%d|%d|%s", d.Code, d.Span.File, d.Span.Start, d.Span.End, d.Message)
+	if s.seen[key] {
+		return &Diagnostic{Code: d.Code, Severity: d.Severity, Span: d.Span, Message: d.Message}
+	}
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	s.seen[key] = true
+	s.List = append(s.List, d)
+	return d
+}

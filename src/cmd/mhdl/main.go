@@ -15,14 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/diag"
-	"github.com/ideras/mhdl/elab"
-	"github.com/ideras/mhdl/lib/core"
-	"github.com/ideras/mhdl/lib/mips"
 	"github.com/ideras/mhdl/memfile"
-	"github.com/ideras/mhdl/parser"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/spec"
@@ -130,22 +126,6 @@ Exit codes: 0 success, 1 a test failed, 2 compile error, 3 runtime error,
 4 usage or I/O error.
 `
 
-// libraries are the built-in libraries --lib can name: a new library is one
-// more entry here. defaultLibs is the --lib of a command that gives none.
-var libraries = map[string]*builtin.Library{"core": core.Library, "mips": mips.Library}
-
-const defaultLibs = "core,mips"
-
-// libraryNames returns the names of the libraries, sorted.
-func libraryNames() []string {
-	names := make([]string, 0, len(libraries))
-	for n := range libraries {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
-}
-
 // version is set by the Makefile, from git describe:
 // go build -ldflags '-X main.version=v0.1.0' ./cmd/mhdl.
 var version string
@@ -204,7 +184,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mhdl %s: %v\n", cmd, err)
 		return exitUsage
 	}
-	s := &session{cmd: cmd, opts: opts, stdout: stdout, stderr: stderr, order: map[*source.File]int{}, std: stdlib.Find()}
+	s := &session{cmd: cmd, opts: opts, stdout: stdout, stderr: stderr, std: stdlib.Find()}
 	s.std.Off = opts.noStd
 	switch cmd {
 	case "check":
@@ -438,9 +418,6 @@ type session struct {
 	stdout, stderr io.Writer
 	std            stdlib.Dir // where std/NAME.hdl files are found
 	files          []*source.File
-	order          map[*source.File]int // the position of each file on the command line
-	diags          diag.List
-	built          map[string]bool                                // the diagnostics of building a design, which tops share
 	onWrite        func(path string, cell int, prev, next uint64) // circuit writes: --changes
 	filters        map[string]*filter                             // the running programs of --view
 }
@@ -495,7 +472,6 @@ func (s *session) read(files []input) bool {
 			ok = false
 			continue
 		}
-		s.order[f] = len(s.files)
 		s.files = append(s.files, f)
 	}
 	return ok
@@ -521,46 +497,6 @@ func (s *session) readNamed() bool {
 	return s.read(in) && ok
 }
 
-// libraries returns the libraries and the allow list the flags (or a spec)
-// ask for.
-func (s *session) libraries(lib string, allow []string) ([]*builtin.Library, []string, error) {
-	if lib == "" {
-		lib = defaultLibs
-	}
-	var libs []*builtin.Library
-	known := map[string]bool{}
-	for _, name := range strings.Split(lib, ",") {
-		l, ok := libraries[strings.TrimSpace(name)]
-		if !ok {
-			names := libraryNames()
-			list := strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
-			return nil, nil, fmt.Errorf("unknown library '%s' in --lib; the libraries are %s", name, list)
-		}
-		libs = append(libs, l)
-		for _, n := range l.Names() {
-			known[n] = true
-		}
-	}
-	for _, n := range allow {
-		if !known[n] {
-			return nil, nil, fmt.Errorf("no built-in chip named '%s' in --allow", n)
-		}
-	}
-	return libs, allow, nil
-}
-
-// isBuiltin reports whether a --top such as "ALU<32>" names a built-in chip,
-// which needs no input files.
-func isBuiltin(libs []*builtin.Library, top string) bool {
-	name, _, _ := strings.Cut(top, "<")
-	for _, l := range libs {
-		if l.Lookup(strings.TrimSpace(name)) != nil {
-			return true
-		}
-	}
-	return false
-}
-
 func splitList(s string) []string {
 	var out []string
 	for _, part := range strings.Split(s, ",") {
@@ -571,131 +507,56 @@ func splitList(s string) []string {
 	return out
 }
 
-// compile parses the files and collects the design. It returns nil after a
-// syntax error, since later messages would only be noise.
-func (s *session) compile(libs []*builtin.Library, allow []string) *elab.Design {
-	var asts []*ast.File
-	syntax := false
-	for _, f := range s.files {
-		a, diags := parser.ParseFile(f)
-		asts = append(asts, a)
-		s.diags = append(s.diags, diags...)
-		for _, d := range diags {
-			syntax = syntax || d.Code == "E001"
-		}
-	}
-	if syntax {
+// compile compiles the files that have been read.
+func (s *session) compile(b *compile.Builtins) *compile.Design {
+	return compile.Files(s.files, b, s.stdFiles())
+}
+
+// stdFiles reads the files of the std folder, for the help of an unknown
+// chip. A folder or a file that cannot be read only leaves that help out.
+func (s *session) stdFiles() []*source.File {
+	if !s.std.Usable() {
 		return nil
 	}
-	return elab.New(asts, elab.Options{Libraries: libs, Allow: allow, Elsewhere: s.elsewhere(libs)})
+	names, _ := s.std.Files()
+	in, _ := s.inputs(names)
+	var files []*source.File
+	for _, i := range in {
+		if src, err := os.ReadFile(i.path); err == nil {
+			files = append(files, source.NewFile(i.name, src))
+		}
+	}
+	return files
 }
 
-// elsewhere says where the chips are that the design cannot use, for the
-// help of E010: in a library that --lib leaves out, or in a std file that
-// is not named.
-func (s *session) elsewhere(libs []*builtin.Library) map[string]string {
-	where := map[string]string{}
-	if s.std.Usable() {
-		names, _ := s.std.Files()
-		in, _ := s.inputs(names)
-		for _, i := range in {
-			src, err := os.ReadFile(i.path)
-			if err != nil {
-				continue
-			}
-			f, _ := parser.ParseFile(source.NewFile(i.name, src))
-			for _, c := range f.Chips {
-				where[c.Name.Name] = fmt.Sprintf("%s: name that file too, on the command line or in a spec's \"files\"", i.name)
-			}
+// simOptions are the options of a simulation. --changes sets onWrite only
+// once the memories are loaded, since a load is not a circuit write.
+func (s *session) simOptions() sim.Options {
+	return sim.Options{Strict: s.opts.strict, OnWrite: func(path string, cell int, prev, next uint64) {
+		if s.onWrite != nil {
+			s.onWrite(path, cell, prev, next)
 		}
-	}
-	used := map[*builtin.Library]bool{}
-	for _, l := range libs {
-		used[l] = true
-	}
-	for _, name := range libraryNames() {
-		if l := libraries[name]; !used[l] {
-			for _, n := range l.Names() {
-				where[n] = fmt.Sprintf("the %s library, which --lib leaves out", name)
-			}
-		}
-	}
-	return where
+	}}
 }
 
-// netlist elaborates one top chip and builds its simulation. It returns an
-// exit code other than exitOK on failure, after collecting the diagnostics.
-func (s *session) netlist(d *elab.Design, top string) (*elab.Netlist, *sim.Sim, int) {
-	nl, err := d.Netlist(top)
-	if err != nil {
-		s.diags = append(s.diags, d.Diagnostics()...)
-		return nil, nil, s.usageError("%v", err)
-	}
-	if nl == nil {
-		return nil, nil, exitCompile
-	}
-	sm, diags := sim.Build(nl, sim.Options{Strict: s.opts.strict,
-		OnWrite: func(path string, cell int, prev, next uint64) {
-			if s.onWrite != nil {
-				s.onWrite(path, cell, prev, next)
-			}
-		}})
-	// mhdl check builds every top: a chip inside several of them reports a
-	// bad init once.
-	if s.built == nil {
-		s.built = map[string]bool{}
-	}
-	for _, d := range diags {
-		key := fmt.Sprintf("%s|%p|%d|%d|%s", d.Code, d.Span.File, d.Span.Start, d.Span.End, d.Message)
-		if !s.built[key] {
-			s.built[key] = true
-			s.diags = append(s.diags, d)
-		}
-	}
-	// An error anywhere in the design stops here, even one outside the top
-	// chip, such as a chip defined twice.
-	if sm == nil || s.diags.HasErrors() || d.HasErrors() {
-		return nil, nil, exitCompile
-	}
-	return nl, sm, exitOK
-}
-
-// finish collects the design's diagnostics and sorts everything in the
-// order of the files on the command line.
-func (s *session) finish(d *elab.Design) {
-	if d != nil {
-		s.diags = append(s.diags, d.Diagnostics()...)
-	}
-	sort.SliceStable(s.diags, func(i, j int) bool {
-		a, b := s.diags[i].Span, s.diags[j].Span
-		ai, aok := s.order[a.File]
-		bi, bok := s.order[b.File]
-		if !aok {
-			ai = -1
-		}
-		if !bok {
-			bi = -1
-		}
-		if ai != bi {
-			return ai < bi
-		}
-		return a.Start < b.Start
-	})
+// found returns the diagnostics of the design, without the warnings that
+// the flags hide.
+func (s *session) found(d *compile.Design) diag.List {
 	var kept diag.List
-	for _, d := range s.diags {
-		if d.Severity == diag.Warning && (s.opts.noWarnings || s.opts.hidden[d.Code]) {
+	for _, x := range d.Diagnostics() {
+		if x.Severity == diag.Warning && (s.opts.noWarnings || s.opts.hidden[x.Code]) {
 			continue
 		}
-		kept = append(kept, d)
+		kept = append(kept, x)
 	}
-	s.diags = kept
+	return kept
 }
 
 // writeText prints the diagnostics. After maxErrors errors it stops and
 // says how many more there are.
-func (s *session) writeText() {
+func (s *session) writeText(diags diag.List) {
 	shown, total := 0, 0
-	for _, d := range s.diags {
+	for _, d := range diags {
 		if d.Severity == diag.Error {
 			total++
 			if shown == maxErrors {
@@ -710,9 +571,9 @@ func (s *session) writeText() {
 	}
 }
 
-func (s *session) split() (errs, warnings []diag.Record) {
+func split(diags diag.List) (errs, warnings []diag.Record) {
 	errs, warnings = []diag.Record{}, []diag.Record{}
-	for _, d := range s.diags {
+	for _, d := range diags {
 		if d.Severity == diag.Error {
 			errs = append(errs, d.Record())
 		} else {
@@ -734,27 +595,19 @@ func (s *session) check() int {
 	if len(s.opts.files) == 0 {
 		return s.usageError("no input files")
 	}
-	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
+	b, err := compile.Select(s.opts.lib, splitList(s.opts.allow))
 	if err != nil {
 		return s.usageError("%v", err)
 	}
 	if !s.readNamed() {
 		return exitUsage
 	}
-	d := s.compile(libs, allow)
-	if d != nil {
-		tops := []string{s.opts.top}
-		if s.opts.top == "" {
-			tops = d.DefaultTops()
-		}
-		for _, top := range tops {
-			if _, _, code := s.netlist(d, top); code == exitUsage {
-				return exitUsage
-			}
-		}
+	d := s.compile(b)
+	if err := d.Check(s.opts.top); err != nil {
+		return s.usageError("%v", err)
 	}
-	s.finish(d)
-	errs, warnings := s.split()
+	diags := s.found(d)
+	errs, warnings := split(diags)
 	if s.opts.json {
 		writeJSON(s.stdout, struct {
 			OK       bool          `json:"ok"`
@@ -762,7 +615,7 @@ func (s *session) check() int {
 			Warnings []diag.Record `json:"warnings"`
 		}{len(errs) == 0, errs, warnings})
 	} else {
-		s.writeText()
+		s.writeText(diags)
 	}
 	if len(errs) > 0 {
 		return exitCompile
@@ -772,53 +625,43 @@ func (s *session) check() int {
 
 // simulate runs the top chip and prints its values.
 func (s *session) simulate() int {
-	libs, allow, err := s.libraries(s.opts.lib, splitList(s.opts.allow))
+	b, err := compile.Select(s.opts.lib, splitList(s.opts.allow))
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	if len(s.opts.files) == 0 && !isBuiltin(libs, s.opts.top) {
+	if len(s.opts.files) == 0 && !b.Has(s.opts.top) {
 		return s.usageError("no input files")
 	}
 	if !s.readNamed() {
 		return exitUsage
 	}
-	d := s.compile(libs, allow)
-	if d == nil {
-		s.finish(nil)
-		s.writeText()
-		return exitCompile
+	d := s.compile(b)
+	sm, err := d.Build(s.opts.top, s.simOptions())
+	if err != nil {
+		return s.usageError("%v", err)
 	}
-	top := s.opts.top
-	if top == "" {
-		chips := d.Chips()
-		if len(chips) != 1 {
-			return s.usageError("--top is required: the files define %s", strings.Join(chips, ", "))
-		}
-		top = chips[0]
-	}
-	_, sm, code := s.netlist(d, top)
 	var watched []column
-	if code == exitOK && !s.opts.json {
-		if err := s.startViews(); err != nil {
-			s.closeViews()
-			return s.usageError("%v", err)
+	if sm != nil {
+		if !s.opts.json {
+			if err := s.startViews(); err != nil {
+				s.closeViews()
+				return s.usageError("%v", err)
+			}
+			defer s.closeViews() // after an early return; the end of the run closes them first
 		}
-		defer s.closeViews() // after an early return; the end of the run closes them first
+		watched = s.watchedColumns(d, sm)
 	}
-	if code == exitOK {
-		watched = s.watchedColumns(sm)
-	}
-	s.finish(d)
+	diags := s.found(d)
 	doc := &runJSON{Errors: []diag.Record{}, Warnings: []diag.Record{}}
-	doc.Errors, doc.Warnings = s.split()
+	doc.Errors, doc.Warnings = split(diags)
 	if !s.opts.json {
-		s.writeText()
+		s.writeText(diags)
 	}
-	if code != exitOK {
-		if s.opts.json && code == exitCompile {
+	if sm == nil {
+		if s.opts.json {
 			writeJSON(s.stdout, doc)
 		}
-		return code
+		return exitCompile
 	}
 
 	opt := memfile.Options{BigEndian: s.opts.bigEndian}
@@ -918,7 +761,7 @@ func (s *session) simulate() int {
 		printRow(s.stdout, header(cols), cols)
 		printRow(s.stdout, last, cols)
 	}
-	code = exitOK
+	code := exitOK
 	var msg string
 	took := s.opts.period.Of(r.Cycles).Text()
 	switch r.Stop {
@@ -1053,41 +896,37 @@ func (s *session) test() int {
 	if s.opts.set["--allow"] {
 		allow = splitList(s.opts.allow)
 	}
-	libs, allow, err := s.libraries(lib, allow)
+	b, err := compile.Select(lib, allow)
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	if len(files) == 0 && !isBuiltin(libs, top) {
+	if len(files) == 0 && !b.Has(top) {
 		return s.usageError("no input files: name them on the command line or in the spec's \"files\"")
 	}
 	if !s.read(files) {
 		return exitUsage
 	}
-	d := s.compile(libs, allow)
-	var sm *sim.Sim
-	code := exitCompile
-	var watched []column
-	if d != nil {
-		_, sm, code = s.netlist(d, top)
-		if code == exitUsage {
-			return exitUsage
-		}
-		if code == exitOK {
-			watched = s.watchedColumns(sm)
-		}
+	d := s.compile(b)
+	sm, err := d.Build(top, s.simOptions())
+	if err != nil {
+		return s.usageError("%v", err)
 	}
-	s.finish(d)
-	errs, _ := s.split()
-	if code != exitOK || len(errs) > 0 {
+	var watched []column
+	if sm != nil {
+		watched = s.watchedColumns(d, sm)
+	}
+	diags := s.found(d)
+	if sm == nil {
 		if s.opts.json {
+			errs, _ := split(diags)
 			writeJSON(s.stdout, spec.Result{Errors: errs, Results: []spec.Case{}})
 		} else {
-			s.writeText()
+			s.writeText(diags)
 		}
 		return exitCompile
 	}
 	if !s.opts.json {
-		s.writeText() // warnings
+		s.writeText(diags) // warnings
 	}
 	opts := spec.Options{Mem: memfile.Options{BigEndian: s.opts.bigEndian}}
 	closeTrace := func() error { return nil }
