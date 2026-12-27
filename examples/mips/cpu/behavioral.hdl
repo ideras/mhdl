@@ -1,15 +1,22 @@
 // The single-cycle MIPS32 CPU of cpu.hdl, written with the behavioral
-// constructs: registers and register arrays, operators, select and run-time
-// indexes. It runs the same programs, with the same results: its specs,
-// behavioral_*.json, are those of cpu.hdl with a reset, and name the same
-// memories (top.imem, top.rf, top.dmem). Only the shifts stay
-// in a chip, the mips ALU: the language has no shift on signals.
+// constructs: registers and register arrays, operators, select, run-time
+// indexes, and a struct for the control signals. It runs the same programs,
+// with the same results: its specs, behavioral_*.json, are those of cpu.hdl
+// with a reset, and name the same memories (top.imem, top.rf, top.dmem). Only
+// the shifts stay in a chip, the mips ALU: the language has no shift on
+// signals.
 //
 //   mhdl test --spec examples/mips/cpu/behavioral_sum.json
 //
 // rst sets the PC to the first instruction, as a reset does in hardware: a
 // run drives it in cycle 0 (--drive 'rst=0:1, 1:0'), and while it is 1 the
 // CPU writes nothing.
+
+// The control signals of the CPU, one field each.
+struct Control {
+    regDst, aluSrc, memToReg, regWrite, memRead, memWrite, branch,
+    aluOp[2]
+}
 
 chip BehavioralCpu {
     in clock clk;
@@ -36,19 +43,16 @@ chip BehavioralCpu {
         // ---- decode ----
         wire op <- inst[31..26], rs <- inst[25..21], rt <- inst[20..16],
              rd <- inst[15..11], shamt <- inst[10..6], funct <- inst[5..0];
-        // One row per instruction: regDst, aluSrc, memToReg, regWrite,
-        // memRead, memWrite, branch and the two bits of aluOp.
-        wire control[9] <- select op {
-            6'h00: 9'b1_0_0_1_0_0_0_10,   // R-type
-            6'h08: 9'b0_1_0_1_0_0_0_00,   // addi
-            6'h23: 9'b0_1_1_1_1_0_0_00,   // lw
-            6'h2B: 9'b0_1_0_0_0_1_0_00,   // sw
-            6'h04: 9'b0_0_0_0_0_0_1_01,   // beq
-            _:     9'b0_0_0_0_0_0_0_00    // any other op does nothing but pc + 4
+        // One row per instruction, with the signals it needs; '_' is the rest.
+        wire Control ctl <- select op {
+            6'h00: Control { regDst: '1, regWrite: '1, aluOp: 2'b10, _: '0 },               // R-type
+            6'h08: Control { aluSrc: '1, regWrite: '1, _: '0 },                             // addi
+            6'h23: Control { aluSrc: '1, memToReg: '1, regWrite: '1, memRead: '1, _: '0 },  // lw
+            6'h2B: Control { aluSrc: '1, memWrite: '1, _: '0 },                             // sw
+            6'h04: Control { branch: '1, aluOp: 2'b01, _: '0 },                             // beq
+            _:     Control { _: '0 }                   // any other op does nothing but pc + 4
         };
-        wire regDst <- control[8], aluSrc <- control[7], memToReg <- control[6], regWrite <- control[5],
-             memRead <- control[4], memWrite <- control[3], branch <- control[2], aluOp <- control[1..0];
-        wire aluCtl[4] <- select aluOp {
+        wire aluCtl[4] <- select ctl.aluOp {
             0: 4'b0010,                     // lw, sw, addi: add
             1: 4'b0110,                     // beq: sub
             2: select funct {
@@ -66,21 +70,21 @@ chip BehavioralCpu {
                },
             3: 4'b0000
         };
-        wire wa[5]    <- select regDst { 1: rd, 0: rt };
+        wire wa[5]    <- select ctl.regDst { 1: rd, 0: rt };
         wire rd1[32]  <- rf[rs], rd2[32] <- rf[rt];
         wire imm32[32] <- {{16{inst[15]}}, inst[15..0]};   // sign extension
 
         // ---- execute ----
-        wire aluB[32] <- select aluSrc { 1: imm32, 0: rd2 };
+        wire aluB[32] <- select ctl.aluSrc { 1: imm32, 0: rd2 };
         ALU<32> alu(a <- rd1, b <- aluB, shamt <- shamt, op <- aluCtl, y -> aluY, zero -> zero);
 
         // ---- memory and write-back ----
-        wire memData[32] <- select memRead { 1: dmem[aluY[11..2]], 0: '0 };
-        wire wb[32]      <- select memToReg { 1: memData, 0: aluY };
-        wire write       <- regWrite & (wa != 'd0);
+        wire memData[32] <- select ctl.memRead { 1: dmem[aluY[11..2]], 0: '0 };
+        wire wb[32]      <- select ctl.memToReg { 1: memData, 0: aluY };
+        wire write       <- ctl.regWrite & (wa != 'd0);
         on rising clk {
-            rf[wa]            <- select {rst, write}    { 2'b01: wb,  _: rf[wa] };
-            dmem[aluY[11..2]] <- select {rst, memWrite} { 2'b01: rd2, _: dmem[aluY[11..2]] };
+            rf[wa]            <- select {rst, write}        { 2'b01: wb,  _: rf[wa] };
+            dmem[aluY[11..2]] <- select {rst, ctl.memWrite} { 2'b01: rd2, _: dmem[aluY[11..2]] };
         }
 
         // ---- next PC ----
@@ -88,10 +92,10 @@ chip BehavioralCpu {
         on rising clk {
             pc <- select rst {
                 1: 32'h00400000,
-                0: select (branch & zero) { 1: brTarget, 0: pc4 }
+                0: select (ctl.branch & zero) { 1: brTarget, 0: pc4 }
             };
         }
 
-        probe pc, inst, aluY, regWrite;
+        probe pc, inst, aluY, ctl.regWrite;
     }
 }

@@ -109,6 +109,7 @@ func TestExamples(t *testing.T) {
 		{"../../examples/mips/regfile/mipsregs.hdl"},
 		{"../../examples/core/arrays/arrays.hdl"},
 		{"../../examples/mips/cpu/behavioral.hdl"},
+		{"../../examples/core/pipeline/pipeline.hdl"},
 	}
 	for _, set := range sets {
 		if diags := checkFiles(t, set...); len(diags) > 0 {

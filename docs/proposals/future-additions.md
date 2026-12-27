@@ -1,6 +1,6 @@
 # Mini-HDL: Future Additions (Proposal)
 
-Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Built so far: the enums (§1), on Dec 27, 2026; the spec has their rules.** The rest is not built. Until the end of the Q4 2026 period the tool takes bug fixes only, as v0.2 releases (v0.2.1, then v0.2.2), the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
+Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Built so far: the enums (§1) and the structs (§2), on Dec 27, 2026; the spec has their rules.** The rest is not built. Until the end of the Q4 2026 period the tool takes bug fixes only, as v0.2 releases (v0.2.1, then v0.2.2), the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
 
 This document refines the instructor's first draft, `mini-hdl-zero-cost-abstractions-proposal.md` (structs for bits, and enums). It adds his bench chip, in the syntax he gave on Nov 30, and records his decision to keep one clock (§7). It also gathers what earlier proposals left for later:
 - the timing check, wildcard cases and registered out ports from `behavioral-constructs.md`;
@@ -147,6 +147,8 @@ cycle   rst  tick  state
 - **Becomes:** constants. Nothing changes in the netlist.
 
 ## 2. Structs
+
+Built on Dec 27, 2026: see *Structs* in the [language spec](../language-spec.md). Decided while building: a clock block also writes a register field by field, each field with its own hold; an undeclared signal takes the struct, or the enum, of the pin that drives it; `ctl[3]` is an error; a struct is reported as unused only when nothing reads any of its fields; tests give a struct by field or as an object of fields; and a register is one box in `mhdl graph`.
 
 ### Review of the draft
 

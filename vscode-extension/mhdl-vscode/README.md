@@ -12,8 +12,9 @@ gates up to a single-cycle MIPS32 processor.
   the Problems panel. **Mini-HDL: Check This File** in the Command Palette
   checks again.
 - Highlighting for chips, generics, `in` / `out` / `wire` / `const`, the clock
-  line `in clock clk;`, `enum` declarations, typed signals
-  (`reg Light state;`) and members (`$Light.Red`), `reg` lines and `on rising clk { ... }` clock blocks, `for` / `if`,
+  line `in clock clk;`, `enum` and `struct` declarations, typed signals
+  (`reg Light state;`), members (`$Light.Red`) and struct values
+  (`Control { regDst: '1, _: '0 }`), `reg` lines and `on rising clk { ... }` clock blocks, `for` / `if`,
   `select`, `init` and `names` statements with their cell names (`"$gp"`),
   sized, unsized (`'d1`, `'h3F`) and fill literals, compile-time values
   (`$LIMIT`, `${LIMIT}`, `${LIMIT:N}`), the operators on signals (`~ & | ^ + - ==`

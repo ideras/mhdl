@@ -44,7 +44,7 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | --- | --- |
 | Comments | `// to end of line` and `/* block, not nested */`. A block of `//` lines directly above `chip`, with no blank line between, is the chip's documentation, and a `//` comment after a port line's `;` documents the pins of that line; `mhdl chips` shows both |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
-| Keywords | `chip in out impl wire const for if else probe true false select reg` (reserved, never usable as names). `clock` after `in`, `on rising` at the start of a statement, and `init` and `names` at the start of a statement before a memory's path and `{`, are words only there; so is `enum` at the start of a declaration at the top level of a file |
+| Keywords | `chip in out impl wire const for if else probe true false select reg` (reserved, never usable as names). `clock` after `in`, `on rising` at the start of a statement, and `init` and `names` at the start of a statement before a memory's path and `{`, are words only there; so are `enum` and `struct` at the start of a declaration at the top level of a file |
 | Discard name | `_` means "unused output" in a connection |
 | Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). It has no width, and is used only in compile-time expressions, generic arguments, repetition counts and `select` labels |
 | Sized literal | `<width>'<base><digits>`: `32'd4`, `5'd31`, `8'hFF`, `1'b0`. The value must fit the width |
@@ -52,9 +52,10 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | Unsized literal | `'d1`, `'h3F`, `'b101`: a number with a base and no width, which takes the width of the other operand or of what it connects to, and must fit (E022). See Behavioral shorthand |
 | Compile-time value | `$NAME`, or the same written `${NAME}`: the value of a parameter, `const` or loop variable, zero-extended to the width of the pin it connects to, such as `$LIMIT` or `${LIMIT}`. `${NAME:WIDTH}`: the same value with its own width, a compile-time expression such as `${LIMIT:8}` or `${LIMIT:N}`, which must then match the pin (E020). Either way the value must fit (E022) |
 | Enum member | `$Light.Red`: a constant with the width of its enum (see Enums) |
+| Struct value | `Control { regDst: '1, _: '0 }`: a value for each field of a struct (see Structs) |
 | `true` / `false` | Aliases for `1'b1` and `1'b0` |
 | String | `"$gp"`: the name of a memory cell, on one line, with no escapes. Valid only in `init` and `names` (see Memory contents and cell names), and E001 anywhere else |
-| Punctuation | `<-  ->  ..  [ ]  ( )  { }  < >  ,  ;  :  =  $`, and `.` in the target of `init` and `names` (`cpu.rf`) and in an enum member (`$Light.Red`) |
+| Punctuation | `<-  ->  ..  [ ]  ( )  { }  < >  ,  ;  :  =  $`, and `.` in the target of `init` and `names` (`cpu.rf`), in an enum member (`$Light.Red`) and before a field (`ctl.regDst`) |
 | Compile-time operators | `+ - * / %  << >>  == != < <= > >=  && \|\|` |
 | Operators on signals | `~ & \| ^  + -  == != < <= > >=` (see Behavioral shorthand) |
 | Compile-time functions | `clog2(x)`: the number of bits needed to index `x` items, the smallest `k` with `1 << k >= x`; `clog2(1)` is 0 |
@@ -242,9 +243,9 @@ chip TrafficLight {
 ```
 
 - **Declaration.** The width goes in brackets after the name, and every value is written: a sized literal of that width (E020), or an integer that fits (E022). There is no automatic numbering, since the codes are part of the hardware. A comma may follow the last value.
-- **Names.** Chips and enums share one set of names (E034), and an enum cannot have the name of a built-in chip. Inside an enum, names and values are unique (E055): several cases that give one value belong in the `select` that uses it, as in `0x20, 0x21: $AluOp.Add`.
+- **Names.** Chips, enums and structs share one set of names (E034), and an enum cannot have the name of a built-in chip. Inside an enum, names and values are unique (E055): several cases that give one value belong in the `select` that uses it, as in `0x20, 0x21: $AluOp.Add`.
 - **Members.** `$Light.Red` is a constant with the enum's width, as `${NAME:WIDTH}` is. It is a value, a `select` label or a value of `init`. It is not part of compile-time expressions or generic arguments.
-- **Typed signals.** `wire Light next`, `reg Light state;`, `in Light now;` and `out Light now;` take the width of the enum, with no brackets, and the type holds for every name of the line. An array cannot have a type.
+- **Typed signals.** `wire Light next`, `reg Light state;`, `in Light now;` and `out Light now;` take the width of the enum, with no brackets, and the type holds for every name of the line. An array cannot have a type. A signal declared by being driven takes the enum of what drives it, as it takes the width.
 - **A typed signal is still a bus.** Any value of its width can drive it, and it connects to any pin of its width. A `select` on it covers every value of the width (E024), so a `Light`, with three names for four values, keeps its `_`.
 - **Cost.** None: the netlist is that of the same chip with `[2]` and numbers, and `--allow` has nothing to count.
 
@@ -253,6 +254,57 @@ chip TrafficLight {
 **What the tool reads.** A test spec, `--set`, `--drive` and `--until` take the name of a value where the signal or the register is typed: `"top.state": "Red"`, `--until state==Red`.
 
 **Traces.** A VCD file holds numbers. With `--trace run.vcd` the tool writes one more file for each enum of the traced signals, `run.vcd.Light.txt`, which GTKWave reads as a translate filter file: select the signal, then *Edit > Data Format > Translate Filter File > Enable and Select*. The filter matches the signal in hex, GTKWave's default. With `--enums numbers` these files are not written.
+
+## Structs
+
+A struct names a bundle of fields: the control signals of a CPU, or what a pipeline register holds. It is declared at the top level of a file, outside the chips, and is visible to the whole design.
+
+```
+struct Control {
+    regDst, aluSrc, memToReg, regWrite, memRead, memWrite, branch,
+    aluOp[2]
+}
+struct IfId { pc4[32], inst[32] }
+
+chip Front {
+    in clock clk;
+    in  pc4[32], inst[32], stall, flush;
+    out Control ctl;
+    out rs[5];
+    reg IfId ifid;
+    impl {
+        on rising clk {
+            ifid <- select {flush, stall} {
+                2'b00: IfId { pc4: pc4, inst: inst },
+                2'b01: ifid,                             // a stall holds it
+                _:     IfId { _: '0 }                    // a flush puts a bubble in it
+            };
+        }
+        ctl <- select ifid.inst[31..26] {
+            6'h00: Control { regDst: '1, regWrite: '1, aluOp: 2'b10, _: '0 },
+            6'h04: Control { branch: '1, aluOp: 2'b01, _: '0 },
+            _:     Control { _: '0 }
+        };
+        rs <- ifid.inst[25..21];
+    }
+}
+```
+
+- **Declaration.** Fields are written like ports and separated by commas: a name, with a width in brackets (a number), or 1 bit without one. A field may have an enum or another struct as its type, `AluOp op` or `Control ctl`, and that type is for this field only. A field name is unique in its struct (E055), a struct cannot hold itself (E051), and it has at most 4,096 bits (E052). A comma may follow the last field.
+- **Typed signals.** `wire Control ctl`, `reg IfId ifid`, `in Control ctl` and `out Control ctl`; the type holds for every name of the line. An array cannot have a type. A signal declared by being driven takes the struct of what drives it, so in `Decode d(..., ctl -> ctl)` the new `ctl` is a `Control`.
+- **Fields are signals.** `ctl.regDst` is read and driven as any signal is, with bits of its own (`ctl.aluOp[1]`, `ifid.inst[25..21]`), and `idex.ctl.aluOp` is a field of a field. The bits of the whole have names and not numbers, so `ctl[3]` is E025.
+- **A value** names its struct and gives every field once (E026), in any order. `_` gives the fields left out. Each value is a signal, a constant or an expression of the field's width (E020). A field the struct does not have is E025.
+- **Driving.** A signal of a struct is driven whole, by a value, by a signal of its type, by `'0` or `'1`, or by a `select` of these; or field by field. Every bit still has one driver (E030, E031).
+- **Types match.** A struct takes no value of another struct (E027), even one with the same fields, which catches an ID/EX register wired to a stage that takes an EX/MEM.
+- **A struct is also a bus** when it has at most 64 bits, its first field in the high bits: it takes and gives a bus of its width, as in `ctl <- raw`, `{ctl, x}` or `ctl == other`. A bigger one is used by field, or whole between signals of its type (E052).
+- **Registers.** A clock block writes a register whole, or field by field with one statement for each (E037 for a field written twice). A hold names what the statement writes: `ifid`, or `ifid.pc4` for that field alone. A field that nothing writes is W006.
+- **Unused fields** are not reported, since a stage of a pipeline may have no use for some. A struct with no field read is W001.
+- **Ports.** A pin declared with a struct takes one connection, for all of its fields.
+- **Cost.** None: the fields are signals, and whole values are wiring. A register is a `Reg` for each field, all with one enable when it is written whole, and `--allow` counts it as `Reg`. A `select` between structs of more than 64 bits is a multiplexer for each field.
+
+**What the tool shows.** A table has a column for each field, `ctl.regDst`. `--watch top.ctl` and `probe ctl;` show every field, `--watch top.ctl.aluOp` one, and `--dump top.ifid` the cell of each field of a register. A trace groups the fields under the signal. In a diagram a register is one box with a pin for each field, and a constant row of a `select` names the fields that are not 0.
+
+**What the tool reads.** `--set`, `--drive`, `--until` and a test spec take a field by its path, `"top.ifid.inst": 5`. A vector's `set` and `expect`, `init` and `expect.state` also take an object of fields, as they take cells: `"top.ifid": { "pc4": 4, "inst": 5 }`. A field of a struct inside is `"ctl.aluOp"`. One number for a whole struct is an error.
 
 ## Arrays and run-time indexes
 
@@ -839,7 +891,7 @@ A vector's `set` and `expect` also take cells of memories, so the test of a sing
 
 **A value given twice.** A top input or a cell takes one value in each list: in all the `--set` flags of a command, in the `set` of one vector, in `init`. Two values are an error (exit code 4), also under two names, such as `4` and `$a0`, or `en` and `top.en`; and so is a key written twice in any object of a spec. A list still replaces what an earlier one gave: `--set` replaces a cell that `--load` filled.
 
-Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators; for a signal or register declared with an enum, also the name of a value (`"Red"`). They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
+Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators; for a signal or register declared with an enum, also the name of a value (`"Red"`); for one declared with a struct, an object of its fields (see *Structs*). They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
 
 **Inputs over time.** A Verilog test bench drives a reset with a process (`rst = 1; #20 rst = 0;`). Mini-HDL writes the same thing as data: a *waveform*, the times at which a top input changes and its value from each time on. A run test gives it in `drive`, and `mhdl run` in `--drive`, once for each input:
 
@@ -925,26 +977,29 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E022 | Literal does not fit | `'8'd300' does not fit in 8 bits` | `8 bits hold 0 to 255; 300 needs 9 bits, as in 9'd300` |
 | E023 | Bare integer or parameter used as a signal | `'1' is a bare integer, not a signal`; `'LIMIT' is a parameter, not a signal` | `write 'd1, which takes the width of 'count', or 8'd1`; `use '$LIMIT' to make a signal from its value` |
 | E024 | `select` does not cover every value of its selector | `select on 'op' does not cover 2 and 3` | `add a '_:' arm, or the missing values` |
+| E025 | No such field, or the bits of a struct used by number | `'Control' has no field 'regDest'`; `'ctl' is a Control, so its bits have names, not numbers` | `did you mean 'regDst'?`; `use a field, such as ctl.regDst` |
+| E026 | A struct value gives a field twice, or misses one with no `_` | `'regDst' is given twice in 'Control { … }'`; `'Control { … }' does not give aluSrc and aluOp` | `give every field a value, or add '_: '0' for the ones left out` |
+| E027 | A value of another struct | `'idex' is an IdEx, but pin 'exmem' of Memory takes an ExMem` | `two structs are two types, even with the same fields: build the value it takes, as in 'ExMem { aluY: ..., _: '0 }'` |
 | E030 | Bit has two drivers | `bit 3 of 'z' has two drivers: 'u1.y' and 'u2.y'` | `drive each bit from one place, or choose between the values with a Mux` |
 | E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |
 | E032 | Unknown name, or a target that cannot be driven: an `in` port, a run-time index | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip`; `'q[sel]' picks at run time, so it cannot be driven` | `did you mean 'b'?` |
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
-| E034 | Duplicate name of a chip or an enum | `chip 'Half' is already defined at line 3`; `chip 'Light' is already defined at line 3, as an enum`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
+| E034 | Duplicate name of a chip, an enum or a struct | `chip 'Half' is already defined at line 3`; `chip 'Light' is already defined at line 3, as an enum`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
 | E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
 | E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; `on rising tick: 'tick' is not the clock of chip SlowCounter` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
 | E037 | A register written out of place | `'pc' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers`; `'r' is written twice, but a register array has one write port` | `a register changes only at the clock edge: 'on rising clk { pc <- ...; }'`; `write each register in one statement, and choose between its values with select` |
 | E040 | Combinational loop (through inputs not sampled at the edge) | `combinational loop: alu -> mux1 -> alu` | `every loop must pass through a register (Reg or DFF), or through an input that is sampled at the edge` |
 | E050 | Generic argument missing or invalid, including the `BASE` and `STRIDE` of a `reg` line | `chip Eq needs a value for 'N'`; `'reg' has no parameter 'STRDE'` | `the chip is Eq<N>; give 'N' a value, such as Eq<N = 8>` |
-| E051 | Elaboration limit exceeded | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
+| E051 | Elaboration limit exceeded, or a struct that holds itself | `more than 100,000 instances`, `memories need more than 4,194,304 cells` | `the memories of a design may hold 4,194,304 cells in all; give this one a smaller DEPTH` |
 | E052 | Invalid compile-time value, including the size of an array | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits`; `'q' has 100000 elements, but a wire array has at most 65,536` | for a repetition count of 0: `... choose the value with an 'if'` |
 | E053 | Invalid `init` | `a reg starts at 0, so 'pc' takes no init`; `table has no cell 16: its cells are 0 to 15`; `'$gq' is not a cell name of rf`; `Not is not a memory, so 'n' takes no init`; `register 0 of rf is hardwired to 0, so it takes no init` | `did you mean '$gp'?` |
 | E054 | Invalid `names` | `'8' cannot name a cell: it reads as an address`; `'$t0' names cells 8 and 9`; `Reg has one cell, so 'pc' takes no names`; `the cells of regs.rf are named twice, in Regs and in Cpu` | `a name is an optional '$', then letters, digits and '_'` |
-| E055 | An enum declares a name or a value twice | `'Sub' is declared twice in AluOp`; `4'b0010 is both Add and Addu` | `each value has one name, and each name one value: rename one of them` |
+| E055 | An enum declares a name or a value twice, or a struct a field | `'Sub' is declared twice in AluOp`; `4'b0010 is both Add and Addu` | `each value has one name, and each name one value: rename one of them` |
 | E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
 | W001 | Wire, implicit signal, register or clock never read | `wire 'tmp' is never used`; `register 'spare' is never read`; `the clock 'clk' is never used` | `remove it if the chip does not need it` |
 | W002 | Watch path matches nothing, or only the clock outside a trace | `--watch 'top.add.carry' not found`; `--watch 'clk' is the clock, which has no value during a cycle` | `the pins of top.add are a, b, cin, sum and cout` |
 | W003 | User chip replaces a built-in chip | `chip 'Not' in gates.hdl replaces the built-in Not` | `rename it to keep the built-in, or hide this warning with -Wno-W003` |
-| W004 | A `select` arm `_` that no value reaches | `every value of 'sel' has an arm, so '_' is never taken` | `remove it` |
+| W004 | A `_` that stands for nothing: in a `select`, or in a struct value | `every value of 'sel' has an arm, so '_' is never taken`; `every field of 'Control { … }' is given, so '_' gives nothing` | `remove it` |
 | W005 | `'1` as an operand of `+`, `-` or a comparison | `'1 is all ones here (0xff), not the number 1` | `write 'd1 for the number 1` |
 | W006 | A register that no clock block writes | `register 'state' is never written, so it stays at 0` | `write it in a clock block: 'on rising clk { state <- ...; }'` |
 
@@ -1024,7 +1079,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes forty-seven choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes fifty choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -1074,6 +1129,9 @@ This draft makes forty-seven choices on your behalf, and each is easy to reverse
 - An enum is constants, declared outside the chips, with its width and every value written. A typed signal is still a bus: the type only names its values, so nothing checks that a value has a name.
 - Text shows the names of an enum and JSON its numbers, so programs that read JSON do not change; `--enums` chooses the other one.
 - An enum with a built-in chip's name is error E034, not warning W003: it cannot replace the chip.
+- A struct is a bundle of signals, one for each field, and not a bus with named slices, so a pipeline register can have more than 64 bits. A small one is also a bus of its width.
+- A struct takes no value of another struct, even of the same width, though it takes a plain bus of its width.
+- Fields that nothing reads are not reported, and tests give a struct by field, never as one number.
 - `mhdl graph` draws one chip, one level deep, in Graphviz's DOT: a user chip inside is a box that is not opened, and each construct is the box of the chip it becomes, so a behavioral design shows its hardware. DOT rather than Mermaid, because a schematic needs edges that meet a pin of a box, which Mermaid cannot draw. The `graph` package holds the diagram apart from its writer, so another format can be added.
 
 **Open questions**

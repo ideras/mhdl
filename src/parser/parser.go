@@ -25,9 +25,13 @@ func ParseFile(f *source.File) (*ast.File, diag.List) {
 	file := &ast.File{Source: f}
 	p.run(func() {
 		for p.tok.Kind != lexer.EOF {
-			// 'enum' is a word only here: a signal may be called enum.
+			// 'enum' and 'struct' are words only here: a signal may be called enum.
 			if p.tok.Kind == lexer.Ident && p.tok.Text == "enum" {
 				file.Enums = append(file.Enums, p.enum())
+				continue
+			}
+			if p.tok.Kind == lexer.Ident && p.tok.Text == "struct" {
+				file.Structs = append(file.Structs, p.strct())
 				continue
 			}
 			file.Chips = append(file.Chips, p.chip())
@@ -62,7 +66,7 @@ type parser struct {
 	diags    diag.List
 	fatal    *diag.Diagnostic
 	strs     bool // inside the braces of init or names: strings are cell names
-	paths    bool // in the target of init or names: '.' joins labels
+	paths    bool // in the target of init or names, or a field: '.' joins names
 }
 
 // bailout unwinds the parser after the first syntax error.
@@ -237,10 +241,60 @@ func (p *parser) enum() *ast.Enum {
 	return e
 }
 
+// strct parses "struct NAME { FIELD, ... }". A comma may follow the last
+// field.
+func (p *parser) strct() *ast.Struct {
+	start := p.tok.Span
+	p.next()
+	s := &ast.Struct{Name: p.ident("a name after 'struct'")}
+	name := s.Name.Name
+	p.expect(lexer.LBrace, fmt.Sprintf("after 'struct %s'", name))
+	for p.tok.Kind != lexer.RBrace {
+		from := p.tok.Span
+		f := &ast.Field{}
+		if p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Ident {
+			f.Type = p.ident("")
+		}
+		f.Name = p.ident(fmt.Sprintf("a field of '%s'", name))
+		if p.tok.Kind == lexer.LBrack {
+			if f.Type != nil {
+				p.fail(p.errHere("'%s' takes its width from %s, so it has no brackets", f.Name.Name, f.Type.Name).
+					WithHelp("write '%s %s', or leave the type out", f.Type.Name, f.Name.Name))
+			}
+			p.next()
+			f.Width = p.expr(false)
+			p.expect(lexer.RBrack, fmt.Sprintf("after the width of '%s'", f.Name.Name))
+			if p.tok.Kind == lexer.LBrack {
+				p.fail(p.errHere("a field cannot be an array").
+					WithHelp("give each element a field of its own"))
+			}
+		}
+		s.Fields = append(s.Fields, f)
+		if p.tok.Kind == lexer.Comma {
+			p.next()
+			continue
+		}
+		if p.tok.Kind != lexer.RBrace {
+			d := p.errAt(p.afterPrev(), "expected ',' or '}' after '%s'", p.textSince(from))
+			if p.tok.Kind == lexer.Semi {
+				d.WithHelp("the fields of a struct are separated by commas")
+			}
+			p.fail(d)
+		}
+	}
+	if len(s.Fields) == 0 {
+		p.fail(p.errHere("struct '%s' has no fields", name).
+			WithHelp("list its fields like ports, as in 'struct IfId { pc4[32], inst[32] }'"))
+	}
+	end := p.expect(lexer.RBrace, fmt.Sprintf("to close struct '%s'", name))
+	s.At = start.To(end.Span)
+	return s
+}
+
 func (p *parser) chip() *ast.Chip {
 	start := p.tok.Span
 	if p.tok.Kind != lexer.Chip {
-		want := "'chip' or 'enum'"
+		want := "'chip', 'enum' or 'struct'"
 		if p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip") {
 			want = "'chip'"
 		}
@@ -250,6 +304,8 @@ func (p *parser) chip() *ast.Chip {
 			d.WithHelp("keywords are lower case: write 'chip'")
 		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "enum"):
 			d.WithHelp("write it in lower case: 'enum'")
+		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "struct"):
+			d.WithHelp("write it in lower case: 'struct'")
 		case p.tok.Kind == lexer.RBrace:
 			d.WithHelp("this '}' has no matching '{'")
 		}
@@ -400,8 +456,13 @@ func (p *parser) decls(what string, kind declKind) []*ast.Decl {
 		name := p.ident(what)
 		d := &ast.Decl{At: name.At, Type: typ, Name: name}
 		if typ != nil && p.tok.Kind == lexer.LBrack {
-			p.fail(p.errHere("'%s' takes its width from %s, so it has no brackets", name.Name, typ.Name).
-				WithHelp("write '%s %s', or leave the type out; arrays of a type are not part of the language yet", typ.Name, name.Name))
+			d := p.errHere("'%s' takes its width from %s, so it has no brackets", name.Name, typ.Name)
+			if len(ds) > 0 {
+				d.WithHelp("a type is for every name of its line: declare '%s' on a line of its own", name.Name)
+			} else {
+				d.WithHelp("write '%s %s', or leave the type out; arrays of a type are not part of the language yet", typ.Name, name.Name)
+			}
+			p.fail(d)
 		}
 		if p.tok.Kind == lexer.LBrack {
 			p.next()
@@ -490,6 +551,14 @@ func (p *parser) stmt() ast.Stmt {
 		switch next.Kind {
 		case lexer.LArrow, lexer.RArrow, lexer.LBrack:
 			return p.assignFromRef()
+		case lexer.Dot:
+			if next.Span.Start == t.Span.End { // not "init .rf"
+				return p.assignFromRef()
+			}
+		case lexer.LBrace:
+			if p.structLitAhead() {
+				return p.assignFromValue()
+			}
 		case lexer.Assign:
 			p.fail(p.errAt(next.Span, "unexpected '=' after '%s'", t.Text).
 				WithHelp("connect signals with arrows: '%s <- signal;' drives %s from a signal", t.Text, t.Text))
@@ -538,11 +607,12 @@ func (p *parser) clockBlock() *ast.ClockBlock {
 		case t.Kind == lexer.Ident && t.Text == "on" && p.peek(1).Text == "rising":
 			p.fail(p.errHere("clock blocks do not nest").
 				WithHelp("close this block before opening another, or write both registers in one block"))
-		case t.Kind == lexer.Ident && (p.peek(1).Kind == lexer.LArrow || p.peek(1).Kind == lexer.LBrack || p.peek(1).Kind == lexer.RArrow):
+		case t.Kind == lexer.Ident && (p.peek(1).Kind == lexer.LArrow || p.peek(1).Kind == lexer.LBrack || p.peek(1).Kind == lexer.RArrow ||
+			p.peek(1).Kind == lexer.Dot):
 			b.Body = append(b.Body, p.assignFromRef())
 		case t.Kind == lexer.LParen || t.Kind == lexer.Sized || t.Kind == lexer.Fill || t.Kind == lexer.Unsized ||
 			t.Kind == lexer.True || t.Kind == lexer.False || t.Kind == lexer.DollarName || t.Kind == lexer.DollarLBrace ||
-			t.Kind == lexer.LBrace:
+			t.Kind == lexer.LBrace || p.structLitAhead():
 			b.Body = append(b.Body, p.assignFromValue())
 		default:
 			p.fail(p.errHere("a clock block holds only register writes, found %s", t.Describe()).
@@ -873,8 +943,9 @@ func (p *parser) instance() *ast.InstanceStmt {
 		if len(s.Args) > 0 && continuesExpr(p.tok.Kind) {
 			d.WithHelp("a '>' inside '<...>' ends the list; put a comparison in parentheses, as in Foo<(N > 2)>")
 		}
-		if s.Chip.Name == "enum" {
-			d.WithHelp("an enum is declared at the top level of a file, outside the chips")
+		if s.Chip.Name == "enum" || s.Chip.Name == "struct" {
+			d.WithHelp("%s %s is declared at the top level of a file, outside the chips",
+				map[string]string{"enum": "an", "struct": "a"}[s.Chip.Name], s.Chip.Name)
 		}
 		p.fail(d)
 	}
@@ -1054,11 +1125,24 @@ func (p *parser) parts() []ast.Value {
 	}
 }
 
-// ref parses a signal reference: a name, then up to two brackets, each an
-// index, a slice (high..low) or a run-time index.
+// ref parses a signal reference: a name, or the path of a field of a struct
+// (ctl.aluOp), then up to two brackets, each an index, a slice (high..low) or
+// a run-time index.
 func (p *parser) ref(what string) *ast.Ref {
+	paths := p.paths
+	p.paths = paths || p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Dot
 	name := p.ident(what)
 	r := &ast.Ref{At: name.At, Name: name}
+	for p.paths && p.tok.Kind == lexer.Dot {
+		p.next()
+		f := p.ident(fmt.Sprintf("a field after '%s.'", r.Path()))
+		r.Fields = append(r.Fields, f)
+		r.At = name.At.To(f.At)
+	}
+	p.paths = paths
+	if len(r.Fields) > 0 { // messages about the brackets name the field
+		name = &ast.Ident{At: r.At, Name: r.Path()}
+	}
 	if p.tok.Kind != lexer.LBrack {
 		return r
 	}
@@ -1088,7 +1172,7 @@ type bracket struct {
 
 // bracket parses one index in brackets. An index that holds a name and
 // something only a signal expression has (a literal of a signal, '$', '&',
-// '|', '^', '~', braces, select, or a bracket of its own) is a signal
+// '|', '^', '~', braces, select, the '.' of a field, or a bracket of its own) is a signal
 // expression: a run-time index. Anything else is a compile-time expression,
 // which the elaborator may still find to name a signal (q[ra]).
 func (p *parser) bracket(name string) bracket {
@@ -1138,7 +1222,7 @@ func (p *parser) signalIndex() bool {
 		case lexer.Ident:
 			name = true
 		case lexer.Sized, lexer.Fill, lexer.Unsized, lexer.DollarName, lexer.DollarLBrace, lexer.Tilde,
-			lexer.Amp, lexer.Pipe, lexer.Caret, lexer.Select, lexer.True, lexer.False:
+			lexer.Amp, lexer.Pipe, lexer.Caret, lexer.Select, lexer.True, lexer.False, lexer.Dot:
 			signal = true
 		}
 	}

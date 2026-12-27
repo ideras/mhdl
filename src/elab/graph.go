@@ -44,22 +44,24 @@ func draw(t *chipType) *graph.Graph {
 	}
 	for _, s := range t.signals {
 		switch {
-		case s.count > 0, s.kind == sigIn, s.kind == sigOut, s.kind == sigReg:
-			// An array is its elements, or its box; a port is drawn; a
-			// register is its box.
+		case s.count > 0, s.strct != nil, s.kind == sigIn, s.kind == sigOut, s.kind == sigReg:
+			// An array is its elements, or its box; a struct is its fields; a
+			// port is drawn; a register is its box.
 		case s.kind == sigHidden && bus[s]:
 			dr.node[s] = dr.g.Add(&graph.Node{Kind: graph.Bus, Name: shown(s.name), Width: s.width})
 		case s.kind != sigHidden:
 			dr.node[s] = dr.g.Add(&graph.Node{Kind: graph.Wire, Name: s.name, Width: s.width})
 		}
 	}
-	boxes := make([]int, len(t.insts))
+	boxes := dr.structRegs()
 	for i, in := range t.insts {
-		boxes[i] = dr.g.Add(dr.box(in))
+		if boxes[i].in == nil {
+			boxes[i] = placeBox(dr.g.Add(dr.box(in)), in)
+		}
 		for k, o := range in.outputs {
 			if s := o.sig; s != nil && o.lo == 0 && o.width == s.width {
 				if _, named := dr.node[s]; !named {
-					dr.from[s] = graph.End{Node: boxes[i], Pin: k}
+					dr.from[s] = boxes[i].out[k]
 				}
 			}
 		}
@@ -68,11 +70,11 @@ func draw(t *chipType) *graph.Graph {
 		for k, o := range in.inputs {
 			if o.sig != nil {
 				from, bits := dr.source(o)
-				dr.edge(graph.Edge{From: from, To: graph.End{Node: boxes[i], Pin: k}, Width: o.width, FromBits: bits})
+				dr.edge(graph.Edge{From: from, To: boxes[i].in[k], Width: o.width, FromBits: bits})
 			}
 		}
 		for k, o := range in.outputs {
-			pin := graph.End{Node: boxes[i], Pin: k}
+			pin := boxes[i].out[k]
 			if o.sig == nil || dr.from[o.sig] == pin {
 				continue
 			}
@@ -98,6 +100,79 @@ func draw(t *chipType) *graph.Graph {
 		dr.edge(graph.Edge{From: from, To: to, Width: cp.src.width, FromBits: fromBits, ToBits: toBits})
 	}
 	return dr.g
+}
+
+// place says where the pins of an instance are drawn: its inputs and its
+// outputs.
+type place struct{ in, out []graph.End }
+
+// placeBox is the place of an instance with a box of its own.
+func placeBox(node int, in *inst) place {
+	p := place{in: []graph.End{}}
+	for k := range in.inputs {
+		p.in = append(p.in, graph.End{Node: node, Pin: k})
+	}
+	for k := range in.outputs {
+		p.out = append(p.out, graph.End{Node: node, Pin: k})
+	}
+	return p
+}
+
+// structRegs draws each register of a struct as one box, though it has a Reg
+// for each field: a pin for each field, and one enable when the fields share
+// it. It returns the places of those Regs, by instance.
+func (dr *drawing) structRegs() []place {
+	places := make([]place, len(dr.t.insts))
+	parts := map[*signal][]int{} // the Regs of each struct register
+	var order []*signal
+	for i, in := range dr.t.insts {
+		if !dr.isReg(in) || in.outputs[0].sig.fieldOf == nil {
+			continue
+		}
+		s := in.outputs[0].sig.root()
+		if parts[s] == nil {
+			order = append(order, s)
+		}
+		parts[s] = append(parts[s], i)
+	}
+	for _, s := range order {
+		first := dr.t.insts[parts[s][0]]
+		shared := true
+		for _, i := range parts[s] {
+			shared = shared && dr.t.insts[i].inputs[1] == first.inputs[1]
+		}
+		n := &graph.Node{Kind: graph.Box, Name: s.name, Chip: "Reg, " + s.strct.Name, Construct: true, Family: graph.Storage}
+		if first.clock.sig != nil {
+			n.Clock = first.clock.sig.name
+		}
+		node := dr.g.Add(n)
+		input := func(o operand, name string) graph.End {
+			pin := graph.Pin{Text: name, Tied: o.sig == nil}
+			if pin.Tied {
+				pin.Text += " <- " + constText(o)
+			}
+			n.Inputs = append(n.Inputs, pin)
+			return graph.End{Node: node, Pin: len(n.Inputs) - 1}
+		}
+		for k, i := range parts[s] {
+			in := dr.t.insts[i]
+			field := strings.TrimPrefix(in.label, s.name+".")
+			p := place{in: []graph.End{input(in.inputs[0], field)}}
+			if !shared {
+				p.in = append(p.in, input(in.inputs[1], field+" we"))
+			}
+			n.Outputs = append(n.Outputs, graph.Pin{Text: field})
+			p.out = []graph.End{{Node: node, Pin: k}}
+			places[i] = p
+		}
+		if shared {
+			we := input(first.inputs[1], "we")
+			for _, i := range parts[s] {
+				places[i].in = append(places[i].in, we)
+			}
+		}
+	}
+	return places
 }
 
 // box makes the node of an instance, with its pins in the order of its

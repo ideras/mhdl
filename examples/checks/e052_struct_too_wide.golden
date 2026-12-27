@@ -1,0 +1,4 @@
+examples/checks/e052_struct_too_wide.hdl:4:55: error[E052]: 'idex' has 69 bits, but a bus has at most 64
+    4 | chip Bus { in IdEx idex; out bits[64]; impl { bits <- idex; } }
+      |                                                       ^^^^
+  help: use its fields, such as idex.rs, or connect it whole to another IdEx

@@ -17,6 +17,7 @@ import (
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
@@ -117,7 +118,8 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 }
 
 // Values is what a spec gives to a path: one number, or, for a memory, an
-// object from cell names or addresses to numbers.
+// object from cell names or addresses to numbers, or, for a struct, one from
+// its fields.
 type Values struct {
 	One   Value
 	Cells Object[Value] // nil for one number
@@ -516,22 +518,27 @@ func (c *Case) compareAll(s *sim.Sim, label string, expect Object[Values]) error
 	return nil
 }
 
-// compareCells checks cells of the memory at path.
+// compareCells checks cells of the memory at path, or fields of a struct.
 func (c *Case) compareCells(s *sim.Sim, path string, cells Object[Value]) error {
-	m, err := s.FindMemory(path)
-	if err != nil {
-		return err
+	nameOf := func(key string) string { return path + "." + key }
+	if s.Struct(path) == nil {
+		m, err := s.FindMemory(path)
+		if err != nil {
+			return err
+		}
+		nameOf = func(key string) string {
+			if m.Layout().Depth > 1 {
+				return fmt.Sprintf("%s[%s]", path, key)
+			}
+			return path
+		}
 	}
 	for _, key := range sortedKeys(cells) {
 		e, err := s.ExpectCell(path, key, cells[key].V)
 		if err != nil {
 			return err
 		}
-		name := path
-		if m.Layout().Depth > 1 {
-			name = fmt.Sprintf("%s[%s]", path, key)
-		}
-		c.compare(name, e)
+		c.compare(nameOf(key), e)
 	}
 	return nil
 }
@@ -548,6 +555,9 @@ func cellValues(s *sim.Sim, path string, v Values) (Object[Value], error) {
 	if v.Cells != nil {
 		return v.Cells, nil
 	}
+	if fields := s.Struct(path); fields != nil {
+		return nil, fmt.Errorf("it is a struct: give an object of its fields, such as {\"%s\": 1}", strings.TrimPrefix(fields[0], elab.FullPath(path)+"."))
+	}
 	m, err := s.FindMemory(path)
 	if err != nil {
 		return nil, err
@@ -558,10 +568,12 @@ func cellValues(s *sim.Sim, path string, v Values) (Object[Value], error) {
 	return Object[Value]{"0": v.One}, nil
 }
 
-// setCells sets cells of the memory at path.
+// setCells sets cells of the memory at path, or fields of a struct.
 func setCells(s *sim.Sim, sets *sim.Settings, path string, cells Object[Value]) error {
-	if _, err := s.Loadable(path); err != nil {
-		return err
+	if s.Struct(path) == nil {
+		if _, err := s.Loadable(path); err != nil {
+			return err
+		}
 	}
 	for _, key := range sortedKeys(cells) {
 		if err := sets.Cell(path, key, cells[key].V); err != nil {

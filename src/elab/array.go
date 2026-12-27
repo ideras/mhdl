@@ -492,12 +492,16 @@ func (c *ctx) targetIndexed(s *signal, r rRef, w int, where, desc string, at sou
 	return c.targetSignal(e, sub, w, where, desc, at)
 }
 
-// quiet marks a signal, and the elements of an array, as having had an
+// quiet marks a signal, and the elements of an array or the fields of a
+// struct, as having had an
 // error, so that no more is said about their drivers.
 func quiet(s *signal) {
 	s.bad = true
 	for _, e := range s.elems {
 		e.bad = true
+	}
+	for _, f := range s.fields {
+		quiet(f)
 	}
 }
 

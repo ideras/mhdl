@@ -1,0 +1,4 @@
+examples/checks/e025_unknown_field.hdl:4:53: error[E025]: 'Control' has no field 'regDest'
+    4 | chip Field { in Control ctl; out y; impl { y <- ctl.regDest; } }
+      |                                                     ^^^^^^^
+  help: did you mean 'regDst'?

@@ -1,0 +1,4 @@
+examples/checks/e055_field_twice.hdl:3:34: error[E055]: 'inst' is declared twice in IfId
+    3 | struct IfId { inst[32], pc4[32], inst[32] }
+      |                                  ^^^^
+  help: each field needs a name of its own: rename one of them

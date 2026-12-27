@@ -1,4 +1,4 @@
-examples/checks/e032_enum_type.hdl:4:14: error[E032]: no enum named 'Ligth'
+examples/checks/e032_enum_type.hdl:4:14: error[E032]: no enum or struct named 'Ligth'
     4 | chip Id { in Ligth a; out Light y; impl { y <- a; } }
       |              ^^^^^
   help: did you mean 'Light'?

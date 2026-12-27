@@ -43,7 +43,7 @@ func TestEnumSyntax(t *testing.T) {
 		{"enum L[2] { A = N }", "expected the value of 'A', found", "a number or a sized literal"},
 		{"enum L[2] { A = 0 B = 1 }", "expected ',' or '}'", ""},
 		{"enum L[2] { }", "enum 'L' has no values", ""},
-		{"ENUM L[2] { A = 0 }", "expected 'chip' or 'enum'", "'enum'"},
+		{"ENUM L[2] { A = 0 }", "expected 'chip', 'enum' or 'struct'", "'enum'"},
 		{"chip A { in Light a[2]; }", "'a' takes its width from Light", "'Light a'"},
 		{"chip A { impl { y <- $Light.; } }", "a value of 'Light' after '$Light.'", ""},
 		{"chip A { impl { enum L[2] { A = 0 } } }", "", "top level of a file"},

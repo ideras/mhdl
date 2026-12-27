@@ -12,6 +12,7 @@ package elab
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,25 +43,28 @@ type Options struct {
 
 // Design holds the chips of every source file of one design.
 type Design struct {
-	opts     Options
-	names    map[string]declared // the chips and the enums
-	enums    map[string]*Enum
-	chips    map[string]*ast.Chip
-	order    []*ast.Chip
-	builtins map[string]*builtin.Spec
-	allow    map[string]bool
-	types    map[string]*chipType
-	stack    []string // chip types being elaborated, outermost first
-	diags    diag.Set
+	opts        Options
+	names       map[string]declared // the chips, the enums and the structs
+	enums       map[string]*Enum
+	structs     map[string]*Struct
+	chips       map[string]*ast.Chip
+	order       []*ast.Chip
+	structOrder []*Struct
+	builtins    map[string]*builtin.Spec
+	allow       map[string]bool
+	types       map[string]*chipType
+	stack       []string // chip types being elaborated, outermost first
+	diags       diag.Set
 }
 
-// New collects the chips and the enums of files. Two with one name are E034; a chip
+// New collects the chips, the enums and the structs of files. Two with one name are E034; a chip
 // with the name of a built-in replaces it, with warning W003.
 func New(files []*ast.File, opts Options) *Design {
 	d := &Design{
 		opts:     opts,
 		names:    map[string]declared{},
 		enums:    map[string]*Enum{},
+		structs:  map[string]*Struct{},
 		chips:    map[string]*ast.Chip{},
 		builtins: map[string]*builtin.Spec{},
 		types:    map[string]*chipType{},
@@ -79,14 +83,27 @@ func New(files []*ast.File, opts Options) *Design {
 		}
 	}
 	for _, f := range files {
-		enums := f.Enums
-		for _, c := range f.Chips {
-			// In the order of the file, so that the second of two
-			// declarations with one name gets the error.
-			for len(enums) > 0 && enums[0].At.Start < c.At.Start {
-				d.addEnum(enums[0])
-				enums = enums[1:]
+		enums, structs := f.Enums, f.Structs
+		// In the order of the file, so that the second of two declarations
+		// with one name gets the error.
+		types := func(end int) {
+			for {
+				e := len(enums) > 0 && enums[0].At.Start < end
+				s := len(structs) > 0 && structs[0].At.Start < end
+				switch {
+				case e && (!s || enums[0].At.Start < structs[0].At.Start):
+					d.addEnum(enums[0])
+					enums = enums[1:]
+				case s:
+					d.addStruct(structs[0])
+					structs = structs[1:]
+				default:
+					return
+				}
 			}
+		}
+		for _, c := range f.Chips {
+			types(c.At.Start)
 			name := c.Name.Name
 			if !d.define("chip", c.Name) {
 				continue
@@ -99,21 +116,22 @@ func New(files []*ast.File, opts Options) *Design {
 					WithHelp("rename it to keep the built-in, or hide this warning with -Wno-W003")
 			}
 		}
-		for _, e := range enums {
-			d.addEnum(e)
-		}
+		types(math.MaxInt)
+	}
+	for _, st := range d.structOrder {
+		d.layOut(st)
 	}
 	return d
 }
 
 // declared is a name of the top level of a file.
 type declared struct {
-	kind string // "chip", "enum"
+	kind string // "chip", "enum", "struct"
 	name *ast.Ident
 }
 
-// define declares a name at the top level of a file. The chips and the enums
-// of a design share one set of names (E034).
+// define declares a name at the top level of a file. The chips, the enums and the
+// structs of a design share one set of names (E034).
 func (d *Design) define(kind string, id *ast.Ident) bool {
 	name, now := id.Name, declared{kind, id}
 	prev, ok := d.names[name]
@@ -125,7 +143,7 @@ func (d *Design) define(kind string, id *ast.Ident) bool {
 	if prev.name.At.File != id.At.File {
 		where = prev.name.At.Position().String()
 	}
-	as := func(x declared) string { // a chip and an enum: say which is the other
+	as := func(x declared) string { // two kinds, a chip and an enum: say which is the other
 		if prev.kind == kind {
 			return ""
 		}

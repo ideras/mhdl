@@ -133,6 +133,8 @@ func (s *Sim) Everything() []Watch {
 // Resolve returns what a watch path names, in netlist order:
 //
 //   - a signal ("pc", "top.fa[3].cout") or a pin of a built-in ("top.alu.y");
+//   - a struct ("top.ctl"), which is all of its fields, or one of them
+//     ("top.ctl.regDst");
 //   - a memory cell ("top.rf.r[$t0]", "top.dmem.w[0x10010004]");
 //   - a memory: a one-cell memory ("top.pcReg") is its cell, and a larger
 //     one ("top.rf") is every cell.
@@ -152,6 +154,14 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 	if op, ok := s.nl.Lookup(path); ok {
 		return []Watch{{Path: path, Width: op.Width, Op: op}}, nil
 	}
+	if fields := s.nl.Struct(path); fields != nil {
+		var ws []Watch
+		for _, f := range fields {
+			op, _ := s.nl.Lookup(f)
+			ws = append(ws, Watch{Path: f, Width: op.Width, Op: op})
+		}
+		return ws, nil
+	}
 	if m, ok := s.Memory(path); ok {
 		return cells(path, m, 0, m.Layout().Depth), nil
 	}
@@ -164,6 +174,9 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 	case errNoCell:
 	default:
 		return nil, err
+	}
+	if msg, ok := s.nl.NoField(path); ok {
+		return nil, &PathError{Msg: msg, Help: "the path of a field goes on from its struct, as in top.ctl.regDst"}
 	}
 	return nil, &PathError{Msg: fmt.Sprintf("'%s' not found", path), Help: s.near(path)}
 }
@@ -257,7 +270,7 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 		}
 	}
 	for i, sig := range s.nl.Signals {
-		if !sig.Hidden && matchPath(pat, splitPath(sig.Path)) {
+		if !sig.Hidden && s.matchSignal(pat, sig.Path) {
 			add(s.SignalWatch(i))
 		}
 	}
@@ -291,6 +304,21 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 		return nil, &PathError{Msg: fmt.Sprintf("'%s' matches nothing", pattern), Help: help}
 	}
 	return out, nil
+}
+
+// matchSignal reports whether a pattern matches a signal, or a struct that
+// the signal is a field of: top.* takes in every field of top.ctl.
+func (s *Sim) matchSignal(pat []string, path string) bool {
+	for {
+		if matchPath(pat, splitPath(path)) {
+			return true
+		}
+		dot := strings.LastIndexByte(path, '.')
+		if dot < 0 || s.nl.Struct(path[:dot]) == nil {
+			return false
+		}
+		path = path[:dot]
+	}
 }
 
 // splitPath splits a path at its dots, but not at the dots of a slice

@@ -1,0 +1,16 @@
+// expect: E037  a register written whole and by field
+//   mhdl check examples/checks/e037_field_twice.hdl
+struct IfId { pc4[32], inst[32] }
+chip Fetch {
+    in clock clk;
+    in  IfId next;
+    out IfId now;
+    reg IfId ifid;
+    impl {
+        on rising clk {
+            ifid     <- next;
+            ifid.pc4 <- '0;
+        }
+        now <- ifid;
+    }
+}

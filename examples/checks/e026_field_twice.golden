@@ -1,0 +1,4 @@
+examples/checks/e026_field_twice.hdl:4:74: error[E026]: 'regDst' is given twice in 'Control { … }'
+    4 | chip Literal { in a; out Control ctl; impl { ctl <- Control { regDst: a, regDst: '0, _: '0 }; } }
+      |                                                                          ^^^^^^
+  help: give each field one value

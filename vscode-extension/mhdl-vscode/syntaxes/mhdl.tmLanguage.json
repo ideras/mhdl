@@ -13,6 +13,12 @@
       "include": "#enum-declaration"
     },
     {
+      "include": "#struct-declaration"
+    },
+    {
+      "include": "#struct-literal"
+    },
+    {
       "include": "#typed-declaration"
     },
     {
@@ -92,6 +98,27 @@
         },
         "2": {
           "name": "entity.name.type.enum.mhdl"
+        }
+      }
+    },
+    "struct-declaration": {
+      "comment": "struct Control { ... }: 'struct' is a word only before a name and '{'",
+      "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\{)",
+      "captures": {
+        "1": {
+          "name": "storage.type.struct.mhdl"
+        },
+        "2": {
+          "name": "entity.name.type.struct.mhdl"
+        }
+      }
+    },
+    "struct-literal": {
+      "comment": "Control { regDst: '1, _: '0 }: a name in PascalCase, '{' and a field or '_' with its ':'",
+      "match": "\\b([A-Z][A-Za-z0-9_]*)(?=\\s*\\{\\s*(?:[A-Za-z][A-Za-z0-9_]*|_)\\s*:)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.struct.mhdl"
         }
       }
     },

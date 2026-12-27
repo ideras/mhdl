@@ -1,0 +1,4 @@
+// expect: E055  'inst' is declared twice in IfId
+//   mhdl check examples/checks/e055_field_twice.hdl
+struct IfId { inst[32], pc4[32], inst[32] }
+chip Fetch { in IfId a; out y[32]; impl { y <- a.pc4; } }

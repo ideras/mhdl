@@ -108,7 +108,8 @@ expect 2 E060 -- check $C/gates/gates.hdl $C/gates/gates_bench.hdl --lib core --
 for spec in gates/gates adders/adders parts/parts counter/counter counter/drive counter/countto shiftreg/shiftreg \
             sevenseg/sevenseg sevenseg/sevenseg_init memincrement/memincrement \
             behavioral/sevenseg_table behavioral/demux behavioral/minmax \
-            behavioral/regcounter behavioral/traffic arrays/regfile8 arrays/sevenseg_rom arrays/dayname; do
+            behavioral/regcounter behavioral/traffic arrays/regfile8 arrays/sevenseg_rom arrays/dayname \
+            pipeline/pipeline; do
     expect 0  -- test --spec $C/$spec.json
 done
 # arrays: a run-time index is a Mux to --allow; an index past the last
@@ -138,6 +139,16 @@ shows 0 '!Yellow'                    -- run "${LIGHT[@]}" --until state==2 --wat
 shows 4 'its values are Green, Yellow, Red' -- run "${LIGHT[@]}" --until state==Blue
 expect 0      -- run "${LIGHT[@]}" --until state==Red --trace "$TMP/light.vcd" --watch state
 vcd "$TMP/light.vcd"
+# a struct: a column, a cell and a trace variable for each field
+PIPE=("$C/pipeline/pipeline.hdl" --lib core --drive 'valid=0:1, 3:0' --set a=200 --set b=100 --set limit=250 --cycles 6)
+shows 0 's1.valid  s1.total  s1.limit' -- run "${PIPE[@]}" --table --watch s1
+shows 0 'top.s1.total: 0x12c'        -- run "${PIPE[@]}" --until s1.valid==1 --dump top.s1
+shows 0 '"result.value": "0xfa"'     -- run "${PIPE[@]}" --until result.valid==1 --watch top.result --json
+shows 4 "did you mean 'total'?"      -- run "${PIPE[@]}" --until s1.totl==1
+shows 4 "is a struct: give its fields" -- run "${PIPE[@]}" --until s1==1
+expect 2 E060 -- check $C/pipeline/pipeline.hdl --lib core --allow Mux,Add,Lt
+expect 0      -- run "${PIPE[@]}" --trace "$TMP/pipeline.vcd" --trace-all
+vcd "$TMP/pipeline.vcd"
 same "$TMP/light.vcd.Light.txt" $'0 Green\n1 Yellow\n2 Red'
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
@@ -202,13 +213,14 @@ shows 0 'the read enable of DataMem'  -- chips MipsControl
 shows 4 "did you mean 'RegFile'?"     -- chips Regfile
 shows 4 'which --lib leaves out'      -- chips RegFile --lib core
 shows 0 'RippleAdder<N = 32>'         -- chips $C/adders/adders.hdl
+shows 0 'Result '                     -- chips AddLimit $C/pipeline/pipeline.hdl
 
 echo "== mhdl graph"
 # one chip, one level deep: user chips are boxes, constructs the boxes of their chips
 shows 0 'digraph "FullAdder"'         -- graph $C/adders/adders.hdl --top FullAdder
 shows 0 '<b>fa[7]</b>'                -- graph $C/adders/adders.hdl --top 'RippleAdder<8>'
 shows 0 'RAM, 32 × 32 bits'           -- graph $M/cpu/behavioral.hdl
-shows 0 "6'h23: 9'b0_1_1_1_1_0_0_00"  -- graph $M/cpu/behavioral.hdl
+shows 0 "6'h23: aluSrc, memToReg, regWrite, memRead"  -- graph $M/cpu/behavioral.hdl
 expect 0      -- graph $M/cpu/behavioral.hdl -o "$TMP/behavioral.dot"
 gv "$TMP/behavioral.dot"
 expect 0      -- graph "${CPU[@]}" --top Cpu -o "$TMP/cpu.dot"
@@ -218,6 +230,10 @@ gv "$TMP/regfile8.dot"
 expect 0      -- graph $C/behavioral/registers.hdl --top TrafficLight -o "$TMP/traffic.dot"
 gv "$TMP/traffic.dot"
 expect 2 E032 -- graph examples/checks/e032_unknown_name.hdl
+# a register of a struct is one box, with a pin for each field
+shows 0 'Reg, Sum'                    -- graph $C/pipeline/pipeline.hdl
+expect 0      -- graph $C/pipeline/pipeline.hdl -o "$TMP/pipeline.dot"
+gv "$TMP/pipeline.dot"
 shows 4 'has no circuit to draw'      -- graph $C/adders/adders.hdl --top Add
 shows 4 '--top is required'           -- graph $C/adders/adders.hdl
 

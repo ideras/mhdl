@@ -73,25 +73,32 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 	} else {
 		ok = c.wholeReg(s, r)
 	}
-	if ok && s.written != nil {
+	if prev := s.leafWritten(); ok && prev != nil {
 		if array {
 			c.errorf("E037", r.nameSpan(), "'%s' is written twice, but a register array has one write port", s.name).
 				WithHelp("write one cell per cycle, choosing its index and value with select; registers that all change at each edge are separate 'reg' lines")
 		} else {
-			c.errorf("E037", r.nameSpan(), "'%s' is written twice, here and at line %d", s.name, s.written.At.Position().Line).
+			d := c.errorf("E037", r.nameSpan(), "'%s' is written twice, here and at line %d", s.name, prev.At.Position().Line).
 				WithHelp("write each register in one statement, and choose between its values with select")
+			if s.root().strct != nil {
+				d.WithHelp("write the register whole or field by field, each field in one statement")
+			}
 		}
 		skip()
 		return
 	}
-	s.written = pa.stmt
+	for _, l := range s.leaves() {
+		l.written = pa.stmt
+	}
 	if !ok || !pa.blockOK {
 		skip()
 		return
 	}
 	if !array {
-		if d, we, ok := c.clockedValue(pa.src, s, nil, "the register"); ok {
-			c.addReg(s, d, we)
+		if ds, we, ok := c.clockedValue(pa.src, s, nil, "the register"); ok {
+			for i, l := range s.leaves() {
+				c.addReg(l, ds[i], we)
+			}
 		}
 		return
 	}
@@ -101,7 +108,7 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 		return
 	}
 	if d, we, ok := c.clockedValue(pa.src, s, cell, "the register array"); ok {
-		s.mem.write = &writePort{addr: addr, data: d, en: we}
+		s.mem.write = &writePort{addr: addr, data: d[0], en: we}
 	}
 }
 
@@ -111,6 +118,9 @@ func (c *ctx) clockedReg(r rRef) *signal {
 	s := c.t.byName[r.name]
 	switch {
 	case r.bad:
+		return nil
+	case s == nil && r.fields != nil:
+		c.badField(r)
 		return nil
 	case s == nil:
 		if c.poisoned[r.name] {
@@ -127,13 +137,13 @@ func (c *ctx) clockedReg(r rRef) *signal {
 	if s.clock {
 		what = "the clock"
 	}
-	s.bad = true // its drivers are not checked: no E031 besides this error
+	quiet(s) // its drivers are not checked: no E031 besides this error
 	d := c.errorf("E037", r.nameSpan(), "'%s' is %s, and a clock block writes only registers", r.name, what)
 	switch s.kind {
 	case sigOut:
-		d.WithHelp("declare a register, 'reg value[%d];', write it in the block, and drive the port from it: '%s <- value;'", s.width, r.name)
+		d.WithHelp("declare a register, 'reg %s;', write it in the block, and drive the port from it: '%s <- value;'", s.declAs("value"), r.name)
 	case sigWire, sigImplicit:
-		d.WithHelp("declare it as a register, 'reg %s[%d];', or drive it outside the block", r.name, s.width)
+		d.WithHelp("declare it as a register, 'reg %s;', or drive it outside the block", s.root().declAs(s.root().name))
 	}
 	return nil
 }
@@ -149,9 +159,9 @@ func (c *ctx) wholeReg(s *signal, r rRef) bool {
 }
 
 // clockedValue builds what a statement of a clock block writes to s, or to
-// one cell of it: the data, and the enable, which is 0 when a hold arm is
-// taken.
-func (c *ctx) clockedValue(v rValue, s *signal, cell *rIndex, what string) (d, we operand, ok bool) {
+// one cell of it: the data, for each field of a struct, and the enable, which
+// is 0 when a hold arm is taken.
+func (c *ctx) clockedValue(v rValue, s *signal, cell *rIndex, what string) (d []operand, we operand, ok bool) {
 	where := fmt.Sprintf("%s '%s'", what, s.name)
 	data, en, hold := c.holds(v, func(v rValue) bool { return v.kind == vRef && v.ref.names(s, cell) })
 	// The enable and the data are both built, even when one has an error, so
@@ -161,9 +171,17 @@ func (c *ctx) clockedValue(v rValue, s *signal, cell *rIndex, what string) (d, w
 	if hold {
 		we, weOK = c.input(en, 1, where)
 	}
-	d, dataOK := operand{width: s.width}, true
-	if data != nil {
-		d, dataOK = c.input(*data, s.width, where)
+	dataOK := true
+	switch {
+	case s.strct != nil && data != nil:
+		d, dataOK = c.structInput(*data, s.strct, where)
+	case data != nil:
+		d = []operand{{}}
+		d[0], dataOK = c.input(*data, s.width, where)
+	default: // it always holds
+		for _, l := range s.leaves() {
+			d = append(d, operand{width: l.width})
+		}
 	}
 	if !weOK {
 		c.markUsed(v)
@@ -201,13 +219,24 @@ func (c *ctx) addReg(s *signal, d, we operand) {
 // unwrittenRegs warns about registers no clock block writes (W006). Each one
 // is still a Reg, so it keeps its power-on value and the tool can set it.
 func (c *ctx) unwrittenRegs() {
-	for _, s := range c.regs {
-		if s.written != nil || s.bad {
-			continue
-		}
+	warn := func(s *signal) {
 		c.d.warnf("W006", s.decl, "register '%s' is never written, so it stays at 0", s.name).
 			WithHelp("write it in a clock block: 'on rising %s { %s <- ...; }'", c.clockName(), s.name)
-		c.addReg(s, operand{width: s.width}, operand{width: 1})
+	}
+	for _, s := range c.regs {
+		some := s.leafWritten() != nil
+		if !some && !s.bad {
+			warn(s)
+		}
+		for _, l := range s.leaves() {
+			if l.written != nil || l.bad {
+				continue
+			}
+			if some {
+				warn(l)
+			}
+			c.addReg(l, operand{width: l.width}, operand{width: 1})
+		}
 	}
 }
 

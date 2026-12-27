@@ -1,0 +1,6 @@
+// expect: E027  an IdEx register wired to an ExMem, though both have 40 bits
+//   mhdl check examples/checks/e027_other_struct.hdl
+struct IdEx { rs[32], rd[8] }
+struct ExMem { aluY[32], rd[8] }
+chip Memory { in ExMem exmem; out y[32]; impl { y <- exmem.aluY; } }
+chip Pipe { in IdEx idex; out y[32]; impl { Memory mem(exmem <- idex, y -> y); } }

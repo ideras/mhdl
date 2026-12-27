@@ -1,0 +1,4 @@
+examples/checks/e026_missing_field.hdl:4:53: error[E026]: 'Control { … }' does not give aluSrc and aluOp
+    4 | chip Literal { in a; out Control ctl; impl { ctl <- Control { regDst: a }; } }
+      |                                                     ^^^^^^^
+  help: give every field a value, or add '_: '0' for the ones left out

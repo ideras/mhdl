@@ -1,0 +1,4 @@
+examples/checks/e001_struct_semicolon.hdl:3:22: error[E001]: expected ',' or '}' after 'pc4[32]'
+    3 | struct IfId { pc4[32]; inst[32]; }
+      |                      ^
+  help: the fields of a struct are separated by commas

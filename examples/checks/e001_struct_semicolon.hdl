@@ -1,0 +1,4 @@
+// expect: E001  expected ',' or '}' after 'pc4[32]'
+//   mhdl check examples/checks/e001_struct_semicolon.hdl
+struct IfId { pc4[32]; inst[32]; }
+chip Fetch { in IfId a; out y[32]; impl { y <- a.inst; } }

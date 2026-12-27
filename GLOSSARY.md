@@ -23,6 +23,14 @@ _Avoid_: Net, variable
 Names for values of one width, such as the states of a machine. A **signal** or a register declared with an enum shows its values by name.
 _Avoid_: Type (alone), constants
 
+**Struct**:
+A named bundle of **fields**, such as the control signals of a CPU or what a pipeline register holds. A **signal** or a register declared with a struct has all of its fields.
+_Avoid_: Record, bundle (alone)
+
+**Field**:
+One named part of a **struct**. In a signal declared with the struct, a field is a **signal** of its own, with a path: `top.ctl.regDst`.
+_Avoid_: Member (that is a name of an **enum**)
+
 **Pin**:
 A port of an **instance**, seen from the chip that holds it.
 

@@ -49,7 +49,7 @@ type pinInfo struct {
 	Name   string `json:"name"`
 	Dir    string `json:"dir"`            // in, out
 	Width  string `json:"width"`          // as written: "1", "N", "clog2(NREGS)"
-	Type   string `json:"type,omitempty"` // the enum it is declared with
+	Type   string `json:"type,omitempty"` // the enum or the struct it is declared with
 	AtEdge bool   `json:"atEdge,omitempty"`
 	Clock  bool   `json:"clock,omitempty"` // the chip's clock: "in clock clk"
 	Doc    string `json:"doc,omitempty"`
@@ -200,7 +200,7 @@ func (s *session) chips() int {
 func (s *session) parseGroups(files []*source.File) ([]chipGroup, bool) {
 	var groups []chipGroup
 	var parsed []*ast.File
-	enums := map[string]*ast.Enum{} // of all the files: they are one design
+	types := typeWidths{enums: map[string]*ast.Enum{}, structs: map[string]*ast.Struct{}} // of all the files: they are one design
 	ok := true
 	for _, f := range files {
 		a, diags := parser.ParseFile(f)
@@ -210,13 +210,16 @@ func (s *session) parseGroups(files []*source.File) ([]chipGroup, bool) {
 		}
 		parsed = append(parsed, a)
 		for _, e := range a.Enums {
-			enums[e.Name.Name] = e
+			types.enums[e.Name.Name] = e
+		}
+		for _, st := range a.Structs {
+			types.structs[st.Name.Name] = st
 		}
 	}
 	for i, a := range parsed {
 		g := chipGroup{File: files[i].Name}
 		for _, c := range a.Chips {
-			g.Chips = append(g.Chips, mhdlInfo(files[i].Name, c, enums))
+			g.Chips = append(g.Chips, mhdlInfo(files[i].Name, c, types))
 		}
 		groups = append(groups, g)
 	}
@@ -283,6 +286,45 @@ func builtinInfo(lib string, spec *builtin.Spec) chipInfo {
 	return c
 }
 
+// typeWidths are the enums and the structs of the files that mhdl chips reads.
+type typeWidths struct {
+	enums   map[string]*ast.Enum
+	structs map[string]*ast.Struct
+}
+
+// of returns the width of a type as text, or "" when it is unknown: no file
+// has it, or its declaration has an error, which mhdl check reports. depth
+// stops at a struct that holds itself.
+func (t typeWidths) of(name string, depth int) string {
+	if e := t.enums[name]; e != nil {
+		return ast.ExprString(e.Width)
+	}
+	st := t.structs[name]
+	if st == nil || depth > elab.MaxDepth {
+		return ""
+	}
+	total := uint64(0)
+	for _, f := range st.Fields {
+		width := "1"
+		switch {
+		case f.Type != nil:
+			width = t.of(f.Type.Name, depth+1)
+		case f.Width != nil:
+			w, err := ast.Eval(f.Width, func(string) (uint64, bool) { return 0, false })
+			if err != nil {
+				return ""
+			}
+			width = fmt.Sprint(w)
+		}
+		w, err := builtin.ParseUint(width)
+		if err != nil {
+			return ""
+		}
+		total += w
+	}
+	return fmt.Sprint(total)
+}
+
 // describeInstance builds the chip with its default parameters (a required
 // one takes its smallest value, at least 1) and fills in the "is" line.
 func describeInstance(c *chipInfo, spec *builtin.Spec) {
@@ -331,9 +373,9 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 }
 
 // mhdlInfo describes a chip written in Mini-HDL, with the doc comments of
-// the chip and of its port lines. enums gives the width of the ports declared
-// with one.
-func mhdlInfo(file string, ch *ast.Chip, enums map[string]*ast.Enum) chipInfo {
+// the chip and of its port lines. types gives the width of the ports declared
+// with an enum or a struct.
+func mhdlInfo(file string, ch *ast.Chip, types typeWidths) chipInfo {
 	c := chipInfo{Name: ch.Name.Name, Signature: ch.Name.Name, File: file, Doc: ch.Doc(), Pins: []pinInfo{}}
 	var ps []string
 	for _, prm := range ch.Params {
@@ -358,10 +400,8 @@ func mhdlInfo(file string, ch *ast.Chip, enums map[string]*ast.Enum) chipInfo {
 			}
 			typ := ""
 			if d.Type != nil {
-				typ, width = d.Type.Name, "" // unknown when no file has the enum
-				if e := enums[typ]; e != nil {
-					width = ast.ExprString(e.Width)
-				}
+				typ = d.Type.Name
+				width = types.of(typ, 0)
 			}
 			pin := pinInfo{Name: d.Name.Name, Dir: line.dir, Width: width, Type: typ, Clock: port.Clock, Doc: line.note}
 			c.Pins = append(c.Pins, pin)

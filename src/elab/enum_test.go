@@ -52,7 +52,7 @@ func TestEnumErrors(t *testing.T) {
 		{"a width that is a name", "enum L[N] { X = 0 }\nchip A { impl { } }", "E032", "N", "sees no parameter"},
 		{"the enum as a value", light + "chip A { out Light y; impl { y <- $Light; } }", "E032", "Light", "name one of its values, as in $Light.Green"},
 		{"no such enum", light + "chip A { out Light y; impl { y <- $Ligt.Red; } }", "E032", "no enum named 'Ligt'", "did you mean 'Light'?"},
-		{"two signals without a comma", "chip A { in a b; out y; impl { y <- '0; } }", "E032", "no enum named 'a'", "separate them with a comma: 'a, b'"},
+		{"two signals without a comma", "chip A { in a b; out y; impl { y <- '0; } }", "E032", "no enum or struct named 'a'", "separate them with a comma: 'a, b'"},
 		{"another width", light + "chip A { out y[3]; impl { y <- $Light.Red; } }", "E020", "expected 3 bits, got 2 ('$Light.Red')", "the values of Light have 2 bits"},
 		{"a label twice", light + "chip A { in Light a; out y; impl { y <- select a { $Light.Red: '1, 2: '0, _: '0 }; } }", "E035", "2", ""},
 	} {

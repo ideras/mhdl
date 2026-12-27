@@ -26,6 +26,7 @@ func TestExamplesParse(t *testing.T) {
 		"e001_mixed_operators.hdl":   "E001",
 		"e001_shift_operator.hdl":    "E001",
 		"e001_string_outside.hdl":    "E001",
+		"e001_struct_semicolon.hdl":  "E001",
 		"e022_literal_too_big.hdl":   "E022",
 	}
 	for _, root := range []string{"../../examples", "../../std", "../../vscode-extension"} {

@@ -1,0 +1,4 @@
+// expect: E026  a field given twice
+//   mhdl check examples/checks/e026_field_twice.hdl
+struct Control { regDst, aluSrc, aluOp[2] }
+chip Literal { in a; out Control ctl; impl { ctl <- Control { regDst: a, regDst: '0, _: '0 }; } }

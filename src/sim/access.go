@@ -67,8 +67,28 @@ func (s *Sim) topInput(path string) (Watch, error) {
 			return s.SignalWatch(i), nil
 		}
 	}
+	if err := s.structPath(path); err != nil {
+		return Watch{}, err
+	}
 	return Watch{}, invalid("'%s' is not an input of %s", path, s.nl.Top)
 }
+
+// structPath says why a path into a struct takes no value: it names all of
+// the struct, or a field that the struct does not have. It returns nil for a
+// path that has nothing to do with a struct.
+func (s *Sim) structPath(path string) error {
+	if fields := s.nl.Struct(path); fields != nil {
+		return invalid("'%s' is a struct: give its fields one by one, as in %s", path, strings.TrimPrefix(fields[0], "top."))
+	}
+	if msg, ok := s.nl.NoField(path); ok {
+		return invalid("%s", msg)
+	}
+	return nil
+}
+
+// Struct returns the paths of the fields of the struct signal at path, or nil
+// when path names no struct.
+func (s *Sim) Struct(path string) []string { return s.nl.Struct(path) }
 
 // Settings is one list of values from outside, such as the --set flags of a
 // command or the "set" of a vector. Each value applies at once, but no
@@ -109,6 +129,9 @@ func (l *Settings) Path(path string, v builtin.Literal) error {
 		}
 		w, err = l.sim.Cell(path)
 		if err == errNoCell {
+			if err := l.sim.structPath(path); err != nil {
+				return err
+			}
 			return invalid("'%s' is neither an input of the top chip nor a memory cell", path)
 		}
 	}
@@ -119,8 +142,11 @@ func (l *Settings) Path(path string, v builtin.Literal) error {
 }
 
 // Cell sets one cell of the memory at path. key is a cell name or a number
-// read as an address.
+// read as an address. For a struct, key is a field.
 func (l *Settings) Cell(path, key string, v builtin.Literal) error {
+	if l.sim.nl.Struct(path) != nil {
+		return l.Path(path+"."+key, v)
+	}
 	w, err := l.sim.cellOf(path, key)
 	if err != nil {
 		return err
@@ -248,6 +274,9 @@ func (s *Sim) Expect(path string, want builtin.Literal) (Expectation, error) {
 		var err error
 		w, err = s.Cell(path)
 		if err == errNoCell {
+			if err := s.structPath(path); err != nil {
+				return Expectation{}, err
+			}
 			return Expectation{}, invalid("'%s' is neither a signal nor a memory cell of %s", path, s.nl.Top)
 		}
 		if err != nil {
@@ -258,8 +287,11 @@ func (s *Sim) Expect(path string, want builtin.Literal) (Expectation, error) {
 }
 
 // ExpectCell prepares the comparison of one cell of the memory at path. key
-// is a cell name or a number read as an address.
+// is a cell name or a number read as an address, or, for a struct, a field.
 func (s *Sim) ExpectCell(path, key string, want builtin.Literal) (Expectation, error) {
+	if s.nl.Struct(path) != nil {
+		return s.Expect(path+"."+key, want)
+	}
 	w, err := s.cellOf(path, key)
 	if err != nil {
 		return Expectation{}, err

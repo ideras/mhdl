@@ -1,0 +1,23 @@
+{
+  "kind": "chip",
+  "top": "AddLimit",
+  "files": ["pipeline.hdl"],
+  "lib": ["core"],
+  "vectors": [
+    { "name": "empty",                  "set": { "valid": 1, "a": 20, "b": 30, "limit": 100, "stall": 0, "flush": 0 },
+      "expect": { "result": { "valid": 0, "value": 0 }, "top.s1.valid": 0 }, "tick": 1 },
+    { "name": "the first in stage 1",   "set": { "a": 200, "b": 100, "limit": 250 },
+      "expect": { "top.s1": { "valid": 1, "total": 50, "limit": 100 }, "result.valid": 0 }, "tick": 1 },
+    { "name": "the first is out",       "set": { "stall": 1 },
+      "expect": { "result": { "valid": 1, "value": 50 }, "top.s1.total": 300 }, "tick": 3 },
+    { "name": "a stall holds both",     "set": { "stall": 0, "valid": 0 },
+      "expect": { "result": { "valid": 1, "value": 50 }, "top.s1.total": 300 }, "tick": 1 },
+    { "name": "the second is limited",  "set": { "valid": 1, "a": 1, "b": 2 },
+      "expect": { "result": { "valid": 1, "value": 250 }, "top.s1.valid": 0 }, "tick": 1 },
+    { "name": "a bubble",               "set": { "flush": 1 },
+      "expect": { "result.valid": 0, "top.s1": { "valid": 1, "total": 3 } }, "tick": 1 },
+    { "name": "a flush empties it",     "set": { "flush": 0, "top.s1": { "valid": 1, "total": 7, "limit": 9 } },
+      "expect": { "result": { "valid": 0, "value": 0 }, "top.s1.total": 7 }, "tick": 1 },
+    { "name": "a register set by hand", "expect": { "result": { "valid": 1, "value": 7 } } }
+  ]
+}

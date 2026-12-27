@@ -16,9 +16,10 @@ type Node interface {
 
 // File is one parsed source file.
 type File struct {
-	Source *source.File
-	Enums  []*Enum
-	Chips  []*Chip
+	Source  *source.File
+	Enums   []*Enum
+	Structs []*Struct
+	Chips   []*Chip
 }
 
 // Enum gives names to values of one width: "enum Light[2] { Green = 0,
@@ -34,6 +35,22 @@ type Enum struct {
 type Member struct {
 	Name  *Ident
 	Value Value
+}
+
+// Struct declares a bundle of named fields: "struct IfId { pc4[32], inst[32]
+// }".
+type Struct struct {
+	At     source.Span // from "struct" to the closing brace
+	Name   *Ident
+	Fields []*Field
+}
+
+// Field is one field of a struct, written like a port: "aluOp[2]", or, with
+// the enum or the struct that types it, "Control ctl".
+type Field struct {
+	Type  *Ident // nil for bits
+	Name  *Ident
+	Width Expr // nil for 1 bit, or with a type
 }
 
 // Ident is a name. In an expression it refers to a parameter, a const or a
@@ -95,10 +112,11 @@ type Port struct {
 // Decl declares one port, wire or register. A wire may drive itself from a
 // value at once: "wire s[N] <- {$N{sel}};". An array has two brackets, the
 // count first: "wire q[8][32];". A type names the enum that gives the signal
-// its width: "reg Light state;".
+// its width, "reg Light state;", or the struct that gives it its fields,
+// "wire Control ctl;".
 type Decl struct {
 	At    source.Span
-	Type  *Ident // the enum, for every name of the line; nil for bits
+	Type  *Ident // the enum or struct, for every name of the line; nil for bits
 	Name  *Ident
 	Count Expr  // an array: its number of elements; nil for a single signal
 	Width Expr  // nil for a 1-bit signal, or, with Init, for the width of Init
@@ -247,12 +265,22 @@ type Value interface {
 // elaborator finds to be a signal); Pick holds one that only a signal
 // expression can be (q[ra + 'd1], imem[pc[11..2]]).
 type Ref struct {
-	At   source.Span
-	Name *Ident
-	Elem *Index // the first of two brackets: q[3][7..4]; nil with one bracket or none
-	Hi   Expr   // the index, or the high bound of a slice; nil for the whole signal
-	Lo   Expr   // the low bound of a slice; nil unless it is a slice
-	Pick Value  // in place of Hi: an index written as a signal expression
+	At     source.Span
+	Name   *Ident
+	Fields []*Ident // a field of a struct: ctl.aluOp, or idex.ctl.aluOp in a nested one
+	Elem   *Index   // the first of two brackets: q[3][7..4]; nil with one bracket or none
+	Hi     Expr     // the index, or the high bound of a slice; nil for the whole signal
+	Lo     Expr     // the low bound of a slice; nil unless it is a slice
+	Pick   Value    // in place of Hi: an index written as a signal expression
+}
+
+// Path is the name of the signal or field: "ctl", "ctl.aluOp".
+func (r *Ref) Path() string {
+	path := r.Name.Name
+	for _, f := range r.Fields {
+		path += "." + f.Name
+	}
+	return path
 }
 
 // Index is the first of two brackets of a Ref: an expression, or a signal
@@ -260,6 +288,22 @@ type Ref struct {
 type Index struct {
 	At    source.Span // the brackets
 	Expr  Expr
+	Value Value
+}
+
+// StructLit is a value of a struct, field by field: "Control { regDst: '1,
+// aluOp: 2'b10, _: '0 }".
+type StructLit struct {
+	At     source.Span
+	Type   *Ident
+	Fields []*FieldValue
+}
+
+// FieldValue is one field of a StructLit. Name is nil for "_", the value of
+// the fields left out, which At points to.
+type FieldValue struct {
+	At    source.Span // the name, or "_"
+	Name  *Ident
 	Value Value
 }
 
@@ -532,6 +576,8 @@ func (x *FillLit) Span() source.Span      { return x.At }
 func (x *BoolLit) Span() source.Span      { return x.At }
 func (x *CompValue) Span() source.Span    { return x.At }
 func (x *Enum) Span() source.Span         { return x.At }
+func (x *Struct) Span() source.Span       { return x.At }
+func (x *StructLit) Span() source.Span    { return x.At }
 func (x *IntValue) Span() source.Span     { return x.At }
 func (x *Discard) Span() source.Span      { return x.At }
 func (x *UnsizedLit) Span() source.Span   { return x.At }
@@ -581,6 +627,7 @@ func (*CompValue) valueNode()  {}
 func (*IntValue) valueNode()   {}
 func (*Discard) valueNode()    {}
 func (*Concat) valueNode()     {}
+func (*StructLit) valueNode()  {}
 func (*Repeat) valueNode()     {}
 func (*UnsizedLit) valueNode() {}
 func (*Not) valueNode()        {}
