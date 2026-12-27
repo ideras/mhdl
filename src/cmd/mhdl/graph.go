@@ -43,7 +43,7 @@ func (s *session) graph() int {
 	if err != nil {
 		return s.usageError("%v", err)
 	}
-	if g == nil {
+	if g == nil || s.diags.HasErrors() {
 		return exitCompile
 	}
 	var dot bytes.Buffer

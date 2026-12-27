@@ -57,6 +57,15 @@ type Loadable interface {
 	Poke(i int, v uint64)
 }
 
+// Put pokes v into cell i and reports whether the cell took it. A hardwired
+// cell, such as register 0 of a MIPS register file, ignores a Poke, so any
+// other value than the one it holds is a mistake to report. v must fit the
+// cell.
+func Put(m Loadable, i int, v uint64) bool {
+	m.Poke(i, v)
+	return m.Peek(i) == v
+}
+
 // Nameable memories take the names of their cells from the design, from a
 // names statement. No built-in has names of its own.
 type Nameable interface {

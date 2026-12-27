@@ -123,6 +123,30 @@ func TestImportChangesNothingOnError(t *testing.T) {
 	}
 }
 
+// wired is a memory whose cell 1 is hardwired to 0.
+type wired struct{ *state.Array }
+
+func (w wired) Poke(i int, v uint64) {
+	if i != 1 {
+		w.Array.Poke(i, v)
+	}
+}
+
+func TestLoadHardwired(t *testing.T) {
+	m := wired{newMem(t, rom7)}
+	m.Poke(0, 0x11)
+	err := memfile.Load(m, memfile.Image{{0, []uint64{0x3F, 6}}})
+	if err == nil || err.Error() != "the cell at address 1 is hardwired to 0, so it cannot take the value 0x6" {
+		t.Errorf("Load: %v", err)
+	}
+	if m.Peek(0) != 0x11 {
+		t.Errorf("a failed load changed cell 0 to %#x", m.Peek(0))
+	}
+	if err := memfile.Load(m, memfile.Image{{0, []uint64{0x3F, 0}}}); err != nil || m.Peek(0) != 0x3F {
+		t.Errorf("Load of the hardwired value: %v", err)
+	}
+}
+
 func TestExport(t *testing.T) {
 	dir := t.TempDir()
 	rf := newMem(t, regs)
