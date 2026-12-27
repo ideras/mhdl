@@ -582,7 +582,7 @@ Because every write uses the values from step (a), the order of sequential chips
 **Stopping.** A run ends at the first of:
 
 - the state reaches a fixed point: a cycle changes no cell of any memory, which includes every register and the PC. This catches the usual end-of-program loop (`j .` or `beq $zero, $zero, -1`). It waits for the last change of every waveform (see Inputs over time), so a run whose state stands still during a reset is not over. It is on by default and `--no-halt-on-loop` turns it off;
-- a condition given with `--until signal==value`;
+- a condition given with `--until PATH==VALUE`, where the path names a signal, a pin or a memory cell: `--until 'top.rf.r[$v0]==12'`;
 - the cycle ceiling `--cycles N` (default 10,000), reported as runtime error exit code 3.
 
 **Top chip.** `--top` names the chip to simulate: a user chip, or a built-in one such as `--top "ALU<32>"`. When the files define a single chip, `mhdl run` uses it without `--top`. The tool drives its clock. Its other `in` ports are driven by test vectors, by `--set name=value` or by waveforms (`--drive`, or a spec's `drive`), and its `out` ports can be read, traced and checked. When the top chip is a built-in with a memory, that memory's path is `top` itself (`top.r[8]`). A full CPU usually has no `in` port but its clock, because the memories are inside it. `--cycles 0` only settles the combinational logic, which is how a purely combinational chip is tested.
@@ -753,6 +753,20 @@ All files named on the command line form one design, and chip names are global. 
 }
 ```
 
+A vector's `set` and `expect` also take cells of memories, so the test of a single-cycle CPU can set and check registers between instructions. One cell goes by its path, and several cells of one memory in an object, as in `init`:
+
+```json
+"vectors": [
+  { "set":    { "top.rf": { "$a0": 5, "$a1": 7 } },
+    "expect": { "top.pc": "0x00400000" }, "tick": 1 },
+  { "expect": { "top.pc": "0x00400004", "top.rf.r[$v0]": 12 } }
+]
+```
+
+- **When.** A cell is set with the vector's inputs, before the logic settles, and the circuit may change it at the next edge. A cell is compared as a signal is, before the vector's `tick`, so what an instruction writes shows in the next vector.
+- **Names.** A register `value` is both a signal and a one-cell memory: `"set": { "top.value": 5 }` sets the cell, and `expect` reads the signal, which holds the same value.
+- An output connected to `_` has no value, so expecting one is an error.
+
 **Run test.** Runs the design until it stops, as `mhdl run` does, and checks the final state. A CPU test usually loads a program. This one calls a function with its arguments in registers:
 
 ```json
@@ -772,7 +786,7 @@ All files named on the command line form one design, and chip names are global. 
 }
 ```
 
-- `load` loads memories by path, like `--load`. `init` sets cells after loading and before the first cycle, like `--set`. Both apply after the design's own `init` statements, and replace the cells they give. `drive` gives inputs their waveforms (see Inputs over time). `expect.state` checks the final cells of any memory by path.
+- `load` loads memories by path, like `--load`. `init` sets cells after loading and before the first cycle, like `--set`. Both apply after the design's own `init` statements, and replace the cells they give. `drive` gives inputs their waveforms (see Inputs over time). `expect.state` checks the final cells of any memory by path, and `expect.signals` takes what a vector's `expect` takes.
 - Inside a memory, a key is a cell name that the design gives (`$v0`) or a number read as an address (`0x10010000`; for a register file, the register number).
 
 **Keys for both kinds.**
@@ -781,6 +795,8 @@ All files named on the command line form one design, and chip names are global. 
 - `top`, `lib` and `allow` work like the flags of the same name (`"lib": ["core"]`, `"allow": ["Nand", "DFF"]`). A flag given on the command line overrides them.
 - `load` and `init` apply before the first cycle of a run test and before the first vector of a chip test.
 - `period` is the length of a cycle, `"500ps"` or `"10ns"` (the default). In a chip test it sets only the time of a trace.
+
+**A value given twice.** A top input or a cell takes one value in each list: in all the `--set` flags of a command, in the `set` of one vector, in `init`. Two values are an error (exit code 4), also under two names, such as `4` and `$a0`, or `en` and `top.en`; and so is a key written twice in any object of a spec. A list still replaces what an earlier one gave: `--set` replaces a cell that `--load` filled.
 
 Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators. They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
 

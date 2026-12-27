@@ -85,6 +85,7 @@ The machine code in `mips/cpu/programs/*.hex` was assembled and run on a referen
 | A value wider than the cell is an error | `sevenseg/seg7_bad.hex` in `run_examples.sh` (exit code 4) |
 | A spec's `init` presets cells, also in chip tests | `regfile/`, `regfile/toy.json` (by name), `cpu/sum.json` |
 | `load` in chip tests | `sevenseg/` |
+| A chip test that sets and checks registers and memory between instructions | `cpu/steps.json` |
 | `expect.state` by path, including a register as a one-cell memory | `counter/countto.json` (`top.c.r`), `cpu/sum.json` |
 | Memories are named by path everywhere: `--load`, `--set`, `--dump`, `load`, `init`, `expect.state` | `cpu/*.json`, `run_examples.sh` |
 | A built-in as the top chip; its memory is `top` | `alu/`, `regfile/` |

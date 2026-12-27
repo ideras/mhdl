@@ -118,10 +118,8 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 	if strings.Contains(path, "*") {
 		return s.match(path)
 	}
-	for _, p := range s.builtinPins() {
-		if p.path == path && p.discarded {
-			return nil, fmt.Errorf("'%s' is connected to _, so it has no value", path)
-		}
+	if s.discarded(path) {
+		return nil, fmt.Errorf("'%s' is connected to _, so it has no value", path)
 	}
 	if op, ok := s.nl.Lookup(path); ok {
 		return []Watch{{Path: path, Width: op.Width, Op: op}}, nil
@@ -132,14 +130,26 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 	if ws := s.elements(path); len(ws) > 0 {
 		return ws, nil
 	}
-	if mp, m, key, ok := s.cellParts(path); ok {
-		i, err := m.Layout().Lookup(key)
-		if err != nil {
-			return nil, fmt.Errorf("'%s': %v", path, err)
-		}
-		return []Watch{{Path: path, Width: m.Layout().Width, Mem: m, MemAt: mp, Cell: i}}, nil
+	switch w, err := s.Cell(path); err {
+	case nil:
+		return []Watch{w}, nil
+	case errNoCell:
+	default:
+		return nil, err
 	}
 	return nil, &PathError{Msg: fmt.Sprintf("'%s' not found", path), Help: s.near(path)}
+}
+
+// discarded reports whether path names an output of a built-in that is
+// connected to _, whose value is never stored.
+func (s *Sim) discarded(path string) bool {
+	path = elab.FullPath(path)
+	for _, p := range s.builtinPins() {
+		if p.path == path {
+			return p.discarded
+		}
+	}
+	return false
 }
 
 // elements returns the elements of the wire array at path, q[0] to q[N-1].

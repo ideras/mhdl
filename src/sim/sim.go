@@ -190,23 +190,6 @@ func (s *Sim) describeMemories() string {
 	return "its memories: " + strings.Join(parts, ", ")
 }
 
-// Cell finds the memory cell that name gives: the path of a one-cell memory,
-// such as top.pcReg, or PATH.LABEL[KEY], such as top.rf.r[$t0] or
-// top.dmem.w[4]. KEY is a cell name or a number read as an address.
-func (s *Sim) Cell(name string) (builtin.Memory, int, error) {
-	if m, ok := s.Memory(name); ok {
-		if l := m.Layout(); l.Depth != 1 {
-			return nil, 0, fmt.Errorf("'%s' has %d cells: name one, as in %s[0]", name, l.Depth, l.CellPrefix(name))
-		}
-		return m, 0, nil
-	}
-	if _, m, key, ok := s.cellParts(name); ok {
-		i, err := m.Layout().Lookup(key)
-		return m, i, err
-	}
-	return nil, 0, fmt.Errorf("'%s' is neither an input of the top chip nor a memory cell", name)
-}
-
 // cellParts splits PATH.LABEL[KEY] into the memory at PATH and KEY, if PATH
 // is a memory whose cells have that label, or PATH[KEY], if PATH is a
 // memory whose cells its own path names (a register array).

@@ -1,0 +1,19 @@
+{
+  "kind": "chip",
+  "top": "Cpu",
+  "files": ["cpu.hdl", "std/mips.hdl"],
+  "load": { "top.imem": "programs/sum.hex" },
+  "vectors": [
+    { "name": "add $v0, $a0, $a1",
+      "set": { "top.rf": { "$a0": 5, "$a1": 7 } },
+      "expect": { "top.pc": "0x00400000", "top.rf.r[$v0]": 0 }, "tick": 1 },
+    { "name": "add wrote $v0",
+      "expect": { "top.pc": "0x00400004", "top.rf.r[$v0]": 12 } },
+    { "name": "sw $v0, 0($gp), with another value in $v0",
+      "set": { "top.rf.r[$v0]": 20 },
+      "expect": { "top.dmem.w[0x10010000]": 0 }, "tick": 1 },
+    { "name": "sw wrote the word, and no register changed",
+      "expect": { "top.pc": "0x00400008", "top.dmem.w[0x10010000]": 20,
+                  "top.rf": { "$a0": 5, "$a1": 7, "$v0": 20 } } }
+  ]
+}

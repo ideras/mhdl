@@ -135,14 +135,29 @@ func TestValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, v := range f.Vectors[0].Set {
-		if v.V != 10 {
-			t.Errorf("%s = %d", k, v.V)
+		if v.One.V != 10 {
+			t.Errorf("%s = %d", k, v.One.V)
 		}
 	}
 	for _, src := range []string{`-1`, `1.5`, `"ten"`, `true`} {
 		p := write(t, filepath.Join(dir, "bad.json"), `{ "kind": "chip", "top": "X", "vectors": [ { "set": { "a": `+src+` } } ] }`)
 		if _, err := Load(p, nil, stdlib.Dir{}); err == nil {
 			t.Errorf("%s accepted", src)
+		}
+	}
+}
+
+// A key given twice in an object is an error, not the last value.
+func TestKeyGivenTwice(t *testing.T) {
+	for _, src := range []string{
+		`"vectors": [ { "set": { "a": 1, "a": 0 } } ]`,
+		`"vectors": [ { "expect": { "m": { "a": 1, "a": 0 } } } ]`,
+		`"init": { "a": 1, "a": 0 }`,
+		`"load": { "a": "x.hex", "a": "y.hex" }`,
+	} {
+		p := write(t, filepath.Join(t.TempDir(), "s.json"), `{ "kind": "chip", "top": "X", `+src+` }`)
+		if _, err := Load(p, nil, stdlib.Dir{}); err == nil || !strings.Contains(err.Error(), "'a' is given twice") {
+			t.Errorf("%s: %v", src, err)
 		}
 	}
 }

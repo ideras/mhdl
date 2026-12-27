@@ -431,7 +431,7 @@ FPGA designs use enables for the same reasons.
 
 From `behavioral-constructs.md` §4, the spec's open questions and the course's requests, each to be taken when the course needs it:
 
-- **Memory cells in a chip test's `set` and `expect`** (the instructor's requests, Dec 8). A test of a single-cycle CPU checks the registers after each instruction, and sets them between instructions:
+- **Memory cells in a chip test's `set` and `expect`** (the instructor's requests, Dec 8). *Built on Dec 26, with objects of cells too, and cells in `--until`; the language spec has the rules.* A test of a single-cycle CPU checks the registers after each instruction, and sets them between instructions:
 
   ```json
   { "name": "Ciclo 1", "expect": { "top.pc": "0x400004", "top.rf.r[4]": 10 }, "tick": 1 },
@@ -443,9 +443,8 @@ From `behavioral-constructs.md` §4, the spec's open questions and the course's 
   - A cell that a vector sets takes its value as an `init` value does: with the vector's inputs, before the logic settles, and not as a circuit write, so `--changes` does not show it. The circuit may write it again at the next edge. A memory that cannot be set from outside the circuit keeps today's message for `init`.
   - A cell is compared as a signal is, after the logic settles and before the vector's `tick`. So a register that an instruction writes shows its new value in the next vector.
   - A run test's `expect.signals` takes cells the same way.
-  - Small: in `src/spec/spec.go`, the vector loop's `set` and `compareSignals` fall back to `Sim.Cell` when a key is not an input or a signal, and a key that is neither keeps today's message.
-  - Open: whether a vector may also take memory objects in the shape of `init` and a run test's `expect.state` (`"top.rf": { "4": 10 }`), which set or check many cells of one memory in one key.
-  - Until then, `init` sets the registers before the first vector; a chip test checks what an instruction writes, before its `tick` (`regWrite`, the write address and the write data); and a run test with `maxCycles` and `"allowCycleLimit": true` checks the registers after a given number of cycles, one spec for each point.
+  - A vector also takes memory objects in the shape of `init` and a run test's `expect.state` (`"top.rf": { "4": 10 }`), which set or check many cells of one memory in one key.
+  - In v0.2, `init` sets the registers before the first vector; a chip test checks what an instruction writes, before its `tick` (`regWrite`, the write address and the write data); and a run test with `maxCycles` and `"allowCycleLimit": true` checks the registers after a given number of cycles, one spec for each point.
 - **Arrays as ports** (`in d[8][8]`), so a register file's 8 outputs can leave the chip as one array.
 - **Two write ports** in a register array, which need a rule for one cell written twice in a cycle.
 - **Memories with a synchronous read,** as real SRAM, which a pipeline may want.

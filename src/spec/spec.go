@@ -29,19 +29,19 @@ const DefaultMaxCycles = 10_000
 
 // File is a test spec.
 type File struct {
-	Kind            string                     `json:"kind"`
-	Top             string                     `json:"top"`
-	Files           []string                   `json:"files"`
-	Lib             []string                   `json:"lib"`
-	Allow           []string                   `json:"allow"`
-	Vectors         []Vector                   `json:"vectors"`
-	MaxCycles       int                        `json:"maxCycles"`
-	AllowCycleLimit bool                       `json:"allowCycleLimit"`
-	PeriodText      string                     `json:"period"` // the length of a cycle, "10ns"
-	Drive           map[string]json.RawMessage `json:"drive"`  // a run test: the waveform of each input
-	Init            map[string]json.RawMessage `json:"init"`
-	Load            map[string]string          `json:"load"`
-	Expect          *Expect                    `json:"expect"`
+	Kind            string                  `json:"kind"`
+	Top             string                  `json:"top"`
+	Files           []string                `json:"files"`
+	Lib             []string                `json:"lib"`
+	Allow           []string                `json:"allow"`
+	Vectors         []Vector                `json:"vectors"`
+	MaxCycles       int                     `json:"maxCycles"`
+	AllowCycleLimit bool                    `json:"allowCycleLimit"`
+	PeriodText      string                  `json:"period"` // the length of a cycle, "10ns"
+	Drive           Object[json.RawMessage] `json:"drive"`  // a run test: the waveform of each input
+	Init            Object[Values]          `json:"init"`
+	Load            Object[string]          `json:"load"`
+	Expect          *Expect                 `json:"expect"`
 
 	Dir      string     `json:"-"` // the spec's directory
 	Includes []string   `json:"-"` // the -I directories
@@ -79,16 +79,16 @@ func (o Options) edge() {
 
 // Vector is one step of a chip test.
 type Vector struct {
-	Name   string           `json:"name"`
-	Set    map[string]Value `json:"set"`
-	Expect map[string]Value `json:"expect"`
-	Tick   int              `json:"tick"`
+	Name   string         `json:"name"`
+	Set    Object[Values] `json:"set"`
+	Expect Object[Values] `json:"expect"`
+	Tick   int            `json:"tick"`
 }
 
 // Expect is the final state a run test checks.
 type Expect struct {
-	Signals map[string]Value           `json:"signals"`
-	State   map[string]json.RawMessage `json:"state"`
+	Signals Object[Values] `json:"signals"`
+	State   Object[Values] `json:"state"`
 }
 
 // Value is a number in a spec: a JSON number, or a string in decimal, hex
@@ -107,6 +107,53 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("%s is not a non-negative integer", string(data))
 	}
 	v.V = n
+	return nil
+}
+
+// Values is what a spec gives to a path: one number, or, for a memory, an
+// object from cell names or addresses to numbers.
+type Values struct {
+	One   Value
+	Cells Object[Value] // nil for one number
+}
+
+func (v *Values) UnmarshalJSON(data []byte) error {
+	if bytes.HasPrefix(data, []byte("{")) {
+		v.Cells = Object[Value]{}
+		return json.Unmarshal(data, &v.Cells)
+	}
+	return json.Unmarshal(data, &v.One)
+}
+
+// Object is a JSON object that gives each key once. In a plain map, the
+// last of two values for a key would silently win.
+type Object[V any] map[string]V
+
+func (o *Object[V]) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	t, err := dec.Token()
+	if err != nil || t == nil { // null
+		return err
+	}
+	if t != json.Delim('{') {
+		return fmt.Errorf("%s is not an object", data)
+	}
+	*o = Object[V]{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key := t.(string)
+		if _, twice := (*o)[key]; twice {
+			return fmt.Errorf("'%s' is given twice", key)
+		}
+		var v V
+		if err := dec.Decode(&v); err != nil {
+			return fmt.Errorf("'%s': %w", key, err)
+		}
+		(*o)[key] = v
+	}
 	return nil
 }
 
@@ -316,15 +363,16 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			name = fmt.Sprintf("vector %d", vi+1)
 			label = name // unnamed: not `vector "vector 1"`, which says it twice
 		}
-		given := map[string]bool{}
+		// Before the logic settles, so that it sees every value.
+		sets := s.Settings()
 		for _, k := range sortedKeys(v.Set) {
-			in, err := s.TopInput(k)
-			if err == nil && given[in.Path] {
-				return nil, specErr("%s sets '%s' twice, as '%s' and '%s'", label, in.Name(), in.Name(), k)
-			}
-			if err == nil {
-				given[in.Path] = true
-				err = s.SetPath(k, v.Set[k].V)
+			var err error
+			if vs := v.Set[k]; vs.Cells != nil {
+				if err = setCells(s, sets, k, vs.Cells); err != nil {
+					err = fmt.Errorf("'%s': %w", k, err)
+				}
+			} else {
+				err = sets.Path(k, vs.One.V)
 			}
 			if err != nil {
 				return nil, specErr("%s: %v", label, sim.Advise(err, map[sim.Reason]string{sim.IsClock: ": \"tick\" advances it"}))
@@ -335,8 +383,8 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			return nil, &RuntimeError{err.Error()}
 		}
 		opt.sample()
-		c, err := compareSignals(s, name, label, v.Expect)
-		if err != nil {
+		c := newCase(name)
+		if err := c.compareAll(s, label, v.Expect); err != nil {
 			return nil, err
 		}
 		cases = append(cases, c)
@@ -369,19 +417,19 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	if r.Stop == sim.Faulted {
 		return nil, &RuntimeError{s.Fault().Error()}
 	}
-	c := Case{Name: "final state", OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+	c := newCase("final state")
 	if f.Expect != nil {
-		sc, err := compareSignals(s, c.Name, fmt.Sprintf("%q", c.Name), f.Expect.Signals)
-		if err != nil {
+		if err := c.compareAll(s, fmt.Sprintf("%q", c.Name), f.Expect.Signals); err != nil {
 			return nil, err
 		}
-		merge(&c, sc)
 		for _, path := range sortedKeys(f.Expect.State) {
-			mc, err := compareMemory(s, path, f.Expect.State[path])
-			if err != nil {
-				return nil, err
+			cells, err := cellValues(s, path, f.Expect.State[path])
+			if err == nil {
+				err = c.compareCells(s, path, cells)
 			}
-			merge(&c, mc)
+			if err != nil {
+				return nil, specErr("'%s': %v", path, err)
+			}
 		}
 	}
 	if r.Stop == sim.CycleLimit && !f.AllowCycleLimit {
@@ -438,28 +486,47 @@ func orderedPoints(raw json.RawMessage) ([]wave.Point, error) {
 	return points, nil
 }
 
-func merge(c *Case, other Case) {
-	for k, v := range other.Expected {
-		c.Expected[k] = v
-	}
-	for k, v := range other.Actual {
-		c.Actual[k] = v
-	}
-	c.OK = c.OK && other.OK
+func newCase(name string) Case {
+	return Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 }
 
-// compareSignals checks the signals of the case name. label names the case
-// in a message: vector "reset", vector 1, "final state".
-func compareSignals(s *sim.Sim, name, label string, expect map[string]Value) (Case, error) {
-	c := Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+// compareAll checks the signals, pins and cells that expect names. label
+// names the case in a message: vector "reset", vector 1, "final state".
+func (c *Case) compareAll(s *sim.Sim, label string, expect Object[Values]) error {
 	for _, k := range sortedKeys(expect) {
-		e, err := s.Expect(k, expect[k].V)
+		if cells := expect[k].Cells; cells != nil {
+			if err := c.compareCells(s, k, cells); err != nil {
+				return specErr("%s: '%s': %v", label, k, err)
+			}
+			continue
+		}
+		e, err := s.Expect(k, expect[k].One.V)
 		if err != nil {
-			return c, specErr("%s: %v", label, err)
+			return specErr("%s: %v", label, err)
 		}
 		c.compare(k, e)
 	}
-	return c, nil
+	return nil
+}
+
+// compareCells checks cells of the memory at path.
+func (c *Case) compareCells(s *sim.Sim, path string, cells Object[Value]) error {
+	m, err := s.FindMemory(path)
+	if err != nil {
+		return err
+	}
+	for _, key := range sortedKeys(cells) {
+		e, err := s.ExpectCell(path, key, cells[key].V)
+		if err != nil {
+			return err
+		}
+		name := path
+		if m.Layout().Depth > 1 {
+			name = fmt.Sprintf("%s[%s]", path, key)
+		}
+		c.compare(name, e)
+	}
+	return nil
 }
 
 // compare records the wanted and the present value of name.
@@ -468,21 +535,33 @@ func (c *Case) compare(name string, e sim.Expectation) {
 	c.OK = c.OK && e.Holds()
 }
 
-// cellValues reads the value of a memory in a spec: a number for a one-cell
-// memory, or an object from cell names or addresses to numbers.
-func cellValues(path string, m builtin.Memory, raw json.RawMessage) (map[string]Value, error) {
-	var one Value
-	if err := json.Unmarshal(raw, &one); err == nil {
-		if m.Layout().Depth != 1 {
-			return nil, specErr("'%s' has %d cells: give an object of cells, such as {\"0x10\": 5}", path, m.Layout().Depth)
+// cellValues returns the cells that "init" or "state" gives to the memory
+// at path, where a number is the cell of a one-cell memory.
+func cellValues(s *sim.Sim, path string, v Values) (Object[Value], error) {
+	if v.Cells != nil {
+		return v.Cells, nil
+	}
+	m, err := s.FindMemory(path)
+	if err != nil {
+		return nil, err
+	}
+	if d := m.Layout().Depth; d != 1 {
+		return nil, fmt.Errorf("it has %d cells: give an object of cells, such as {\"0x10\": 5}", d)
+	}
+	return Object[Value]{"0": v.One}, nil
+}
+
+// setCells sets cells of the memory at path.
+func setCells(s *sim.Sim, sets *sim.Settings, path string, cells Object[Value]) error {
+	if _, err := s.Loadable(path); err != nil {
+		return err
+	}
+	for _, key := range sortedKeys(cells) {
+		if err := sets.Cell(path, key, cells[key].V); err != nil {
+			return err
 		}
-		return map[string]Value{"0": one}, nil
 	}
-	var cells map[string]Value
-	if err := json.Unmarshal(raw, &cells); err != nil {
-		return nil, specErr("'%s': %v", path, err)
-	}
-	return cells, nil
+	return nil
 }
 
 // loadMemories applies "load", before "init". Every file is found with
@@ -512,44 +591,15 @@ func loadFile(f *File, s *sim.Sim, path, file string, opt memfile.Options) error
 	return nil
 }
 
-func compareMemory(s *sim.Sim, path string, raw json.RawMessage) (Case, error) {
-	c := Case{OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
-	m, err := s.FindMemory(path)
-	if err != nil {
-		return c, specErr("%v", err)
-	}
-	cells, err := cellValues(path, m, raw)
-	if err != nil {
-		return c, err
-	}
-	for _, key := range sortedKeys(cells) {
-		e, err := s.ExpectCell(path, key, cells[key].V)
-		if err != nil {
-			return c, specErr("'%s': %v", path, err)
-		}
-		name := path
-		if m.Layout().Depth > 1 {
-			name = fmt.Sprintf("%s[%s]", path, key)
-		}
-		c.compare(name, e)
-	}
-	return c, nil
-}
-
 func initState(f *File, s *sim.Sim) error {
+	sets := s.Settings()
 	for _, path := range sortedKeys(f.Init) {
-		m, err := s.Loadable(path)
+		cells, err := cellValues(s, path, f.Init[path])
+		if err == nil {
+			err = setCells(s, sets, path, cells)
+		}
 		if err != nil {
 			return specErr("init '%s': %v", path, err)
-		}
-		cells, err := cellValues(path, m, f.Init[path])
-		if err != nil {
-			return err
-		}
-		for _, key := range sortedKeys(cells) {
-			if err := s.SetCell(path, key, cells[key].V); err != nil {
-				return specErr("init '%s': %v", path, err)
-			}
 		}
 	}
 	return nil
