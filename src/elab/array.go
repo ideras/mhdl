@@ -447,32 +447,6 @@ func (c *ctx) readPort(a *regArray, key string, addr operand, text string, at so
 	return out
 }
 
-// widthOfIndexed is widthOf for a reference into an array or with a
-// run-time index.
-func (c *ctx) widthOfIndexed(s *signal, r rRef) int {
-	if s.count == 0 {
-		if r.elem == nil && r.pick != nil {
-			return 1
-		}
-		return 0
-	}
-	if r.elem == nil {
-		if r.pick != nil || (r.index && !r.slice) {
-			return s.width
-		}
-		return 0
-	}
-	switch {
-	case r.pick != nil:
-		return 1
-	case !r.index:
-		return s.width
-	case r.hi < r.lo || r.hi >= uint64(s.width):
-		return 0
-	}
-	return int(r.hi - r.lo + 1)
-}
-
 // --- pass 3: targets ---
 
 // targetIndexed resolves a target into an array or with a run-time index:
