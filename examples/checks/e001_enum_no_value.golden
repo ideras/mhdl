@@ -1,0 +1,4 @@
+examples/checks/e001_enum_no_value.hdl:3:22: error[E001]: expected '=' and the value of 'Green'
+    3 | enum Light[2] { Green, Yellow, Red }
+      |                      ^
+  help: every value of an enum is written, since the hardware works with the codes: 'Green = 0'

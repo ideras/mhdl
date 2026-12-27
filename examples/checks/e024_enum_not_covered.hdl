@@ -1,0 +1,10 @@
+// expect: E024  a select on a Light still covers its 4 values
+//   mhdl check examples/checks/e024_enum_not_covered.hdl
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+chip Next {
+    in  Light now;
+    out Light next;
+    impl {
+        next <- select now { $Light.Green: $Light.Yellow, $Light.Yellow: $Light.Red };
+    }
+}

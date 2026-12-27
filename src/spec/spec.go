@@ -63,6 +63,7 @@ type Options struct {
 	Mem    memfile.Options // how to read memory files (--endian)
 	Sample func()          // called after the logic settles, as for a row of a trace
 	Edge   func()          // called after each clock edge
+	Names  bool            // show the values of an enum by name, in Expected and Actual
 }
 
 func (o Options) sample() {
@@ -92,8 +93,9 @@ type Expect struct {
 }
 
 // Value is a number in a spec: a JSON number, or a string in decimal, hex
-// (0x) or binary (0b), with optional '_' separators.
-type Value struct{ V uint64 }
+// (0x) or binary (0b), with optional '_' separators; or, for a signal
+// declared with an enum, a string with the name of the value.
+type Value struct{ V builtin.Literal }
 
 func (v *Value) UnmarshalJSON(data []byte) error {
 	text := string(data)
@@ -101,12 +103,16 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(data, &text); err != nil {
 			return err
 		}
+		if l, err := builtin.ParseLiteral(text); err == nil {
+			v.V = l
+			return nil
+		}
 	}
 	n, err := builtin.ParseUint(text)
 	if err != nil {
 		return fmt.Errorf("%s is not a non-negative integer", string(data))
 	}
-	v.V = n
+	v.V = builtin.Number(n)
 	return nil
 }
 
@@ -308,6 +314,7 @@ type Case struct {
 	Expected map[string]string `json:"expected,omitempty"`
 	Actual   map[string]string `json:"actual,omitempty"`
 	Message  string            `json:"message,omitempty"`
+	names    bool              // show the values of an enum by name
 }
 
 // SpecError is a problem with the spec itself, such as a signal it names
@@ -383,7 +390,7 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			return nil, &RuntimeError{err.Error()}
 		}
 		opt.sample()
-		c := newCase(name)
+		c := newCase(name, opt.Names)
 		if err := c.compareAll(s, label, v.Expect); err != nil {
 			return nil, err
 		}
@@ -417,7 +424,7 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 	if r.Stop == sim.Faulted {
 		return nil, &RuntimeError{s.Fault().Error()}
 	}
-	c := newCase("final state")
+	c := newCase("final state", opt.Names)
 	if f.Expect != nil {
 		if err := c.compareAll(s, fmt.Sprintf("%q", c.Name), f.Expect.Signals); err != nil {
 			return nil, err
@@ -486,8 +493,8 @@ func orderedPoints(raw json.RawMessage) ([]wave.Point, error) {
 	return points, nil
 }
 
-func newCase(name string) Case {
-	return Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
+func newCase(name string, names bool) Case {
+	return Case{Name: name, names: names, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
 }
 
 // compareAll checks the signals, pins and cells that expect names. label
@@ -531,7 +538,7 @@ func (c *Case) compareCells(s *sim.Sim, path string, cells Object[Value]) error 
 
 // compare records the wanted and the present value of name.
 func (c *Case) compare(name string, e sim.Expectation) {
-	c.Expected[name], c.Actual[name] = e.Texts()
+	c.Expected[name], c.Actual[name] = e.Texts(c.names)
 	c.OK = c.OK && e.Holds()
 }
 

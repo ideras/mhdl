@@ -6,12 +6,18 @@ import (
 )
 
 // Fprint writes f in canonical form: one statement per line, four spaces of
-// indentation per level, and a blank line between chips. Comments and blank
-// lines are not kept. Parsing the output gives back the same tree.
+// indentation per level, and a blank line between declarations, the enums
+// first. Comments and blank lines are not kept. Parsing the output gives back the same tree.
 func Fprint(w io.Writer, f *File) error {
 	var p printer
-	for i, c := range f.Chips {
+	for i, e := range f.Enums {
 		if i > 0 {
+			p.b.WriteByte('\n')
+		}
+		p.enum(e)
+	}
+	for i, c := range f.Chips {
+		if i > 0 || len(f.Enums) > 0 {
 			p.b.WriteByte('\n')
 		}
 		p.chip(c)
@@ -44,6 +50,20 @@ func (p *printer) line(parts ...string) {
 		p.b.WriteString(s)
 	}
 	p.b.WriteByte('\n')
+}
+
+func (p *printer) enum(e *Enum) {
+	p.line("enum ", e.Name.Name, "[", expr(e.Width, ctx{compact: true}), "] {")
+	p.indent++
+	for i, m := range e.Members {
+		comma := ","
+		if i == len(e.Members)-1 {
+			comma = ""
+		}
+		p.line(m.Name.Name, " = ", value(m.Value), comma)
+	}
+	p.indent--
+	p.line("}")
 }
 
 func (p *printer) chip(c *Chip) {
@@ -229,7 +249,11 @@ func decls(ds []*Decl) string {
 		}
 		parts = append(parts, s)
 	}
-	return strings.Join(parts, ", ")
+	list := strings.Join(parts, ", ")
+	if len(ds) > 0 && ds[0].Type != nil {
+		return ds[0].Type.Name + " " + list
+	}
+	return list
 }
 
 func conns(cs []*Conn) string {
@@ -288,6 +312,8 @@ func value(v Value) string {
 			return "${" + v.Name.Name + ":" + expr(v.Width, ctx{compact: true}) + "}"
 		case v.Braced:
 			return "${" + v.Name.Name + "}"
+		case v.Member != nil:
+			return "$" + v.Name.Name + "." + v.Member.Name
 		}
 		return "$" + v.Name.Name
 	case *IntValue:

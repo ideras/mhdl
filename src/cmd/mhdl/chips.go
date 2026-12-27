@@ -47,8 +47,9 @@ type paramInfo struct {
 
 type pinInfo struct {
 	Name   string `json:"name"`
-	Dir    string `json:"dir"`   // in, out
-	Width  string `json:"width"` // as written: "1", "N", "clog2(NREGS)"
+	Dir    string `json:"dir"`            // in, out
+	Width  string `json:"width"`          // as written: "1", "N", "clog2(NREGS)"
+	Type   string `json:"type,omitempty"` // the enum it is declared with
 	AtEdge bool   `json:"atEdge,omitempty"`
 	Clock  bool   `json:"clock,omitempty"` // the chip's clock: "in clock clk"
 	Doc    string `json:"doc,omitempty"`
@@ -198,6 +199,8 @@ func (s *session) chips() int {
 // After a syntax error it prints the diagnostics and reports false.
 func (s *session) parseGroups(files []*source.File) ([]chipGroup, bool) {
 	var groups []chipGroup
+	var parsed []*ast.File
+	enums := map[string]*ast.Enum{} // of all the files: they are one design
 	ok := true
 	for _, f := range files {
 		a, diags := parser.ParseFile(f)
@@ -205,9 +208,15 @@ func (s *session) parseGroups(files []*source.File) ([]chipGroup, bool) {
 			diag.WriteColor(s.stderr, d, s.colors(s.stderr))
 			ok = false
 		}
-		g := chipGroup{File: f.Name}
+		parsed = append(parsed, a)
+		for _, e := range a.Enums {
+			enums[e.Name.Name] = e
+		}
+	}
+	for i, a := range parsed {
+		g := chipGroup{File: files[i].Name}
 		for _, c := range a.Chips {
-			g.Chips = append(g.Chips, mhdlInfo(f.Name, c))
+			g.Chips = append(g.Chips, mhdlInfo(files[i].Name, c, enums))
 		}
 		groups = append(groups, g)
 	}
@@ -322,8 +331,9 @@ func describeInstance(c *chipInfo, spec *builtin.Spec) {
 }
 
 // mhdlInfo describes a chip written in Mini-HDL, with the doc comments of
-// the chip and of its port lines.
-func mhdlInfo(file string, ch *ast.Chip) chipInfo {
+// the chip and of its port lines. enums gives the width of the ports declared
+// with one.
+func mhdlInfo(file string, ch *ast.Chip, enums map[string]*ast.Enum) chipInfo {
 	c := chipInfo{Name: ch.Name.Name, Signature: ch.Name.Name, File: file, Doc: ch.Doc(), Pins: []pinInfo{}}
 	var ps []string
 	for _, prm := range ch.Params {
@@ -346,7 +356,14 @@ func mhdlInfo(file string, ch *ast.Chip) chipInfo {
 			if d.Width != nil {
 				width = ast.ExprString(d.Width)
 			}
-			pin := pinInfo{Name: d.Name.Name, Dir: line.dir, Width: width, Clock: port.Clock, Doc: line.note}
+			typ := ""
+			if d.Type != nil {
+				typ, width = d.Type.Name, "" // unknown when no file has the enum
+				if e := enums[typ]; e != nil {
+					width = ast.ExprString(e.Width)
+				}
+			}
+			pin := pinInfo{Name: d.Name.Name, Dir: line.dir, Width: width, Type: typ, Clock: port.Clock, Doc: line.note}
 			c.Pins = append(c.Pins, pin)
 			line.pins = append(line.pins, pin)
 		}
@@ -469,6 +486,9 @@ func pinText(p pinInfo) string {
 	if p.Clock {
 		return "clock " + p.Name
 	}
+	if p.Type != "" {
+		return p.Type + " " + p.Name
+	}
 	if p.Width == "1" {
 		return p.Name
 	}
@@ -480,6 +500,8 @@ func pinColors(pin pinInfo, p term.Painter) string {
 	switch {
 	case pin.Clock:
 		return p.Paint("clock", term.Yellow) + " " + pin.Name
+	case pin.Type != "":
+		return p.Paint(pin.Type, term.Cyan) + " " + pin.Name
 	case pin.Width == "1":
 		return pin.Name
 	}

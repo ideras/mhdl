@@ -1,0 +1,8 @@
+// expect: E055  'Sub' is declared twice in AluOp
+//   mhdl check examples/checks/e055_name_twice.hdl
+enum AluOp[4] {
+    Add = 4'b0010,
+    Sub = 4'b0110,
+    Sub = 4'b0111
+}
+chip Id { in AluOp a; out AluOp y; impl { y <- a; } }

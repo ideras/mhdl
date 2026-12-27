@@ -1,0 +1,4 @@
+examples/checks/e055_name_twice.hdl:6:5: error[E055]: 'Sub' is declared twice in AluOp
+    6 |     Sub = 4'b0111
+      |     ^^^
+  help: each value has one name, and each name one value: rename one of them

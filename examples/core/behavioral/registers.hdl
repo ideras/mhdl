@@ -27,32 +27,33 @@ chip RegCounter<N = 8> {
     }
 }
 
+// The states of the traffic light. A signal declared with the enum shows its
+// values by name: tables, dumps and tests say Red, not 0x2.
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+
 // A traffic light, a Moore machine: green, yellow, red, green, ... tick is 1
 // when the current light has lasted long enough. rst turns it red.
 chip TrafficLight {
     in clock clk;
     in       rst, tick;
     out      green, yellow, red;
-    reg      state[2];
+    reg      Light state;
     impl {
-        const GREEN = 0;
-        const YELLOW = 1;
-        const RED = 2;
-        wire next[2] <- select state {
-            $GREEN:  $YELLOW,
-            $YELLOW: $RED,
-            $RED:    $GREEN,
-            _:       $RED            // the fourth value of a 2-bit state
+        wire Light next <- select state {
+            $Light.Green:  $Light.Yellow,
+            $Light.Yellow: $Light.Red,
+            $Light.Red:    $Light.Green,
+            _:             $Light.Red    // the fourth value of 2 bits
         };
         on rising clk {
             state <- select {rst, tick} {
                 2'b00: state,        // hold
                 2'b01: next,         // the light has lasted long enough
-                _:     $RED          // reset, whatever tick is
+                _:     $Light.Red    // reset, whatever tick is
             };
         }
-        green  <- state == $GREEN;
-        yellow <- state == $YELLOW;
-        red    <- state == $RED;
+        green  <- state == $Light.Green;
+        yellow <- state == $Light.Yellow;
+        red    <- state == $Light.Red;
     }
 }

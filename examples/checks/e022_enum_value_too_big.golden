@@ -1,0 +1,4 @@
+examples/checks/e022_enum_value_too_big.hdl:3:46: error[E022]: '4' does not fit in the 2 bits of Light
+    3 | enum Light[2] { Green = 0, Yellow = 1, Red = 4 }
+      |                                              ^
+  help: 2 bits hold 0 to 3; 4 needs 3 bits

@@ -1,0 +1,4 @@
+// expect: E022  '4' does not fit in the 2 bits of Light
+//   mhdl check examples/checks/e022_enum_value_too_big.hdl
+enum Light[2] { Green = 0, Yellow = 1, Red = 4 }
+chip Id { in Light a; out Light y; impl { y <- a; } }

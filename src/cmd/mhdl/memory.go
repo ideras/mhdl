@@ -40,7 +40,7 @@ func parseDump(val string) (memDump, error) {
 	d.file = file
 	path, rng, ranged := strings.Cut(spec, "@")
 	path, v := splitView(path)
-	if v != "" && file != "" {
+	if v != "" && v != "hex" && file != "" {
 		return d, fmt.Errorf("--dump %s: a view sets how a table prints, but =FILE writes the file's own format", val)
 	}
 	d.view = v
@@ -114,6 +114,18 @@ func (d *memDump) prepare(sm *sim.Sim) error {
 	return nil
 }
 
+// dumpView is the view of a dump: its own, or the names of the enum that a
+// register is declared with. Every row has the hex value already.
+func (s *session) dumpView(sm *sim.Sim, d *memDump) view {
+	v := s.view(d.view)
+	if v.name == "hex" {
+		v.name = ""
+	} else if s.names() {
+		v.enum = sm.Enum(sm.CellWatch(d.path, d.mem, 0))
+	}
+	return v
+}
+
 // write prints the dump as a table, or exports it to its file.
 func (d *memDump) write(w io.Writer, opt memfile.Options, v view) error {
 	l := d.mem.Layout()
@@ -131,7 +143,8 @@ func (d *memDump) write(w io.Writer, opt memfile.Options, v view) error {
 // writeTable prints size cells of a memory from cell first: one row per
 // cell, with its label (r[4]), or its address when addresses are not cell
 // numbers, its name when the memory names its cells, and its value. A view
-// adds a column, so the value is always there in hex too.
+// adds a column, so the value is always there in hex too, as do the names of
+// an enum.
 //
 //	top.imem: 2 of 1024 cells of 32 bits
 //	0x00400000  0x20080005  addi $t0, $zero, 5
@@ -141,7 +154,7 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v v
 	cell := func(i int) []string {
 		x := m.Peek(i)
 		r := []string{sim.Format(x, l.Width)}
-		if v.name != "" {
+		if v.name != "" || v.enum != nil && v.enum.NameOf(x) != "" {
 			r = append(r, v.format(x, l.Width, fmt.Sprintf("%08x", l.Addr(i))))
 		}
 		return r

@@ -370,7 +370,7 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 		var missing []string
 		for x := uint64(0); len(missing) < 4 && (s == 64 || x < uint64(1)<<s); x++ {
 			if _, ok := armOf[x]; !ok {
-				missing = append(missing, fmt.Sprint(x))
+				missing = append(missing, c.enumOf(selector).valueText(x))
 			}
 			if x == math.MaxUint64 {
 				break

@@ -1,0 +1,4 @@
+examples/checks/e055_value_twice.hdl:6:12: error[E055]: 4'b0010 is both Add and Addu
+    6 |     Addu = 4'b0010
+      |            ^^^^^^^
+  help: each value has one name; when several cases give one value, list them in the select that uses it, as in '0x20, 0x21: $AluOp.Add'

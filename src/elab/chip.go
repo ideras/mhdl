@@ -42,6 +42,7 @@ const (
 type signal struct {
 	name    string
 	width   int
+	enum    *Enum // the type it is declared with, or nil
 	kind    sigKind
 	decl    source.Span
 	used    bool            // read somewhere, or probed
@@ -198,7 +199,7 @@ const (
 	vRef
 	vConst // sized literal or true/false
 	vFill
-	vComp // $NAME, ${NAME}, ${NAME:WIDTH}
+	vComp // $NAME, ${NAME}, ${NAME:WIDTH}, $ENUM.MEMBER
 	vDiscard
 	vCat     // a concatenation, or a repetition when repeat > 1
 	vUnsized // 'd1: takes the width of the other operand, or of the context
@@ -214,6 +215,7 @@ type rValue struct {
 	ref    rRef
 	width  int // vConst, and vComp with a width; 0 takes the width of the other side
 	value  uint64
+	enum   *Enum // vComp: the enum of a member, $Light.Red
 	text   string
 	span   source.Span
 	parts  []rValue // vCat, from the high bits down; vOp, vNot and vSelect, as above
@@ -272,7 +274,7 @@ func elaborate(d *Design, t *chipType) {
 			kind = sigOut
 		}
 		for _, dcl := range port.Decls {
-			s := c.declare(dcl.Name, dcl.Width, kind, sc)
+			s := c.declare(dcl, kind, sc)
 			if s == nil {
 				continue
 			}
@@ -300,7 +302,7 @@ func elaborate(d *Design, t *chipType) {
 				}
 				continue
 			}
-			s := c.declare(dcl.Name, dcl.Width, sigReg, sc)
+			s := c.declare(dcl, sigReg, sc)
 			if s == nil {
 				continue
 			}
@@ -351,9 +353,18 @@ func (c *ctx) nearCT(d *diag.Diagnostic, name string, sc *scope) {
 	}
 }
 
-func (c *ctx) declare(name *ast.Ident, width ast.Expr, kind sigKind, sc *scope) *signal {
+func (c *ctx) declare(dcl *ast.Decl, kind sigKind, sc *scope) *signal {
+	name, width := dcl.Name, dcl.Width
 	w, bad := 1, false
-	if width != nil {
+	var enum *Enum
+	switch {
+	case dcl.Type != nil:
+		if enum = c.enumType(dcl.Type, name); enum == nil || enum.bad {
+			enum, bad = nil, true
+			break
+		}
+		w = enum.Width
+	case width != nil:
 		v, ok := c.eval(width, sc)
 		switch {
 		case !ok:
@@ -367,7 +378,7 @@ func (c *ctx) declare(name *ast.Ident, width ast.Expr, kind sigKind, sc *scope) 
 	}
 	s := c.addSignal(name.Name, w, kind, name.At)
 	if s != nil {
-		s.bad = bad
+		s.bad, s.enum = bad, enum
 	}
 	return s
 }
@@ -415,7 +426,7 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 					continue
 				}
 				if dcl.Init == nil {
-					c.declare(dcl.Name, dcl.Width, sigWire, sc)
+					c.declare(dcl, sigWire, sc)
 					continue
 				}
 				// "wire s[N] <- v;" is "wire s[N]; s <- v;". Without a width,
@@ -423,8 +434,8 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 				target := &ast.Ref{At: dcl.Name.At, Name: dcl.Name}
 				pa := &pendAssign{stmt: &ast.AssignStmt{At: dcl.At, Target: target, Source: dcl.Init},
 					target: c.ref(target, sc), src: c.value(dcl.Init, sc)}
-				if dcl.Width != nil {
-					c.declare(dcl.Name, dcl.Width, sigWire, sc)
+				if dcl.Width != nil || dcl.Type != nil {
+					c.declare(dcl, sigWire, sc)
 				} else {
 					pa.declare = true
 				}
@@ -608,11 +619,17 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 			rv.value = 1
 		}
 	case *ast.CompValue:
+		if v.Member != nil {
+			c.member(v, &rv)
+			return rv
+		}
 		val, ok := sc.lookup(v.Name.Name)
 		if !ok {
 			d := c.errorf("E032", v.Name.At, "unknown name '%s'", v.Name.Name)
 			if _, isSig := c.t.byName[v.Name.Name]; isSig {
 				d.WithHelp("'%s' is a signal; '$' takes a parameter, a const or a loop variable", v.Name.Name)
+			} else if e := c.d.enums[v.Name.Name]; e != nil && len(e.Members) > 0 {
+				d.WithHelp("'%s' is an enum: name one of its values, as in $%s.%s", e.Name, e.Name, e.Members[0].Name)
 			} else {
 				c.nearCT(d, v.Name.Name, sc)
 			}
@@ -1356,6 +1373,10 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 					WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
 				return operand{width: w}, false
 			}
+		} else if v.width != w && v.enum != nil {
+			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), v.width, v.text).
+				WithHelp("the values of %s have %s", v.enum.Name, diag.Count(v.width, "bit"))
+			return operand{width: w}, false
 		} else if v.width != w {
 			name := compName(v.text)
 			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), v.width, v.text).

@@ -127,9 +127,20 @@ func (p *parser) primaryValue() ast.Value {
 		p.next()
 		return &ast.BoolLit{At: t.Span, Value: t.Kind == lexer.True}
 	case lexer.DollarName:
+		v := &ast.CompValue{At: t.Span,
+			Name: &ast.Ident{At: source.Span{File: p.file, Start: t.Span.Start + 1, End: t.Span.End}, Name: t.Text[1:]}}
+		if p.peek(1).Kind != lexer.Dot {
+			p.next()
+			return v
+		}
+		paths := p.paths
+		p.paths = true
 		p.next()
-		name := &ast.Ident{At: source.Span{File: p.file, Start: t.Span.Start + 1, End: t.Span.End}, Name: t.Text[1:]}
-		return &ast.CompValue{At: t.Span, Name: name}
+		p.paths = paths
+		p.next()
+		v.Member = p.ident(fmt.Sprintf("a value of '%s' after '%s.'", v.Name.Name, t.Text))
+		v.At = t.Span.To(v.Member.At)
+		return v
 	case lexer.DollarLBrace:
 		p.next()
 		v := &ast.CompValue{Name: p.ident("a name after '${'"), Braced: true}

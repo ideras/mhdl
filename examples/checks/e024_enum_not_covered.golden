@@ -1,0 +1,4 @@
+examples/checks/e024_enum_not_covered.hdl:8:24: error[E024]: select on 'now' does not cover $Light.Red and 3
+    8 |         next <- select now { $Light.Green: $Light.Yellow, $Light.Yellow: $Light.Red };
+      |                        ^^^
+  help: add a '_:' arm, or the missing values

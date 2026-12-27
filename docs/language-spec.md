@@ -44,16 +44,17 @@ Source files are UTF-8 text with the extension `.hdl`, and whitespace (including
 | --- | --- |
 | Comments | `// to end of line` and `/* block, not nested */`. A block of `//` lines directly above `chip`, with no blank line between, is the chip's documentation, and a `//` comment after a port line's `;` documents the pins of that line; `mhdl chips` shows both |
 | Identifiers | `[A-Za-z_][A-Za-z0-9_]*`, case-sensitive. Convention: chips in `PascalCase`, signals and labels in `camelCase` or `snake_case` |
-| Keywords | `chip in out impl wire const for if else probe true false select reg` (reserved, never usable as names). `clock` after `in`, `on rising` at the start of a statement, and `init` and `names` at the start of a statement before a memory's path and `{`, are words only there |
+| Keywords | `chip in out impl wire const for if else probe true false select reg` (reserved, never usable as names). `clock` after `in`, `on rising` at the start of a statement, and `init` and `names` at the start of a statement before a memory's path and `{`, are words only there; so is `enum` at the start of a declaration at the top level of a file |
 | Discard name | `_` means "unused output" in a connection |
 | Integer literal | `42`, `0x2A`, `0b101010`; underscores allowed (`0x1000_0000`). It has no width, and is used only in compile-time expressions, generic arguments, repetition counts and `select` labels |
 | Sized literal | `<width>'<base><digits>`: `32'd4`, `5'd31`, `8'hFF`, `1'b0`. The value must fit the width |
 | Fill literal | `'0` or `'1`: every bit takes the width of the pin it connects to |
 | Unsized literal | `'d1`, `'h3F`, `'b101`: a number with a base and no width, which takes the width of the other operand or of what it connects to, and must fit (E022). See Behavioral shorthand |
 | Compile-time value | `$NAME`, or the same written `${NAME}`: the value of a parameter, `const` or loop variable, zero-extended to the width of the pin it connects to, such as `$LIMIT` or `${LIMIT}`. `${NAME:WIDTH}`: the same value with its own width, a compile-time expression such as `${LIMIT:8}` or `${LIMIT:N}`, which must then match the pin (E020). Either way the value must fit (E022) |
+| Enum member | `$Light.Red`: a constant with the width of its enum (see Enums) |
 | `true` / `false` | Aliases for `1'b1` and `1'b0` |
 | String | `"$gp"`: the name of a memory cell, on one line, with no escapes. Valid only in `init` and `names` (see Memory contents and cell names), and E001 anywhere else |
-| Punctuation | `<-  ->  ..  [ ]  ( )  { }  < >  ,  ;  :  =  $`, and `.` in the target of `init` and `names` (`cpu.rf`) |
+| Punctuation | `<-  ->  ..  [ ]  ( )  { }  < >  ,  ;  :  =  $`, and `.` in the target of `init` and `names` (`cpu.rf`) and in an enum member (`$Light.Red`) |
 | Compile-time operators | `+ - * / %  << >>  == != < <= > >=  && \|\|` |
 | Operators on signals | `~ & \| ^  + -  == != < <= > >=` (see Behavioral shorthand) |
 | Compile-time functions | `clog2(x)`: the number of bits needed to index `x` items, the smallest `k` with `1 << k >= x`; `clog2(1)` is 0 |
@@ -212,6 +213,46 @@ Every signal is a bus of 1 to 64 bits, bit 0 is the least significant, and every
 | `Eq<8>(b <- ${LIMIT:4}, ...)` | E020: width mismatch, 4 vs 8 |
 | Two 16-bit outputs driving `r[31..16]` and `r[15..0]` | OK: together they cover `r` |
 | Outputs driving `r[31..16]` and `r[20..0]` | E030: bits 20..16 have two drivers |
+
+## Enums
+
+An enum gives names to values of one width: the op codes of an ALU, the states of a machine. It is declared at the top level of a file, outside the chips, and is visible to the whole design.
+
+```
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+
+chip TrafficLight {
+    in clock clk;
+    in  rst, tick;
+    out green, yellow, red;
+    reg Light state;
+    impl {
+        wire Light next <- select state {
+            $Light.Green:  $Light.Yellow,
+            $Light.Yellow: $Light.Red,
+            _:             $Light.Green
+        };
+        on rising clk {
+            state <- select {rst, tick} { 2'b00: state, 2'b01: next, _: $Light.Red };
+        }
+        green <- state == $Light.Green;
+        // ...
+    }
+}
+```
+
+- **Declaration.** The width goes in brackets after the name, and every value is written: a sized literal of that width (E020), or an integer that fits (E022). There is no automatic numbering, since the codes are part of the hardware. A comma may follow the last value.
+- **Names.** Chips and enums share one set of names (E034), and an enum cannot have the name of a built-in chip. Inside an enum, names and values are unique (E055): several cases that give one value belong in the `select` that uses it, as in `0x20, 0x21: $AluOp.Add`.
+- **Members.** `$Light.Red` is a constant with the enum's width, as `${NAME:WIDTH}` is. It is a value, a `select` label or a value of `init`. It is not part of compile-time expressions or generic arguments.
+- **Typed signals.** `wire Light next`, `reg Light state;`, `in Light now;` and `out Light now;` take the width of the enum, with no brackets, and the type holds for every name of the line. An array cannot have a type.
+- **A typed signal is still a bus.** Any value of its width can drive it, and it connects to any pin of its width. A `select` on it covers every value of the width (E024), so a `Light`, with three names for four values, keeps its `_`.
+- **Cost.** None: the netlist is that of the same chip with `[2]` and numbers, and `--allow` has nothing to count.
+
+**What the tool shows.** Tables, dumps, `--changes` and the text results of tests show the values of a typed signal by name, and a value with no name in hex. `--watch state:hex` and the other views show the number. A dump has both: `state: 0x2  Red`. `--json` keeps numbers, which programs compare. `--enums names` makes JSON show names, and `--enums numbers` makes text show numbers.
+
+**What the tool reads.** A test spec, `--set`, `--drive` and `--until` take the name of a value where the signal or the register is typed: `"top.state": "Red"`, `--until state==Red`.
+
+**Traces.** A VCD file holds numbers. With `--trace run.vcd` the tool writes one more file for each enum of the traced signals, `run.vcd.Light.txt`, which GTKWave reads as a translate filter file: select the signal, then *Edit > Data Format > Translate Filter File > Enable and Select*. The filter matches the signal in hex, GTKWave's default. With `--enums numbers` these files are not written.
 
 ## Arrays and run-time indexes
 
@@ -738,7 +779,7 @@ A design with errors draws nothing and exits with code 2, as `mhdl check` does. 
 
 All files named on the command line form one design, and chip names are global. `--top` may carry generic arguments: `--top "RippleAdder<8>"`. A built-in top chip needs no files: `mhdl run --top "ALU<32>" --set op=2 ... --cycles 0`.
 
-**Common flags:** `--color auto|always|never` (see *Colors*), `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `-o FILE` (for `mhdl graph`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
+**Common flags:** `--color auto|always|never` (see *Colors*), `--top NAME`, `--allow LIST`, `--lib LIST` (default `core,mips`), `-I DIR` (for `mhdl test`), `--cycles N` (default 10,000), `--timeout DURATION` (wall-clock limit, default 10s), `--strict` (memory violations become errors), `--enums names|numbers` (how `run` and `test` show the values of an enum; names in text and numbers in JSON by default), `--endian little|big` (`.bin` files), `--watch PATHS`, `--trace FILE` and `--trace-all` (for `mhdl run` and `mhdl test`), `--view NAME=COMMAND`, `--period TIME` and `--drive NAME=TIME:VALUE,...` (for `mhdl run`), `-o FILE` (for `mhdl graph`), `--no-std`, `--json`, `-Wnone` and `-Wno-CODE` (hide warnings).
 
 **Chip test.** Each vector sets inputs, lets the logic settle, and compares outputs. An optional `tick` applies that many clock edges after the comparison, which is how sequential chips are tested. An input that a vector leaves out keeps its value from the previous vector; before the first vector, every input is 0. A vector cannot set the clock: `tick` advances it.
 
@@ -798,7 +839,7 @@ A vector's `set` and `expect` also take cells of memories, so the test of a sing
 
 **A value given twice.** A top input or a cell takes one value in each list: in all the `--set` flags of a command, in the `set` of one vector, in `init`. Two values are an error (exit code 4), also under two names, such as `4` and `$a0`, or `en` and `top.en`; and so is a key written twice in any object of a spec. A list still replaces what an earlier one gave: `--set` replaces a cell that `--load` filled.
 
-Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators. They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
+Values are numbers, or strings in decimal, hex (`0x`) or binary (`0b`) with optional `_` separators; for a signal or register declared with an enum, also the name of a value (`"Red"`). They are compared as unsigned values of the signal's or cell's width. The final state is checked when the run stops at a fixed point or at `until`. Reaching the cycle ceiling is a failure unless the spec sets `"allowCycleLimit": true`.
 
 **Inputs over time.** A Verilog test bench drives a reset with a process (`rst = 1; #20 rst = 0;`). Mini-HDL writes the same thing as data: a *waveform*, the times at which a top input changes and its value from each time on. A run test gives it in `drive`, and `mhdl run` in `--drive`, once for each input:
 
@@ -888,7 +929,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E031 | Bit has no driver | `bits 15..0 of 'r' are never driven` | `drive them too, as in 'r[15..0] <- ...;'` |
 | E032 | Unknown name, or a target that cannot be driven: an `in` port, a run-time index | `unknown name 'bb'`; `'in' port 'a' cannot be driven inside the chip`; `'q[sel]' picks at run time, so it cannot be driven` | `did you mean 'b'?` |
 | E033 | Duplicate signal or instance name | `'rt' is already declared at line 7` | `each signal of a chip needs a name of its own: rename one of them` |
-| E034 | Duplicate chip name | `chip 'Half' is already defined at line 3`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
+| E034 | Duplicate name of a chip or an enum | `chip 'Half' is already defined at line 3`; `chip 'Light' is already defined at line 3, as an enum`; `chip 'MipsControl' is also defined in std/mips.hdl` | `leave std/mips.hdl out to use your own MipsControl, or rename yours` |
 | E035 | `select` label given twice | `label 0x20 is given twice, also as 32` | `keep one arm for each label` |
 | E036 | The clock's wiring | `'tick' is not a clock, so it cannot drive pin 'clk' of Reg<8>`; `the clock 'clk' drives pin 'a' of And, a data input`; `the clock 'clk' cannot be used as data`; `chip Cpu has two clocks, 'clk' and 'slow'`; `on rising tick: 'tick' is not the clock of chip SlowCounter` | `connect the clock of chip SlowRegister: 'clk <- clk'`; `the clock feeds only clock pins, as in 'clk <- clk'; to slow a circuit down, use an enable` |
 | E037 | A register written out of place | `'pc' is a register: write it in an 'on rising clk' block`; `'count' is written twice, here and at line 12`; `'next' is a wire, and a clock block writes only registers`; `'r' is written twice, but a register array has one write port` | `a register changes only at the clock edge: 'on rising clk { pc <- ...; }'`; `write each register in one statement, and choose between its values with select` |
@@ -898,6 +939,7 @@ cpu.hdl:14:32: error[E020]: width mismatch on pin 'b' of ALU<32>: expected 32 bi
 | E052 | Invalid compile-time value, including the size of an array | `division by zero in 'N / M'`, `the width of 'w' is 0, but a signal has 1 to 64 bits`; `'q' has 100000 elements, but a wire array has at most 65,536` | for a repetition count of 0: `... choose the value with an 'if'` |
 | E053 | Invalid `init` | `a reg starts at 0, so 'pc' takes no init`; `table has no cell 16: its cells are 0 to 15`; `'$gq' is not a cell name of rf`; `Not is not a memory, so 'n' takes no init`; `register 0 of rf is hardwired to 0, so it takes no init` | `did you mean '$gp'?` |
 | E054 | Invalid `names` | `'8' cannot name a cell: it reads as an address`; `'$t0' names cells 8 and 9`; `Reg has one cell, so 'pc' takes no names`; `the cells of regs.rf are named twice, in Regs and in Cpu` | `a name is an optional '$', then letters, digits and '_'` |
+| E055 | An enum declares a name or a value twice | `'Sub' is declared twice in AluOp`; `4'b0010 is both Add and Addu` | `each value has one name, and each name one value: rename one of them` |
 | E060 | Chip or construct not allowed by `--allow` | `'And' is not allowed in this exercise`; `'&' is an And, which is not allowed in this exercise` | `the built-in chips allowed here are: Nand` |
 | W001 | Wire, implicit signal, register or clock never read | `wire 'tmp' is never used`; `register 'spare' is never read`; `the clock 'clk' is never used` | `remove it if the chip does not need it` |
 | W002 | Watch path matches nothing, or only the clock outside a trace | `--watch 'top.add.carry' not found`; `--watch 'clk' is the clock, which has no value during a cycle` | `the pins of top.add are a, b, cin, sum and cout` |
@@ -982,7 +1024,7 @@ mhdl test cpu.hdl std/mips.hdl --top Cpu --spec tests/sum.json --json
 
 ## Decisions, open questions and build plan
 
-This draft makes forty-three choices on your behalf, and each is easy to reverse before any code exists.
+This draft makes forty-seven choices on your behalf, and each is easy to reverse before any code exists.
 
 **Decisions to confirm**
 
@@ -1029,6 +1071,9 @@ This draft makes forty-three choices on your behalf, and each is easy to reverse
 - The clock has no value during a cycle: tables and JSON rows leave it out, and naming it in `--set`, `--drive`, `--until`, a vector or `expect` is an error.
 - Registers are declared after the ports (`reg value[N];`) and written in clock blocks (`on rising clk { … }`), one statement per register; a hold names the register itself and becomes its enable; a register starts at 0 and gets other start values from a reset.
 - A register is a `Reg` named after it, so `top.value` is both its signal and its one-cell memory.
+- An enum is constants, declared outside the chips, with its width and every value written. A typed signal is still a bus: the type only names its values, so nothing checks that a value has a name.
+- Text shows the names of an enum and JSON its numbers, so programs that read JSON do not change; `--enums` chooses the other one.
+- An enum with a built-in chip's name is error E034, not warning W003: it cannot replace the chip.
 - `mhdl graph` draws one chip, one level deep, in Graphviz's DOT: a user chip inside is a box that is not opened, and each construct is the box of the chip it becomes, so a behavioral design shows its hardware. DOT rather than Mermaid, because a schematic needs edges that meet a pin of a box, which Mermaid cannot draw. The `graph` package holds the diagram apart from its writer, so another format can be added.
 
 **Open questions**

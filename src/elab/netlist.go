@@ -13,8 +13,9 @@ type Signal struct {
 	Path   string // "top.fa[3].cout"
 	Name   string // the path below the top chip: "fa[3].cout"
 	Width  int
-	Hidden bool // the bus of a concatenation, which has no name in the source
-	Clock  bool // a clock: the top chip's, or the clock port of a chip inside
+	Enum   *Enum // what names its values: the enum it is declared with, or nil
+	Hidden bool  // the bus of a concatenation, which has no name in the source
+	Clock  bool  // a clock: the top chip's, or the clock port of a chip inside
 }
 
 // Operand is a range of bits of a signal (Sig >= 0) or a constant (Sig < 0).
@@ -249,6 +250,7 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 		sigs[s] = nl.addSignal(path+"."+s.name, s.width)
 		nl.Signals[sigs[s]].Hidden = s.kind == sigHidden
 		nl.Signals[sigs[s]].Clock = s.clock
+		nl.Signals[sigs[s]].Enum = s.enum
 	}
 	op := func(o operand) Operand {
 		if o.sig == nil {

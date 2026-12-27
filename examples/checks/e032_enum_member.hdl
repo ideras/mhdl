@@ -1,0 +1,4 @@
+// expect: E032  Light has no value named 'Blue'
+//   mhdl check examples/checks/e032_enum_member.hdl
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+chip Lamp { in Light a; out y; impl { y <- a == $Light.Blue; } }

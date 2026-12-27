@@ -10,10 +10,19 @@
       "include": "#chip-declaration"
     },
     {
+      "include": "#enum-declaration"
+    },
+    {
+      "include": "#typed-declaration"
+    },
+    {
       "include": "#strings"
     },
     {
       "include": "#keywords"
+    },
+    {
+      "include": "#enum-members"
     },
     {
       "include": "#compile-time-values"
@@ -71,6 +80,45 @@
         },
         "2": {
           "name": "entity.name.type.chip.mhdl"
+        }
+      }
+    },
+    "enum-declaration": {
+      "comment": "enum Light[2] { ... }: 'enum' is a word only before a name, a width and '{'",
+      "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\[[^\\]]*\\]\\s*\\{)",
+      "captures": {
+        "1": {
+          "name": "storage.type.enum.mhdl"
+        },
+        "2": {
+          "name": "entity.name.type.enum.mhdl"
+        }
+      }
+    },
+    "typed-declaration": {
+      "comment": "reg Light state; wire AluOp op: a type is a name followed by another name",
+      "match": "\\b(in|out|wire|reg)\\s+(?!clock\\b)([A-Za-z_][A-Za-z0-9_]*)(?=\\s+[A-Za-z_])",
+      "captures": {
+        "1": {
+          "name": "storage.type.port.mhdl"
+        },
+        "2": {
+          "name": "entity.name.type.enum.mhdl"
+        }
+      }
+    },
+    "enum-members": {
+      "comment": "$Light.Red",
+      "match": "(\\$)([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.variable.mhdl"
+        },
+        "2": {
+          "name": "entity.name.type.enum.mhdl"
+        },
+        "3": {
+          "name": "variable.other.enummember.mhdl"
         }
       }
     },

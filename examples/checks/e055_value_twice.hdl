@@ -1,0 +1,8 @@
+// expect: E055  4'b0010 is both Add and Addu
+//   mhdl check examples/checks/e055_value_twice.hdl
+enum AluOp[4] {
+    Add  = 4'b0010,
+    Sub  = 4'b0110,
+    Addu = 4'b0010
+}
+chip Id { in AluOp a; out AluOp y; impl { y <- a; } }

@@ -1,0 +1,19 @@
+// expect: ok  an enum is constants, and a signal may be called enum
+//   mhdl check examples/checks/ok_enum.hdl
+enum Light[2] { Green = 2'd0, Yellow = 1, Red = 2, }
+chip Enums {
+    in  Light a, b;                       // two ports of 2 bits
+    in  raw[2];
+    out enum, same;
+    out Light c, d;
+    out pair[4];
+    impl {
+        enum <- a == $Light.Red;
+        same <- a == raw;                 // a typed signal is still a bus
+        wire Light w;
+        w <- raw;
+        c <- select a { $Light.Red: b, 0, 1: w, _: 2'b11 };
+        d <- $Light.Yellow;
+        pair <- {$Light.Red, a};
+    }
+}

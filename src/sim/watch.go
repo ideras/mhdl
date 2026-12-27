@@ -36,6 +36,45 @@ func (s *Sim) Value(w Watch) uint64 {
 	return s.Get(w.Op)
 }
 
+// Enum returns the enum that names the values of a watch, or nil: that of
+// the signal it shows whole, or of the register whose cell it is. A pin
+// connected to a whole signal shows that signal.
+func (s *Sim) Enum(w Watch) *elab.Enum {
+	op := w.Op
+	if w.Mem != nil {
+		reg, ok := s.nl.Lookup(w.MemAt)
+		if !ok || w.Mem.Layout().Depth != 1 {
+			return nil
+		}
+		op = reg
+	}
+	if op.Sig < 0 {
+		return nil
+	}
+	if sig := s.nl.Signals[op.Sig]; op.Lo == 0 && op.Width == sig.Width {
+		return sig.Enum
+	}
+	return nil
+}
+
+// Text returns v, a value of w, as the tool prints it: with names, by its
+// name in the enum of w; without, or when it has none, as Format does.
+func (s *Sim) Text(w Watch, v uint64, names bool) string {
+	if names {
+		if e := s.Enum(w); e != nil {
+			if name := e.NameOf(v); name != "" {
+				return name
+			}
+		}
+	}
+	return Format(v, w.Width)
+}
+
+// CellWatch returns the watch of cell i of the memory at path.
+func (s *Sim) CellWatch(path string, m builtin.Memory, i int) Watch {
+	return cellAt(path, m, i, m.Layout().Key(i))
+}
+
 // IsClock reports whether a watch shows the clock: the top chip's, a clock
 // port inside, or a clock pin. The clock has no value during a cycle, so
 // tables leave it out, and traces draw it.

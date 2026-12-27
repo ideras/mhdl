@@ -70,6 +70,16 @@ vcd() {
     fi
 }
 
+# same FILE TEXT: the file holds exactly TEXT.
+same() {
+    if [[ $(cat "$1" 2>&1) == "$2" ]]; then
+        pass=$((pass + 1)); echo "PASS  contents of ${1##*/}"
+    else
+        fail=$((fail + 1)); echo "FAIL  contents of ${1##*/}"
+        sed 's/^/      /' "$1" | head -20
+    fi
+}
+
 # gv FILE: Graphviz reads the diagram, without a warning (checked only when
 # dot is installed).
 gv() {
@@ -118,6 +128,17 @@ shows 0 'after 11 cycles (110 ns)'   -- run $C/behavioral/registers.hdl --top Tr
                                          --drive 'rst=0:1, 1:0' --drive 'tick=4:1, 5:0, 9:1, 10:0'
 shows 0 'top.value: 0x03'            -- run $C/behavioral/registers.hdl --top RegCounter --drive 'en=0:1, 3:0' --dump top.value
 expect 2 E060 -- check $C/behavioral/registers.hdl --lib core --allow Nand,Add,Mux
+# an enum: names in tables, dumps and flags, numbers in JSON, --enums for the
+# other way, and the names for GTKWave next to a trace
+LIGHT=("$C/behavioral/registers.hdl" --top TrafficLight --drive 'tick=0:1')
+shows 0 'top.state: 0x2  Red'        -- run "${LIGHT[@]}" --until state==Red --dump top.state
+shows 0 '"top.state": "0x2"'         -- run "${LIGHT[@]}" --until state==Red --json
+shows 0 '"top.state": "Red"'         -- run "${LIGHT[@]}" --until state==Red --json --enums names
+shows 0 '!Yellow'                    -- run "${LIGHT[@]}" --until state==2 --watch state --table --enums numbers
+shows 4 'its values are Green, Yellow, Red' -- run "${LIGHT[@]}" --until state==Blue
+expect 0      -- run "${LIGHT[@]}" --until state==Red --trace "$TMP/light.vcd" --watch state
+vcd "$TMP/light.vcd"
+same "$TMP/light.vcd.Light.txt" $'0 Green\n1 Yellow\n2 Red'
 # a value wider than the ROM's 7-bit cells
 expect 4      -- run $SEG/sevenseg.hdl --lib core --top SevenSeg --load top.table=$SEG/seg7_bad.hex --cycles 0
 # the clock: the tool drives it; a waveform drives an input, at the start of a cycle

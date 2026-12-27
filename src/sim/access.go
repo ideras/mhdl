@@ -3,6 +3,7 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
@@ -100,7 +101,7 @@ func (s *Sim) Settings() *Settings {
 }
 
 // Path sets the top input or the memory cell that path names.
-func (l *Settings) Path(path string, v uint64) error {
+func (l *Settings) Path(path string, v builtin.Literal) error {
 	w, err := l.sim.topInput(path)
 	if err != nil {
 		if err.(*AccessError).Reason == IsClock {
@@ -119,7 +120,7 @@ func (l *Settings) Path(path string, v uint64) error {
 
 // Cell sets one cell of the memory at path. key is a cell name or a number
 // read as an address.
-func (l *Settings) Cell(path, key string, v uint64) error {
+func (l *Settings) Cell(path, key string, v builtin.Literal) error {
 	w, err := l.sim.cellOf(path, key)
 	if err != nil {
 		return err
@@ -134,7 +135,7 @@ func (l *Settings) GivesInput(path string) bool {
 	return err == nil && l.given[placeOf(in)] != ""
 }
 
-func (l *Settings) set(name string, w Watch, v uint64) error {
+func (l *Settings) set(name string, w Watch, given builtin.Literal) error {
 	switch prev := l.given[placeOf(w)]; prev {
 	case "":
 	case name:
@@ -142,7 +143,8 @@ func (l *Settings) set(name string, w Watch, v uint64) error {
 	default:
 		return invalid("'%s' is given twice, also as '%s'", name, prev)
 	}
-	if err := fits(name, w, v); err != nil {
+	v, err := l.sim.number(name, w, given)
+	if err != nil {
 		return err
 	}
 	if w.Mem == nil {
@@ -189,7 +191,18 @@ func (s *Sim) Drive(inputs []Input, path string, points []wave.Point, period wav
 			return nil, invalid("'%s' is driven twice: give all its changes together", in.Name())
 		}
 	}
-	w, err := wave.New(points, period, in.Width)
+	numbers := make([]wave.Point, len(points))
+	for i, p := range points {
+		if p.Value.Name != "" { // wave.New checks that a number fits
+			n, err := s.number(path, in, p.Value)
+			if err != nil {
+				return nil, invalid("at '%s': %v", p.Key, err)
+			}
+			p.Value = builtin.Number(n)
+		}
+		numbers[i] = p
+	}
+	w, err := wave.New(numbers, period, in.Width)
 	if err != nil {
 		return nil, err
 	}
@@ -214,14 +227,14 @@ type Expectation struct {
 func (e Expectation) Holds() bool { return e.sim.Value(e.Watch) == e.Want }
 
 // Texts returns the wanted value and the present one, as the tool prints
-// them.
-func (e Expectation) Texts() (want, got string) {
-	return Format(e.Want, e.Watch.Width), Format(e.sim.Value(e.Watch), e.Watch.Width)
+// them: with names, by the names of the enum of the signal, if it has one.
+func (e Expectation) Texts(names bool) (want, got string) {
+	return e.sim.Text(e.Watch, e.Want, names), e.sim.Text(e.Watch, e.sim.Value(e.Watch), names)
 }
 
 // Expect prepares the comparison of the signal, the pin of a built-in or
 // the memory cell that path names.
-func (s *Sim) Expect(path string, want uint64) (Expectation, error) {
+func (s *Sim) Expect(path string, want builtin.Literal) (Expectation, error) {
 	var w Watch
 	if op, ok := s.nl.Lookup(path); ok {
 		w = Watch{Path: elab.FullPath(path), Width: op.Width, Op: op}
@@ -246,7 +259,7 @@ func (s *Sim) Expect(path string, want uint64) (Expectation, error) {
 
 // ExpectCell prepares the comparison of one cell of the memory at path. key
 // is a cell name or a number read as an address.
-func (s *Sim) ExpectCell(path, key string, want uint64) (Expectation, error) {
+func (s *Sim) ExpectCell(path, key string, want builtin.Literal) (Expectation, error) {
 	w, err := s.cellOf(path, key)
 	if err != nil {
 		return Expectation{}, err
@@ -254,11 +267,12 @@ func (s *Sim) ExpectCell(path, key string, want uint64) (Expectation, error) {
 	return s.expect(w.Path, w, want)
 }
 
-func (s *Sim) expect(name string, w Watch, want uint64) (Expectation, error) {
-	if err := fits(name, w, want); err != nil {
+func (s *Sim) expect(name string, w Watch, want builtin.Literal) (Expectation, error) {
+	n, err := s.number(name, w, want)
+	if err != nil {
 		return Expectation{}, err
 	}
-	return Expectation{w, want, s}, nil
+	return Expectation{w, n, s}, nil
 }
 
 // errNoCell is the error of Cell for a name that is no memory cell. The
@@ -308,12 +322,26 @@ func cellAt(path string, m builtin.Memory, i int, key string) Watch {
 	return w
 }
 
-func fits(name string, w Watch, v uint64) error {
+// number returns the value that a flag or a spec gives to w: a number that
+// fits, or the value of a name of its enum. name is what the caller called
+// w, for messages.
+func (s *Sim) number(name string, w Watch, given builtin.Literal) (uint64, error) {
+	v := given.N
+	if given.Name != "" {
+		e := s.Enum(w)
+		if e == nil {
+			return 0, invalid("'%s' is not a number, and '%s' has no enum that names its values", given.Name, name)
+		}
+		var ok bool
+		if v, ok = e.Value(given.Name); !ok {
+			return 0, invalid("%s has no value named '%s': its values are %s", e.Name, given.Name, strings.Join(e.Names(), ", "))
+		}
+	}
 	switch {
 	case builtin.Fits(v, w.Width):
-		return nil
+		return v, nil
 	case w.Mem != nil:
-		return invalid("%d does not fit in '%s', a cell of %s", v, name, diag.Count(w.Width, "bit"))
+		return 0, invalid("%d does not fit in '%s', a cell of %s", v, name, diag.Count(w.Width, "bit"))
 	}
-	return invalid("%d does not fit in '%s', which has %s", v, name, diag.Count(w.Width, "bit"))
+	return 0, invalid("%d does not fit in '%s', which has %s", v, name, diag.Count(w.Width, "bit"))
 }

@@ -1,0 +1,4 @@
+examples/checks/e020_enum_value_width.hdl:3:23: error[E020]: '2'b10' has 2 bits, but the values of AluOp have 4
+    3 | enum AluOp[4] { Add = 2'b10, Sub = 4'b0110 }
+      |                       ^^^^^
+  help: write it with 4 bits, or as a number, 2

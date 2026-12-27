@@ -1,6 +1,6 @@
 # Mini-HDL: Future Additions (Proposal)
 
-Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Nothing here is built.** Until the end of the Q4 2026 period the tool takes bug fixes only, as v0.2 releases (v0.2.1, then v0.2.2), the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
+Status: proposal, Nov 29, 2026; decisions taken Nov 30 (§11). **Built so far: the enums (§1), on Dec 27, 2026; the spec has their rules.** The rest is not built. Until the end of the Q4 2026 period the tool takes bug fixes only, as v0.2 releases (v0.2.1, then v0.2.2), the instructor's decision. These additions are for the next period, where each one is built, then tested with the course before it ships.
 
 This document refines the instructor's first draft, `mini-hdl-zero-cost-abstractions-proposal.md` (structs for bits, and enums). It adds his bench chip, in the syntax he gave on Nov 30, and records his decision to keep one clock (§7). It also gathers what earlier proposals left for later:
 - the timing check, wildcard cases and registered out ports from `behavioral-constructs.md`;
@@ -37,6 +37,8 @@ This document refines the instructor's first draft, `mini-hdl-zero-cost-abstract
 | 8 | Smaller items | memory cells in a chip test's `set` and `expect`, arrays as ports, two write ports, synchronous reads, byte access | — | — | as the course needs them |
 
 ## 1. Enums
+
+Built on Dec 27, 2026: see *Enums* in the [language spec](../language-spec.md). Decided while building: `--set`, `--drive` and `--until` take names too, JSON keeps numbers, `--enums names|numbers` chooses, and `std/mips.hdl` has no enum, since it would clash with a student's own.
 
 ### Review of the draft
 

@@ -128,7 +128,7 @@ type Change struct {
 // and a value.
 type Point struct {
 	Key   string // "10ns", "2"
-	Value uint64
+	Value builtin.Literal
 }
 
 // Waveform is the list of changes of one input, in increasing cycles.
@@ -168,7 +168,8 @@ func Cycle(key string, period Time) (int, error) {
 }
 
 // New builds the waveform of an input that is width bits wide from its
-// points, in the order they are written: their cycles must increase.
+// points, in the order they are written: their cycles must increase. The
+// caller turns the names among the values into numbers first.
 func New(points []Point, period Time, width int) (Waveform, error) {
 	var w Waveform
 	keys := map[int]string{}
@@ -184,11 +185,11 @@ func New(points []Point, period Time, width int) (Waveform, error) {
 			return nil, fmt.Errorf("'%s' (cycle %d) comes after '%s' (cycle %d): write the changes in the order they happen",
 				p.Key, c, keys[w[n-1].Cycle], w[n-1].Cycle)
 		}
-		if !builtin.Fits(p.Value, width) {
-			return nil, fmt.Errorf("at '%s': %d does not fit in %s", p.Key, p.Value, diag.Count(width, "bit"))
+		if !builtin.Fits(p.Value.N, width) {
+			return nil, fmt.Errorf("at '%s': %d does not fit in %s", p.Key, p.Value.N, diag.Count(width, "bit"))
 		}
 		keys[c] = p.Key
-		w = append(w, Change{Cycle: c, Value: p.Value})
+		w = append(w, Change{Cycle: c, Value: p.Value.N})
 	}
 	return w, nil
 }
@@ -206,7 +207,7 @@ func ParseFlag(s string) (name string, points []Point, err error) {
 		if !ok {
 			return "", nil, fmt.Errorf("'%s' needs TIME:VALUE, such as 10ns:0", strings.TrimSpace(part))
 		}
-		v, err := builtin.ParseUint(strings.TrimSpace(val))
+		v, err := builtin.ParseLiteral(strings.TrimSpace(val))
 		if err != nil {
 			return "", nil, fmt.Errorf("at '%s': %v", strings.TrimSpace(key), err)
 		}
