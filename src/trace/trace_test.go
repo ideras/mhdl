@@ -7,11 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ideras/mhdl/ast"
-	"github.com/ideras/mhdl/builtin"
-	"github.com/ideras/mhdl/elab"
-	"github.com/ideras/mhdl/lib/core"
-	"github.com/ideras/mhdl/parser"
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/wave"
@@ -24,18 +20,14 @@ const counter = `chip C { in clock clk; out count[2]; impl {
 
 func build(t *testing.T, src, top string) *sim.Sim {
 	t.Helper()
-	f, diags := parser.ParseFile(source.NewFile("t.hdl", []byte(src)))
-	if len(diags) > 0 {
-		t.Fatal(diags)
+	b, err := compile.Select("core", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
-	nl, err := d.Netlist(top)
-	if err != nil || nl == nil {
+	d := compile.Files([]*source.File{source.NewFile("t.hdl", []byte(src))}, b, nil)
+	s, err := d.Build(top, sim.Options{})
+	if s == nil {
 		t.Fatalf("%v %v", err, d.Diagnostics())
-	}
-	s, bd := sim.Build(nl, sim.Options{})
-	if len(bd) > 0 {
-		t.Fatal(bd)
 	}
 	return s
 }

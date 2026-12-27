@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
@@ -52,17 +53,17 @@ func defaultColumns(sm *sim.Sim) []column {
 
 // watchedColumns resolves --watch. A path that matches nothing is warning
 // W002, and the run goes on.
-func (s *session) watchedColumns(sm *sim.Sim) []column {
+func (s *session) watchedColumns(d *compile.Design, sm *sim.Sim) []column {
 	var cols []column
 	for _, wf := range s.opts.watches {
 		ws, err := sm.Resolve(wf.path)
 		if err != nil {
-			d := diag.Warningf("W002", source.Span{}, "--watch %v", err)
+			w := diag.Warningf("W002", source.Span{}, "--watch %v", err)
 			var pe *sim.PathError
 			if errors.As(err, &pe) && pe.Help != "" {
-				d.WithHelp("%s", pe.Help)
+				w.WithHelp("%s", pe.Help)
 			}
-			s.diags = append(s.diags, d)
+			d.Warn(w)
 			continue
 		}
 		clocks := 0
@@ -73,7 +74,7 @@ func (s *session) watchedColumns(sm *sim.Sim) []column {
 			}
 		}
 		if clocks == len(ws) && s.opts.trace == "" {
-			s.diags = append(s.diags, diag.Warningf("W002", source.Span{}, "--watch '%s' is the clock, which has no value during a cycle", wf.path).
+			d.Warn(diag.Warningf("W002", source.Span{}, "--watch '%s' is the clock, which has no value during a cycle", wf.path).
 				WithHelp("the cycle column counts the clock's edges, and a trace (--trace FILE) draws it"))
 		}
 	}

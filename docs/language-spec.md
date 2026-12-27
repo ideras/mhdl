@@ -854,7 +854,7 @@ Compile errors appear in `errors` as `{ "code", "file", "line", "col", "endLine"
 | 3 | Runtime error: cycle ceiling reached, `--strict` memory violation, or timeout |
 | 4 | Usage or I/O error: bad flag, missing file, bad memory file, unknown memory path |
 
-**Use from Go.** The command is a thin wrapper over a Go package, so the exam platform can import the same test runner and get the same result structure without starting a process. It can also register its own chip library, for example for a lab-specific device. The module path is `github.com/ideras/mhdl`.
+**Use from other programs.** An exam platform runs the `mhdl` program: `--json` gives it the results, and the exit code says how the run ended. The Go packages of the tool are its own, and no other program imports them.
 
 **Running untrusted submissions.** The tool reads only the files named by flags and the spec. The files a spec names must be inside the spec's directory, the current directory or an `-I` directory, after symbolic links are resolved. A spec names memory files whose contents results can show, so the exam platform runs `mhdl` in the exam folder and passes only the `-I` folders it trusts. It never opens the network, and it starts a process only for a `--view`, which `mhdl test` does not take. The files of the std folder are part of the tool. The cycle ceiling, wall-clock timeout and elaboration limits (E051, including the total memory size) bound every run.
 
@@ -1049,6 +1049,6 @@ The Go sources are the folder `src/`, one module, `github.com/ideras/mhdl`, with
 2. The rest of `core`, `builtin/state`, `memfile` with `--load`, `--set` and `--dump`, then the `mips` library. The worked example runs.
 3. VCD tracing, `--changes`, `--watch`, and `mhdl run --json`. The exam platform can grade full programs.
 4. The `std/` reference chips, `mhdl chips`, value views such as `:asm`, and the `help:` hints on diagnostics.
-5. Integration with the exam platform through the Go package.
+5. Integration with the exam platform, which runs `mhdl test --json`.
 
 Golden-file tests for every error code in the diagnostics table will keep the messages stable while the language settles, and `testkit` checks every chip of every library against the interface contracts.

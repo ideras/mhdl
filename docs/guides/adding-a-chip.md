@@ -191,7 +191,7 @@ chip Sum {
 ## A new library
 
 1. A package, `src/lib/NAME`, with `var Library = builtin.NewLibrary("NAME", ...)`.
-2. One entry in `libraries`, in `src/cmd/mhdl/main.go`: `"NAME": NAME.Library`. `--lib NAME`, `mhdl chips --lib NAME` and the help of E010 ("in the NAME library, which --lib leaves out") follow from it.
+2. One entry in `libraries`, in `src/compile/builtins.go`: `"NAME": NAME.Library`. `--lib NAME`, `mhdl chips --lib NAME` and the help of E010 ("in the NAME library, which --lib leaves out") follow from it.
 3. To have it without `--lib`, add it to `defaultLibs`, next to `libraries`.
 4. A `TestContracts` in the package: `func TestContracts(t *testing.T) { testkit.Check(t, Library) }`, and the library in the list of `TestBuiltinExamples`, which checks the examples.
 

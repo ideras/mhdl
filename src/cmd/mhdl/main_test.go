@@ -472,6 +472,15 @@ func TestHardwiredCell(t *testing.T) {
 	}
 }
 
+// run --json prints its document after a syntax error too.
+func TestRunJSONSyntaxError(t *testing.T) {
+	a := write(t, t.TempDir(), "s.hdl", "chip {")
+	code, out, errOut := mhdl("run", a, "--json")
+	if code != 2 || errOut != "" || !strings.Contains(out, `"ok": false`) || !strings.Contains(out, `"code": "E001"`) {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+}
+
 // An error outside the top chip stops every command.
 func TestErrorOutsideTop(t *testing.T) {
 	dir := t.TempDir()

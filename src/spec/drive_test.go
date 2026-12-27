@@ -5,11 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ideras/mhdl/ast"
-	"github.com/ideras/mhdl/builtin"
-	"github.com/ideras/mhdl/elab"
-	"github.com/ideras/mhdl/lib/core"
-	"github.com/ideras/mhdl/parser"
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
 	"github.com/ideras/mhdl/stdlib"
@@ -23,15 +19,14 @@ const counter = `chip Counter { in clock clk; in en; out count[4]; impl {
 
 func simOf(t *testing.T, top string) *sim.Sim {
 	t.Helper()
-	f, _ := parser.ParseFile(source.NewFile("c.hdl", []byte(counter)))
-	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
-	nl, err := d.Netlist(top)
-	if err != nil || nl == nil {
-		t.Fatalf("%v %v", err, d.Diagnostics())
+	b, err := compile.Select("core", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	s, diags := sim.Build(nl, sim.Options{})
-	if len(diags) > 0 {
-		t.Fatal(diags)
+	d := compile.Files([]*source.File{source.NewFile("t.hdl", []byte(counter))}, b, nil)
+	s, err := d.Build(top, sim.Options{})
+	if s == nil {
+		t.Fatalf("%v %v", err, d.Diagnostics())
 	}
 	return s
 }

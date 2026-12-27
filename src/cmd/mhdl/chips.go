@@ -7,6 +7,7 @@ import (
 
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/diag"
 	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/parser"
@@ -104,7 +105,7 @@ func (s *session) chips() int {
 		return s.usageError("give at most one chip name, got %s", strings.Join(names, ", "))
 	}
 	s.opts.files = files
-	libs, _, err := s.libraries(s.opts.lib, nil)
+	b, err := compile.Select(s.opts.lib, nil)
 	if err != nil {
 		return s.usageError("%v", err)
 	}
@@ -117,7 +118,7 @@ func (s *session) chips() int {
 		return exitCompile
 	}
 	var libGroups []chipGroup
-	for _, l := range libs {
+	for _, l := range b.Libraries {
 		g := chipGroup{Library: l.Name}
 		for _, spec := range l.Specs {
 			g.Chips = append(g.Chips, builtinInfo(l.Name, spec))
@@ -172,10 +173,8 @@ func (s *session) chips() int {
 		}
 	}
 	if len(found) == 0 {
-		for _, l := range libraries {
-			if l.Lookup(name) != nil {
-				return s.usageError("'%s' is in the %s library, which --lib leaves out", name, l.Name)
-			}
+		if lib := compile.LibraryOf(name); lib != "" {
+			return s.usageError("'%s' is in the %s library, which --lib leaves out", name, lib)
 		}
 		if near := elab.Suggest(name, candidates); near != "" {
 			return s.usageError("no chip named '%s'; did you mean '%s'?", name, near)

@@ -20,25 +20,15 @@ import (
 // E053 and one in names E054, reported once for each place in the source,
 // however many instances share the statement.
 
-type memDiags struct {
-	list diag.List
-	seen map[string]bool
-}
+type memDiags struct{ diag.Set }
 
 func (d *memDiags) add(code string, at source.Span, format string, args ...any) *diag.Diagnostic {
-	x := diag.Errorf(code, at, format, args...)
-	key := fmt.Sprintf("%s|%p|%d|%d|%s", x.Code, x.Span.File, x.Span.Start, x.Span.End, x.Message)
-	if d.seen[key] {
-		return &diag.Diagnostic{} // its help goes nowhere
-	}
-	d.seen[key] = true
-	d.list = append(d.list, x)
-	return x
+	return d.Add(diag.Errorf(code, at, format, args...))
 }
 
 // applyMems applies the netlist's init and names statements.
 func (s *Sim) applyMems() diag.List {
-	d := &memDiags{seen: map[string]bool{}}
+	d := &memDiags{}
 	chips := map[string]string{} // the chip of every built-in instance
 	for _, n := range s.nl.Nodes {
 		if n.Spec != nil && !n.Hidden {
@@ -72,8 +62,8 @@ func (s *Sim) applyMems() diag.List {
 			}
 		}
 	}
-	d.list.Sort()
-	return d.list
+	d.List.Sort()
+	return d.List
 }
 
 func (s *Sim) applyNames(d *memDiags, st *elab.MemStmt, m builtin.Memory, named map[string]*elab.MemStmt) bool {
