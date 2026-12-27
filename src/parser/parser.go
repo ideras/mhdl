@@ -240,7 +240,11 @@ func (p *parser) enum() *ast.Enum {
 func (p *parser) chip() *ast.Chip {
 	start := p.tok.Span
 	if p.tok.Kind != lexer.Chip {
-		d := p.errHere("expected 'chip' or 'enum', found %s", p.tok.Describe())
+		want := "'chip' or 'enum'"
+		if p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip") {
+			want = "'chip'"
+		}
+		d := p.errHere("expected %s, found %s", want, p.tok.Describe())
 		switch {
 		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip"):
 			d.WithHelp("keywords are lower case: write 'chip'")

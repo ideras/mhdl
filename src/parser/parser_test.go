@@ -204,7 +204,7 @@ func TestSyntaxErrors(t *testing.T) {
 		{"chip A { impl { Nand(a <- x, y -> y)¦ } }", "expected ';' after connection list", ""},
 		{"chip A { impl { Nand(a ¦= x, y -> y); } }", "expected '<-' or '->' after pin 'a', found '='", "connections use arrows"},
 		{"chip A { in a; out y; ¦PARTS: Nand(a=a, b=a, out=y); }", "expected 'in', 'out', 'reg' or 'impl' in chip 'A', found 'PARTS'", "instead of after 'PARTS:'"},
-		{"¦CHIP A { }", "expected 'chip' or 'enum', found 'CHIP'", "write 'chip'"},
+		{"¦CHIP A { }", "expected 'chip', found 'CHIP'", "write 'chip'"},
 		{"chip A { ¦IN a; }", "expected 'in', 'out', 'reg' or 'impl' in chip 'A', found 'IN'", "write 'in'"},
 		{"chip A { in ¦in; impl { } }", "expected a port name, found keyword 'in'", "'in' and 'out' are keywords"},
 		{"chip A { impl { Foo<N >¦ 2>(); } }", "expected '(' after 'Foo<N >'", "put a comparison in parentheses"},
