@@ -899,54 +899,6 @@ func (c *ctx) implicit() {
 	}
 }
 
-// widthOf returns the width a value has on its own, or 0 when it takes the
-// width of what it connects to (or is not known yet).
-func (c *ctx) widthOf(v rValue) int {
-	switch v.kind {
-	case vRef:
-		s := c.t.byName[v.ref.name]
-		if s == nil {
-			return 0
-		}
-		if s.count > 0 || v.ref.indexed() {
-			return c.widthOfIndexed(s, v.ref)
-		}
-		if !v.ref.index {
-			return s.width
-		}
-		if v.ref.hi < v.ref.lo || v.ref.hi >= uint64(s.width) {
-			return 0
-		}
-		return int(v.ref.hi - v.ref.lo + 1)
-	case vConst, vComp:
-		return v.width
-	case vCat:
-		sum := 0
-		for _, p := range v.parts {
-			w := c.widthOf(p)
-			if w == 0 {
-				return 0
-			}
-			sum += w
-		}
-		return sum * v.repeat
-	case vOp:
-		if v.op.Compare() {
-			return 1
-		}
-		return max(c.widthOf(v.parts[0]), c.widthOf(v.parts[1]))
-	case vNot:
-		return c.widthOf(v.parts[0])
-	case vSelect:
-		for _, a := range v.sel.arms {
-			if w := c.widthOf(a.value); w > 0 {
-				return w
-			}
-		}
-	}
-	return 0
-}
-
 // --- pass 3: connections ---
 
 func (c *ctx) build() {
@@ -1189,7 +1141,6 @@ func isAre(names []string) string {
 	return joinAnd(quoted) + " are"
 }
 
-// bitsFor returns the number of bits v needs, at least 1.
 // bare reports a bare integer used as a signal (E023). Its help writes the
 // literal it should be: w is the width it needs, or 0 when nothing gives one,
 // and of names the operand whose width an unsized literal would take, or ""
@@ -1235,6 +1186,7 @@ func compName(text string) string {
 	return strings.TrimSuffix(name, "}")
 }
 
+// bitsFor returns the number of bits v needs, at least 1.
 func bitsFor(v uint64) int {
 	n := 1
 	for v > 1 {
@@ -1328,136 +1280,16 @@ func (c *ctx) bits(s *signal, r rRef) (lo, width int, ok bool) {
 	return int(r.lo), int(r.hi - r.lo + 1), true
 }
 
-// input resolves a value that feeds something w bits wide.
-func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
-	switch v.kind {
-	case vRef:
-		if s := c.t.byName[v.ref.name]; s != nil && s.clock && strings.HasPrefix(where, "pin ") {
-			s.used = true
-			c.errorf("E036", v.span, "the clock '%s' drives %s, a data input", v.ref.name, where).
-				WithHelp("the clock feeds only clock pins, as in 'clk <- %s'; to slow a circuit down, use an enable", v.ref.name)
-			return operand{width: w}, false
-		}
-		op, ok := c.read(v.ref)
-		if !ok {
-			return operand{width: w}, false
-		}
-		if !op.sig.bad && op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d (signal '%s')", where, diag.Count(w, "bit"), op.width, v.text)
-			if op.width < w {
-				d.WithHelp("widen '%s' with SignExt<%d, %d> or ZeroExt<%d, %d>", v.text, op.width, w, op.width, w)
-			} else if w == 1 {
-				d.WithHelp("use one of its bits, such as '%s[%d]'", v.ref.name, op.lo)
-			} else {
-				d.WithHelp("use a slice of %d bits, such as '%s[%d..%d]'", w, v.ref.name, op.lo+w-1, op.lo)
-			}
-			return op, false
-		}
-		return op, true
-	case vConst:
-		if v.width != w {
-			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d (literal '%s')", where, diag.Count(w, "bit"), v.width, v.text).
-				WithHelp("write a %d-bit literal, such as %d'd%d, or a fill literal ('0 or '1), which takes the pin's width", w, w, v.value&builtin.Mask(w))
-			return operand{width: w}, false
-		}
-		return operand{width: w, value: v.value, text: v.text}, true
-	case vFill:
-		if v.value == 1 {
-			return operand{width: w, value: builtin.Mask(w), text: v.text}, true
-		}
-		return operand{width: w, text: v.text}, true
-	case vComp:
-		if v.width == 0 {
-			if !builtin.Fits(v.value, w) {
-				c.errorf("E022", v.span, "'%s' is %d, which does not fit in %s", v.text, v.value, diag.Count(w, "bit")).
-					WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
-				return operand{width: w}, false
-			}
-		} else if v.width != w && v.enum != nil {
-			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), v.width, v.text).
-				WithHelp("the values of %s have %s", v.enum.Name, diag.Count(v.width, "bit"))
-			return operand{width: w}, false
-		} else if v.width != w {
-			name := compName(v.text)
-			c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), v.width, v.text).
-				WithHelp("write ${%s:%d}, or $%s, which takes the width of the pin", name, w, name)
-			return operand{width: w}, false
-		}
-		return operand{width: w, value: v.value, text: v.text}, true
-	case vUnsized:
-		if !builtin.Fits(v.value, w) {
-			c.errorf("E022", v.span, "'%s' is %d, which does not fit in %s", v.text, v.value, diag.Count(w, "bit")).
-				WithHelp("%s; %d needs %d bits", diag.Holds(w), v.value, bitsFor(v.value))
-			return operand{width: w}, false
-		}
-		return operand{width: w, value: v.value, text: v.text}, true
-	case vBare:
-		c.bare(v, w, "")
-		return operand{width: w}, false
-	case vOp, vNot, vSelect:
-		op, ok := c.expr(v, w)
-		if !ok {
-			return operand{width: w}, false
-		}
-		if op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), op.width, v.text)
-			if v.kind == vOp && v.op.Compare() {
-				d.WithHelp("a comparison gives 1 bit")
-			}
-			return operand{width: w}, false
-		}
-		return op, true
-	case vCat:
-		op, ok := c.catValue(v, w)
-		if !ok {
-			return operand{width: w}, false
-		}
-		if op.width != w {
-			d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d ('%s')", where, diag.Count(w, "bit"), op.width, v.text)
-			if op.width < w {
-				d.WithHelp("its parts add up to %s; add %d more, such as %d'd0 in front", diag.Count(op.width, "bit"), w-op.width, w-op.width)
-			} else {
-				d.WithHelp("its parts add up to %d bits, %d too many", op.width, op.width-w)
-			}
-			return operand{width: w}, false
-		}
-		return op, true
-	}
-	if v.kind == vBad {
-		c.markUsed(v)
-	}
-	return operand{width: w}, false
-}
-
 // ownWidth resolves a part of a concatenation, which needs a width of its
-// own. A part that takes the width of what it connects to — '0, 'd1, ${N} —
-// is left to catValue, which knows the width it needs to complete the bus.
+// own. A part that takes the width of what it connects to is left to
+// catValue, which knows the width it needs to complete the bus.
 func (c *ctx) ownWidth(v rValue, whole string) (operand, bool) {
-	switch v.kind {
-	case vRef:
-		return c.read(v.ref)
-	case vConst:
-		return operand{width: v.width, value: v.value}, true
-	case vCat:
-		return c.catValue(v, 0)
-	case vComp:
-		if v.width > 0 {
-			return operand{width: v.width, value: v.value}, true
-		}
-	case vBare:
-		c.bare(v, 0, "") // a part of a concatenation needs a width of its own
-	case vOp, vNot, vSelect:
-		if c.widthOf(v) > 0 {
-			return c.expr(v, 0)
-		}
-		if !c.unknownRefs(v) {
-			c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
-				WithHelp("give one of its operands a width of its own, such as 8'd1 instead of 'd1")
-		}
-	case vBad:
-		c.markUsed(v)
+	op, st := c.resolve(v, 0)
+	if st == widthless {
+		c.errorf("E020", v.span, "'%s' has no width of its own, so it cannot be part of '%s'", v.text, whole).
+			WithHelp("give one of its operands a width of its own, such as 8'd1 instead of 'd1")
 	}
-	return operand{}, false
+	return op, st == resolved
 }
 
 // noOwnWidth reports a part of a concatenation that has no width of its own.
@@ -1510,7 +1342,7 @@ func (c *ctx) catValue(v rValue, w int) (operand, bool) {
 	width, ok, constant := 0, true, true
 	var widthless []rValue // the parts with no width of their own
 	for _, p := range v.parts {
-		if p.kind == vFill || p.kind == vUnsized || (p.kind == vComp && p.width == 0) {
+		if p.flexible() {
 			widthless = append(widthless, p)
 			continue
 		}

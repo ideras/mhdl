@@ -462,34 +462,12 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 
 // selectorOperand resolves a selector, which needs a width of its own.
 func (c *ctx) selectorOperand(v rValue) (operand, bool) {
-	switch v.kind {
-	case vRef:
-		return c.read(v.ref)
-	case vCat:
-		return c.catValue(v, 0)
-	case vConst:
-		return operand{width: v.width, value: v.value}, true
-	case vComp:
-		if v.width > 0 {
-			return operand{width: v.width, value: v.value}, true
-		}
-	case vOp, vNot, vSelect:
-		if c.widthOf(v) > 0 {
-			return c.expr(v, 0)
-		}
-		if c.unknownRefs(v) {
-			return operand{}, false
-		}
-	case vBad:
-		c.markUsed(v)
-		return operand{}, false
-	case vBare:
-		c.bare(v, 0, "")
-		return operand{}, false
+	op, st := c.resolve(v, 0)
+	if st == widthless {
+		c.errorf("E020", v.span, "cannot tell the width of the selector '%s'", v.text).
+			WithHelp("a selector needs a width of its own: give its operands one, such as 8'd1 instead of 'd1")
 	}
-	c.errorf("E020", v.span, "cannot tell the width of the selector '%s'", v.text).
-		WithHelp("a selector needs a width of its own: give its operands one, such as 8'd1 instead of 'd1")
-	return operand{}, false
+	return op, st == resolved
 }
 
 // tableSpec is the chip a select becomes when its selector has more than
