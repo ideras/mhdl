@@ -226,8 +226,8 @@ func cells(path string, m builtin.Memory, first, n int) []Watch {
 // cellKey is what a cell's path has in brackets: its name ($t0), or its
 // number when it has none.
 func cellKey(l builtin.Layout, i int) string {
-	if i < len(l.Names) && l.Names[i] != "" {
-		return l.Names[i]
+	if name := l.Name(i); name != "" {
+		return name
 	}
 	return fmt.Sprint(i)
 }

@@ -147,10 +147,8 @@ func cellText(m builtin.Memory, path string, i int) string {
 	switch {
 	case l.Depth == 1:
 		return ""
-	case i < len(l.Names) && l.Names[i] != "":
-		return l.Names[i]
-	case !l.Indexed():
-		return l.FormatAddr(l.Addr(i))
+	case l.Name(i) != "" || !l.Indexed():
+		return l.Key(i)
 	}
 	return fmt.Sprintf("%s[%d]", l.CellLabel(path), i)
 }
@@ -251,11 +249,7 @@ func memoryJSON(m builtin.Memory, first, n int, nonZero bool) any {
 		if v == 0 && nonZero {
 			continue
 		}
-		key := l.FormatAddr(l.Addr(i))
-		if i < len(l.Names) && l.Names[i] != "" {
-			key = l.Names[i]
-		}
-		cells[key] = sim.Format(v, l.Width)
+		cells[l.Key(i)] = sim.Format(v, l.Width)
 	}
 	return cells
 }
