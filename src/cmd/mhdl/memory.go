@@ -163,11 +163,7 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v v
 		}
 		r = append(r, fmt.Sprintf("%s[%d]", l.CellLabel(path), i))
 		if len(l.Names) > 0 {
-			name := ""
-			if i < len(l.Names) {
-				name = l.Names[i]
-			}
-			r = append(r, name)
+			r = append(r, l.Name(i))
 		}
 		rows = append(rows, append(r, cell(i)...))
 	}

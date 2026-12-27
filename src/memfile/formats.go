@@ -142,8 +142,8 @@ func (Hex) Encode(w io.Writer, img Image, l builtin.Layout, _ Options) error {
 		for k, v := range seg.Cells {
 			addr := seg.Addr + uint64(k)*stride(l)
 			fmt.Fprintf(bw, "0x%0*x", digits, v)
-			if i, ok := l.Index(addr); ok && i < len(l.Names) && l.Names[i] != "" {
-				fmt.Fprintf(bw, "    # %s", l.Names[i])
+			if i, ok := l.Index(addr); ok && l.Name(i) != "" {
+				fmt.Fprintf(bw, "    # %s", l.Name(i))
 			}
 			bw.WriteByte('\n')
 		}

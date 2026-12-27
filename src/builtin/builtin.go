@@ -177,6 +177,23 @@ func (l Layout) Lookup(key string) (int, error) {
 	return l.CellIndex(addr)
 }
 
+// Key returns the key of cell i, which Lookup reads back as i: its name, or
+// its address when it has none.
+func (l Layout) Key(i int) string {
+	if name := l.Name(i); name != "" {
+		return name
+	}
+	return l.FormatAddr(l.Addr(i))
+}
+
+// Name returns the name of cell i, or "" when it has none.
+func (l Layout) Name(i int) string {
+	if i < len(l.Names) {
+		return l.Names[i]
+	}
+	return ""
+}
+
 // Named returns the cell that has the name, if one has it.
 func (l Layout) Named(name string) (int, bool) {
 	for i, n := range l.Names {
