@@ -114,9 +114,7 @@ func (s *Sim) Everything() []Watch {
 // only a pattern for cells, such as top.rf.r[*], so top.dmem.* is the pins
 // of the memory, not its 1024 words. The error says why nothing matched.
 func (s *Sim) Resolve(path string) ([]Watch, error) {
-	if !strings.HasPrefix(path, "top.") && path != "top" {
-		path = "top." + path
-	}
+	path = elab.FullPath(path)
 	if strings.Contains(path, "*") {
 		return s.match(path)
 	}

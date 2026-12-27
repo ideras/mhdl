@@ -796,7 +796,7 @@ func (s *session) simulate() int {
 		}
 		top = chips[0]
 	}
-	nl, sm, code := s.netlist(d, top)
+	_, sm, code := s.netlist(d, top)
 	var watched []column
 	if code == exitOK && !s.opts.json {
 		if err := s.startViews(); err != nil {
@@ -847,21 +847,16 @@ func (s *session) simulate() int {
 		if !ok {
 			return s.usageError("--until needs PATH==VALUE, got '%s'", s.opts.until)
 		}
-		op, found := nl.Lookup(strings.TrimSpace(path))
-		if !found {
-			return s.usageError("--until: no signal '%s'", path)
-		}
-		if sm.IsClock(sim.Watch{Op: op}) {
-			return s.usageError("--until: '%s' is the clock, which has no value during a cycle; --cycles N stops after N cycles", strings.TrimSpace(path))
-		}
 		v, err := builtin.ParseUint(strings.TrimSpace(val))
 		if err != nil {
 			return s.usageError("--until: %v", err)
 		}
-		if !builtin.Fits(v, op.Width) {
-			return s.usageError("--until: %d does not fit in '%s', which has %s", v, strings.TrimSpace(path), diag.Count(op.Width, "bit"))
+		e, err := sm.Expect(strings.TrimSpace(path), v)
+		if err != nil {
+			return s.usageError("--until: %v", sim.Advise(err, map[sim.Reason]string{
+				sim.IsClock: "; --cycles N stops after N cycles"}))
 		}
-		until = func() bool { return sm.Get(op) == v }
+		until = e.Holds
 	}
 	var rec *trace.Recorder
 	closeTrace := func() error { return nil }
@@ -988,8 +983,10 @@ func (s *session) simulate() int {
 	return code
 }
 
-// setValue applies --set NAME=VALUE: a top input, or a memory cell (a
-// one-cell memory by its path, or PATH.CELL[KEY]).
+// clockAdvice says why a flag cannot set or drive the clock.
+const clockAdvice = ": the tool drives it, one rising edge per cycle, and --period sets the length of a cycle"
+
+// setValue applies one --set NAME=VALUE.
 func setValue(sm *sim.Sim, kv string) error {
 	name, val, ok := strings.Cut(kv, "=")
 	if !ok {
@@ -999,89 +996,33 @@ func setValue(sm *sim.Sim, kv string) error {
 	if err != nil {
 		return err
 	}
-	if op, ok, err := topInput(sm, name); err != nil {
-		return err
-	} else if ok {
-		if !builtin.Fits(v, op.Width) {
-			return fmt.Errorf("%d does not fit in '%s', which has %s", v, name, diag.Count(op.Width, "bit"))
-		}
-		sm.Set(op, v)
-		return nil
-	}
-	m, cell, err := sm.Cell(name)
-	if err != nil {
-		return err
-	}
-	lm, ok := m.(builtin.Loadable)
-	if !ok {
-		return fmt.Errorf("'%s' cannot be set from outside the circuit", name)
-	}
-	if !builtin.Fits(v, m.Layout().Width) {
-		return fmt.Errorf("%d does not fit in a cell of %s", v, diag.Count(m.Layout().Width, "bit"))
-	}
-	if !builtin.Put(lm, cell, v) {
-		return fmt.Errorf("'%s' is hardwired to %d, so it cannot be set to %d", name, m.Peek(cell), v)
-	}
-	return nil
-}
-
-// topInput finds a whole input of the top chip by name. The clock is not
-// one: the tool drives it.
-func topInput(sm *sim.Sim, name string) (elab.Operand, bool, error) {
-	nl := sm.Netlist()
-	op, found := nl.Lookup(name)
-	if !found {
-		return op, false, nil
-	}
-	if nl.Clock >= 0 && op.Sig == nl.Clock {
-		return op, false, fmt.Errorf("'%s' is the clock of %s: the tool drives it, one rising edge per cycle, and --period sets the length of a cycle", name, nl.Top)
-	}
-	for _, i := range nl.Inputs {
-		if op.Sig == i && op.Lo == 0 && op.Width == nl.Signals[i].Width {
-			return op, true, nil
-		}
-	}
-	return op, false, nil
+	return sim.Advise(sm.SetPath(name, v), map[sim.Reason]string{sim.IsClock: clockAdvice})
 }
 
 // driven reads --drive: a waveform for each input it names. An input that
-// --set also gives, a change the run never reaches and the clock are errors.
+// --set also gives is an error.
 func (s *session) driven(sm *sim.Sim) ([]sim.Input, error) {
 	setBy := map[string]bool{}
 	for _, kv := range s.opts.sets {
 		name, _, _ := strings.Cut(kv, "=")
-		setBy[strings.TrimPrefix(strings.TrimSpace(name), "top.")] = true
+		if in, err := sm.TopInput(name); err == nil {
+			setBy[in.Path] = true
+		}
 	}
 	var inputs []sim.Input
-	driven := map[string]bool{}
 	for _, flag := range s.opts.drives {
 		name, points, err := wave.ParseFlag(flag)
 		if err != nil {
 			return nil, fmt.Errorf("--drive: %v", err)
 		}
-		short := strings.TrimPrefix(name, "top.")
-		op, ok, err := topInput(sm, name)
-		switch {
-		case err != nil:
-			return nil, fmt.Errorf("--drive %s: %v", name, err)
-		case !ok:
-			return nil, fmt.Errorf("--drive %s: '%s' is not an input of %s; a waveform drives an input of the top chip", name, name, sm.Netlist().Top)
-		case setBy[short]:
+		if in, err := sm.TopInput(name); err == nil && setBy[in.Path] {
 			return nil, fmt.Errorf("--drive %s: --set also gives '%s'; a --set is a waveform with one value, so keep one of them", name, name)
-		case driven[short]:
-			return nil, fmt.Errorf("--drive %s: '%s' is driven twice; give all its changes in one --drive", name, name)
 		}
-		driven[short] = true
-		w, err := wave.New(points, s.opts.period, op.Width)
+		inputs, err = sm.Drive(inputs, name, points, s.opts.period, s.opts.cycles)
 		if err != nil {
-			return nil, fmt.Errorf("--drive %s: %v", name, err)
+			return nil, fmt.Errorf("--drive %s: %v", name, sim.Advise(err, map[sim.Reason]string{
+				sim.IsClock: clockAdvice, sim.PastEnd: " (--cycles)"}))
 		}
-		if last := points[len(points)-1].Key; s.opts.cycles == 0 && w.Last() > 0 {
-			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but --cycles 0 only settles the logic once", name, last, w.Last())
-		} else if s.opts.cycles > 0 && w.Last() >= s.opts.cycles {
-			return nil, fmt.Errorf("--drive %s: '%s' is cycle %d, but the run stops at its ceiling of %s (--cycles)", name, last, w.Last(), diag.Count(s.opts.cycles, "cycle"))
-		}
-		inputs = append(inputs, sim.Input{Op: op, Wave: w})
 	}
 	return inputs, nil
 }
