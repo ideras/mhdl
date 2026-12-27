@@ -70,6 +70,8 @@ func TestDrive(t *testing.T) {
 			"drive 'en': '50ns' is cycle 5, but the run stops at its ceiling of 5 cycles (\"maxCycles\")"},
 		{`{ "kind": "run", "drive": { "clk": { "0": 1 } } }`, "drive 'clk': 'clk' is the clock of Counter; the tool drives it"},
 		{`{ "kind": "run", "drive": { "count": { "0": 1 } } }`, "drive 'count': 'count' is not an input of Counter"},
+		{`{ "kind": "run", "drive": { "en": { "0": 0 }, "top.en": { "0": 1 } } }`, "drive 'top.en': 'en' is driven twice; give all its changes in one entry"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "en": 0, "top.en": 1 } } ] }`, "vector 1 sets 'en' twice, as 'en' and 'top.en'"},
 		{`{ "kind": "run", "drive": { "en": {} } }`, "drive 'en' has no changes"},
 		{`{ "kind": "run", "drive": { "en": 1 } }`, "give an object of times and values"},
 		{`{ "kind": "run", "expect": { "signals": { "clk": 1 } } }`, "\"final state\" expects 'clk', the clock, which has no value during a cycle"},

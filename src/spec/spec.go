@@ -323,6 +323,7 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			name = fmt.Sprintf("vector %d", vi+1)
 			label = name // unnamed: not `vector "vector 1"`, which says it twice
 		}
+		given := map[int]bool{}
 		for _, k := range sortedKeys(v.Set) {
 			i, ok := inputs[strings.TrimPrefix(k, "top.")]
 			if hasClock && strings.TrimPrefix(k, "top.") == clock {
@@ -331,6 +332,10 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			if !ok {
 				return nil, specErr("%s sets '%s', which is not an input of %s", label, k, nl.Top)
 			}
+			if given[i] {
+				return nil, specErr("%s sets '%s' twice, as '%s' and '%s'", label, nl.Signals[i].Name, nl.Signals[i].Name, k)
+			}
+			given[i] = true
 			w := nl.Signals[i].Width
 			if !builtin.Fits(v.Set[k].V, w) {
 				return nil, specErr("%s: %d does not fit in '%s', which has %s", label, v.Set[k].V, k, diag.Count(w, "bit"))
@@ -410,6 +415,7 @@ func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
 	}
 	clock, hasClock := nl.ClockName()
 	var out []sim.Input
+	given := map[int]bool{}
 	for _, name := range sortedKeys(f.Drive) {
 		short := strings.TrimPrefix(name, "top.")
 		i, ok := inputs[short]
@@ -418,7 +424,10 @@ func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
 			return nil, specErr("drive '%s': '%s' is the clock of %s; the tool drives it, and \"period\" sets the length of a cycle", name, name, nl.Top)
 		case !ok:
 			return nil, specErr("drive '%s': '%s' is not an input of %s", name, name, nl.Top)
+		case given[i]:
+			return nil, specErr("drive '%s': '%s' is driven twice; give all its changes in one entry", name, short)
 		}
+		given[i] = true
 		points, err := orderedPoints(f.Drive[name])
 		if err != nil {
 			return nil, specErr("drive '%s': %v", name, err)
@@ -610,7 +619,9 @@ func initState(f *File, s *sim.Sim) error {
 			if !builtin.Fits(cells[key].V, l.Width) {
 				return specErr("init '%s': %d does not fit in a cell of %s", path, cells[key].V, diag.Count(l.Width, "bit"))
 			}
-			lm.Poke(i, cells[key].V)
+			if !builtin.Put(lm, i, cells[key].V) {
+				return specErr("init '%s': cell '%s' is hardwired to %d, so it cannot be set to %d", path, key, m.Peek(i), cells[key].V)
+			}
 		}
 	}
 	return nil

@@ -652,7 +652,9 @@ func (s *session) netlist(d *elab.Design, top string) (*elab.Netlist, *sim.Sim, 
 			s.diags = append(s.diags, d)
 		}
 	}
-	if sm == nil {
+	// An error anywhere in the design stops here, even one outside the top
+	// chip, such as a chip defined twice.
+	if sm == nil || s.diags.HasErrors() || d.HasErrors() {
 		return nil, nil, exitCompile
 	}
 	return nl, sm, exitOK
@@ -856,6 +858,9 @@ func (s *session) simulate() int {
 		if err != nil {
 			return s.usageError("--until: %v", err)
 		}
+		if !builtin.Fits(v, op.Width) {
+			return s.usageError("--until: %d does not fit in '%s', which has %s", v, strings.TrimSpace(path), diag.Count(op.Width, "bit"))
+		}
 		until = func() bool { return sm.Get(op) == v }
 	}
 	var rec *trace.Recorder
@@ -1014,7 +1019,9 @@ func setValue(sm *sim.Sim, kv string) error {
 	if !builtin.Fits(v, m.Layout().Width) {
 		return fmt.Errorf("%d does not fit in a cell of %s", v, diag.Count(m.Layout().Width, "bit"))
 	}
-	lm.Poke(cell, v)
+	if !builtin.Put(lm, cell, v) {
+		return fmt.Errorf("'%s' is hardwired to %d, so it cannot be set to %d", name, m.Peek(cell), v)
+	}
 	return nil
 }
 

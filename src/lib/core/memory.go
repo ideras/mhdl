@@ -182,7 +182,8 @@ func (r *regFile) Tick(in []uint64) bool {
 	return r.Write(in[rfWA], in[rfWD]) // lands at the edge: this cycle's reads saw the old value
 }
 
-// Poke keeps register 0 at zero even when a file or a test tries to set it.
+// Poke keeps register 0 at zero even when a file or a test tries to set it;
+// builtin.Put tells the caller that the value was not taken.
 func (r *regFile) Poke(i int, v uint64) {
 	if r.zeroR0 && i == 0 {
 		return

@@ -146,7 +146,9 @@ func Export(src builtin.Memory, path string, from uint64, count int, opt Options
 	return nil
 }
 
-// Load checks every cell of an image against the memory, then pokes them.
+// Load checks every cell of an image against the memory, then pokes them. A
+// value that a hardwired cell does not take is an error too, and undoes the
+// pokes before it.
 func Load(dst builtin.Loadable, img Image) error {
 	l := dst.Layout()
 	type poke struct {
@@ -167,8 +169,15 @@ func Load(dst builtin.Loadable, img Image) error {
 			pokes = append(pokes, poke{i, v})
 		}
 	}
-	for _, p := range pokes {
-		dst.Poke(p.i, p.v)
+	old := make([]uint64, len(pokes))
+	for k, p := range pokes {
+		old[k] = dst.Peek(p.i)
+		if !builtin.Put(dst, p.i, p.v) {
+			for j := k - 1; j >= 0; j-- {
+				dst.Poke(pokes[j].i, old[j])
+			}
+			return fmt.Errorf("the cell at address %s is hardwired to %d, so it cannot take the value 0x%x", l.FormatAddr(l.Addr(p.i)), old[k], p.v)
+		}
 	}
 	return nil
 }

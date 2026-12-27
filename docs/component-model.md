@@ -402,7 +402,8 @@ func (r *regFile) Tick(in []uint64) bool {
 	return r.Write(in[rfWA], in[rfWD]) // lands at the edge; this cycle's reads saw the old value
 }
 
-// Poke keeps register 0 at zero even when a file or a test tries to set it.
+// Poke keeps register 0 at zero even when a file or a test tries to set it;
+// builtin.Put tells the caller that the value was not taken.
 func (r *regFile) Poke(i int, v uint64) {
 	if r.zeroR0 && i == 0 {
 		return
@@ -656,7 +657,7 @@ func TestLibraries(t *testing.T) { testkit.Check(t, core.Library, mips.Library) 
 3. `Eval` ignores `AtEdge` inputs: randomizing them leaves the outputs unchanged. This is what keeps the scheduler honest.
 4. `Eval` changes no state (`Peek` before and after).
 5. The `changed` result of `Tick` matches the `Peek` difference, and every changed cell was reported through `Env.Wrote`.
-6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable. A cell may be hardwired, as register 0 of a MIPS register file is: then it must ignore every `Poke`, and some other cell must take them. The design's `init` reports a write to such a cell (E053).
+6. `Poke` then `Peek` returns the value masked to `Layout.Width`, and all `Layout.Depth` cells are addressable. A cell may be hardwired, as register 0 of a MIPS register file is: then it must ignore every `Poke`, and some other cell must take them. The design's `init` reports a write to such a cell (E053), and so do `--set`, `--load` and a spec's `init` and `load`, unless the value is the one the cell holds (`builtin.Put`).
 7. A memory names no cells of its own, and a `Nameable` memory finds a cell by the name `SetNames` gave it.
 8. Every `Loadable` round-trips through every `memfile` format.
 

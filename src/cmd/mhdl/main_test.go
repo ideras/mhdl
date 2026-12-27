@@ -437,6 +437,66 @@ func TestStrictAndBuiltinTop(t *testing.T) {
 	}
 }
 
+// A hardwired cell takes only the value it holds, from every way to set it
+// from outside, as from the design's own init (E053).
+func TestHardwiredCell(t *testing.T) {
+	dir := t.TempDir()
+	a := write(t, dir, "r.hdl", `chip R { in clock clk; in a[5]; out q[32]; impl {
+	RegFile<32, 32> rf(clk <- clk, ra1 <- a, ra2 <- a, wa <- a, wd <- 32'd0, we <- false, rd1 -> q, rd2 -> _);
+} }`)
+	bad, good := write(t, dir, "bad.hex", "5\n7\n"), write(t, dir, "good.hex", "0\n7\n")
+	for _, tt := range []struct {
+		args []string
+		want string // "": accepted
+	}{
+		{[]string{"--set", "rf.r[0]=5"}, "--set rf.r[0]=5: 'rf.r[0]' is hardwired to 0, so it cannot be set to 5"},
+		{[]string{"--set", "rf.r[0]=0"}, ""},
+		{[]string{"--load", "rf=" + bad}, "bad.hex: the cell at address 0 is hardwired to 0, so it cannot take the value 0x5"},
+		{[]string{"--load", "rf=" + good}, ""},
+	} {
+		code, _, errOut := mhdl(append([]string{"run", a, "--cycles", "1"}, tt.args...)...)
+		if want := map[bool]int{true: 0, false: 4}[tt.want == ""]; code != want || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%v: exit %d %s\nwant %d %s", tt.args, code, errOut, want, tt.want)
+		}
+	}
+	for _, tt := range []struct{ entry, want string }{
+		{`"init": { "rf": { "0": 5 } }`, "init 'rf': cell '0' is hardwired to 0, so it cannot be set to 5"},
+		{`"init": { "rf": { "0": 0, "1": 7 } }`, ""},
+		{`"load": { "rf": "bad.hex" }`, "the cell at address 0 is hardwired to 0"},
+	} {
+		p := write(t, dir, "s.json", `{ "kind": "chip", "top": "R", "files": ["r.hdl"], `+tt.entry+`, "vectors": [] }`)
+		code, _, errOut := mhdl("test", "--spec", p)
+		if want := map[bool]int{true: 0, false: 4}[tt.want == ""]; code != want || !strings.Contains(errOut, tt.want) {
+			t.Errorf("%s: exit %d %s\nwant %d %s", tt.entry, code, errOut, want, tt.want)
+		}
+	}
+}
+
+// An error outside the top chip stops every command.
+func TestErrorOutsideTop(t *testing.T) {
+	dir := t.TempDir()
+	foo := "chip Foo { in a; out b; impl { b <- a; } }\n"
+	a := write(t, dir, "d.hdl", counter+foo+foo)
+	s := write(t, dir, "s.json", `{ "kind": "chip", "top": "Counter", "files": ["d.hdl"], "vectors": [] }`)
+	for _, args := range [][]string{
+		{"check", a}, {"check", a, "--top", "Counter"}, {"run", a, "--top", "Counter"},
+		{"graph", a, "--top", "Counter"}, {"test", "--spec", s},
+	} {
+		code, out, errOut := mhdl(args...)
+		if code != 2 || out != "" || strings.Count(errOut, "error[E034]") != 1 {
+			t.Errorf("%v: exit %d, stdout %q, stderr %s", args, code, out, errOut)
+		}
+	}
+	code, out, _ := mhdl("run", a, "--top", "Counter", "--json")
+	var doc struct {
+		OK     bool
+		Errors []struct{ Code string }
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 2 || doc.OK || len(doc.Errors) != 1 || doc.Errors[0].Code != "E034" {
+		t.Errorf("run --json: exit %d, %v\n%s", code, err, out)
+	}
+}
+
 func TestSpecMemories(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "m.hdl", memories)
@@ -882,6 +942,8 @@ func TestDriveAndPeriod(t *testing.T) {
 		{[]string{"--set", "clk=1"}, "--set clk=1: 'clk' is the clock of Counter<4>: the tool drives it, one rising edge per cycle, and --period sets the length of a cycle"},
 		{[]string{"--drive", "clk=0:1"}, "--drive clk: 'clk' is the clock of Counter<4>"},
 		{[]string{"--until", "clk==1"}, "--until: 'clk' is the clock, which has no value during a cycle"},
+		{[]string{"--until", "count==16"}, "--until: 16 does not fit in 'count', which has 4 bits"},
+		{[]string{"--drive", "en=0:1", "--drive", "top.en=3:0"}, "--drive top.en: 'top.en' is driven twice"},
 		{[]string{"--drive", "en=15ns:1"}, "--drive en: '15ns' is inside cycle 1, which runs from 10 ns to 20 ns"},
 		{[]string{"--drive", "en=0:1", "--set", "en=1"}, "--drive en: --set also gives 'en'"},
 		{[]string{"--drive", "en=0:1", "--drive", "en=3:0"}, "--drive en: 'en' is driven twice"},
