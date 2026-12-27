@@ -98,7 +98,8 @@ jobs:
           archive=$(find artifacts -name "*-${{ matrix.archive }}")
           mkdir -p "$RUNNER_TEMP/x"
           case "$archive" in
-            *.zip) unzip -q "$archive" -d "$RUNNER_TEMP/x" ;;
+            # Windows' own tar, which reads zip files: the image has no unzip.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$archive" -C "$RUNNER_TEMP/x" ;;
             *) tar -xzf "$archive" -C "$RUNNER_TEMP/x" ;;
           esac
           examples=$PWD/examples
