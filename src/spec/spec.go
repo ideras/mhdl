@@ -17,7 +17,6 @@ import (
 
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/diag"
-	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
@@ -309,13 +308,7 @@ func Run(f *File, s *sim.Sim, opt Options) (*Result, error) {
 }
 
 func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
-	nl := s.Netlist()
-	inputs := map[string]int{}
-	for _, i := range nl.Inputs {
-		inputs[nl.Signals[i].Name] = i
-	}
 	var cases []Case
-	clock, hasClock := nl.ClockName()
 	for vi, v := range f.Vectors {
 		name := v.Name
 		label := fmt.Sprintf("vector %q", name)
@@ -323,24 +316,19 @@ func runChip(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 			name = fmt.Sprintf("vector %d", vi+1)
 			label = name // unnamed: not `vector "vector 1"`, which says it twice
 		}
-		given := map[int]bool{}
+		given := map[string]bool{}
 		for _, k := range sortedKeys(v.Set) {
-			i, ok := inputs[strings.TrimPrefix(k, "top.")]
-			if hasClock && strings.TrimPrefix(k, "top.") == clock {
-				return nil, specErr("%s sets '%s', the clock of %s: \"tick\" advances it", label, k, nl.Top)
+			in, err := s.TopInput(k)
+			if err == nil && given[in.Path] {
+				return nil, specErr("%s sets '%s' twice, as '%s' and '%s'", label, in.Name(), in.Name(), k)
 			}
-			if !ok {
-				return nil, specErr("%s sets '%s', which is not an input of %s", label, k, nl.Top)
+			if err == nil {
+				given[in.Path] = true
+				err = s.SetPath(k, v.Set[k].V)
 			}
-			if given[i] {
-				return nil, specErr("%s sets '%s' twice, as '%s' and '%s'", label, nl.Signals[i].Name, nl.Signals[i].Name, k)
+			if err != nil {
+				return nil, specErr("%s: %v", label, sim.Advise(err, map[sim.Reason]string{sim.IsClock: ": \"tick\" advances it"}))
 			}
-			given[i] = true
-			w := nl.Signals[i].Width
-			if !builtin.Fits(v.Set[k].V, w) {
-				return nil, specErr("%s: %d does not fit in '%s', which has %s", label, v.Set[k].V, k, diag.Count(w, "bit"))
-			}
-			s.Set(elab.Operand{Sig: i, Width: w}, v.Set[k].V)
 		}
 		s.Settle()
 		if err := s.Fault(); err != nil {
@@ -408,26 +396,8 @@ func runRun(f *File, s *sim.Sim, opt Options) ([]Case, error) {
 // driven reads "drive": the waveform of each input, with its changes in the
 // order they are written.
 func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
-	nl := s.Netlist()
-	inputs := map[string]int{}
-	for _, i := range nl.Inputs {
-		inputs[nl.Signals[i].Name] = i
-	}
-	clock, hasClock := nl.ClockName()
 	var out []sim.Input
-	given := map[int]bool{}
 	for _, name := range sortedKeys(f.Drive) {
-		short := strings.TrimPrefix(name, "top.")
-		i, ok := inputs[short]
-		switch {
-		case hasClock && short == clock:
-			return nil, specErr("drive '%s': '%s' is the clock of %s; the tool drives it, and \"period\" sets the length of a cycle", name, name, nl.Top)
-		case !ok:
-			return nil, specErr("drive '%s': '%s' is not an input of %s", name, name, nl.Top)
-		case given[i]:
-			return nil, specErr("drive '%s': '%s' is driven twice; give all its changes in one entry", name, short)
-		}
-		given[i] = true
 		points, err := orderedPoints(f.Drive[name])
 		if err != nil {
 			return nil, specErr("drive '%s': %v", name, err)
@@ -435,15 +405,12 @@ func driven(f *File, s *sim.Sim, max int) ([]sim.Input, error) {
 		if len(points) == 0 {
 			return nil, specErr("drive '%s' has no changes: give it at least one, such as {\"0\": 1}", name)
 		}
-		w, err := wave.New(points, f.Period(), nl.Signals[i].Width)
+		out, err = s.Drive(out, name, points, f.Period(), max)
 		if err != nil {
-			return nil, specErr("drive '%s': %v", name, err)
+			return nil, specErr("drive '%s': %v", name, sim.Advise(err, map[sim.Reason]string{
+				sim.IsClock: ": the tool drives it, and \"period\" sets the length of a cycle",
+				sim.PastEnd: " (\"maxCycles\")"}))
 		}
-		if w.Last() >= max {
-			return nil, specErr("drive '%s': '%s' is cycle %d, but the run stops at its ceiling of %s (\"maxCycles\")",
-				name, points[len(points)-1].Key, w.Last(), diag.Count(max, "cycle"))
-		}
-		out = append(out, sim.Input{Op: elab.Operand{Sig: i, Width: nl.Signals[i].Width}, Wave: w})
 	}
 	return out, nil
 }
@@ -485,26 +452,20 @@ func merge(c *Case, other Case) {
 // in a message: vector "reset", vector 1, "final state".
 func compareSignals(s *sim.Sim, name, label string, expect map[string]Value) (Case, error) {
 	c := Case{Name: name, OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
-	nl := s.Netlist()
 	for _, k := range sortedKeys(expect) {
-		op, ok := nl.Lookup(k)
-		if !ok {
-			return c, specErr("%s expects '%s', which %s does not have", label, k, nl.Top)
+		e, err := s.Expect(k, expect[k].V)
+		if err != nil {
+			return c, specErr("%s: %v", label, err)
 		}
-		if s.IsClock(sim.Watch{Op: op}) {
-			return c, specErr("%s expects '%s', the clock, which has no value during a cycle", label, k)
-		}
-		want := expect[k].V
-		if !builtin.Fits(want, op.Width) {
-			return c, specErr("%s: %d does not fit in '%s', which has %s", label, want, k, diag.Count(op.Width, "bit"))
-		}
-		got := s.Get(op)
-		c.Expected[k], c.Actual[k] = sim.Format(want, op.Width), sim.Format(got, op.Width)
-		if got != want {
-			c.OK = false
-		}
+		c.compare(k, e)
 	}
 	return c, nil
+}
+
+// compare records the wanted and the present value of name.
+func (c *Case) compare(name string, e sim.Expectation) {
+	c.Expected[name], c.Actual[name] = e.Texts()
+	c.OK = c.OK && e.Holds()
 }
 
 // cellValues reads the value of a memory in a spec: a number for a one-cell
@@ -524,14 +485,6 @@ func cellValues(path string, m builtin.Memory, raw json.RawMessage) (map[string]
 	return cells, nil
 }
 
-func memory(s *sim.Sim, path string) (builtin.Memory, error) {
-	m, err := s.FindMemory(path)
-	if err != nil {
-		return nil, specErr("%v", err)
-	}
-	return m, nil
-}
-
 // loadMemories applies "load", before "init". Every file is found with
 // File.Path, so it must be inside the allowed directories.
 func loadMemories(f *File, s *sim.Sim, opt memfile.Options) error {
@@ -545,19 +498,15 @@ func loadMemories(f *File, s *sim.Sim, opt memfile.Options) error {
 
 func loadFile(f *File, s *sim.Sim, path, file string, opt memfile.Options) error {
 	what := fmt.Sprintf("load '%s'", path)
-	m, err := memory(s, path)
+	m, err := s.Loadable(path)
 	if err != nil {
-		return err
-	}
-	lm, ok := m.(builtin.Loadable)
-	if !ok {
-		return specErr("%s: '%s' cannot be loaded from outside the circuit", what, path)
+		return specErr("%s: %v", what, err)
 	}
 	p, err := f.Path(file)
 	if err != nil {
 		return specErr("%s: %v", what, err)
 	}
-	if err := memfile.Import(lm, p, opt); err != nil {
+	if err := memfile.Import(m, p, opt); err != nil {
 		return specErr("%s: %v", what, err)
 	}
 	return nil
@@ -565,62 +514,41 @@ func loadFile(f *File, s *sim.Sim, path, file string, opt memfile.Options) error
 
 func compareMemory(s *sim.Sim, path string, raw json.RawMessage) (Case, error) {
 	c := Case{OK: true, Expected: map[string]string{}, Actual: map[string]string{}}
-	m, err := memory(s, path)
+	m, err := s.FindMemory(path)
 	if err != nil {
-		return c, err
+		return c, specErr("%v", err)
 	}
 	cells, err := cellValues(path, m, raw)
 	if err != nil {
 		return c, err
 	}
-	l := m.Layout()
 	for _, key := range sortedKeys(cells) {
-		i, err := l.Lookup(key)
+		e, err := s.ExpectCell(path, key, cells[key].V)
 		if err != nil {
 			return c, specErr("'%s': %v", path, err)
 		}
-		want := cells[key].V
-		if !builtin.Fits(want, l.Width) {
-			return c, specErr("'%s': %d does not fit in a cell of %s", path, want, diag.Count(l.Width, "bit"))
-		}
 		name := path
-		if l.Depth > 1 {
+		if m.Layout().Depth > 1 {
 			name = fmt.Sprintf("%s[%s]", path, key)
 		}
-		got := m.Peek(i)
-		c.Expected[name], c.Actual[name] = sim.Format(want, l.Width), sim.Format(got, l.Width)
-		if got != want {
-			c.OK = false
-		}
+		c.compare(name, e)
 	}
 	return c, nil
 }
 
 func initState(f *File, s *sim.Sim) error {
 	for _, path := range sortedKeys(f.Init) {
-		m, err := memory(s, path)
+		m, err := s.Loadable(path)
 		if err != nil {
-			return err
-		}
-		lm, ok := m.(builtin.Loadable)
-		if !ok {
-			return specErr("'%s' cannot be set from outside the circuit", path)
+			return specErr("init '%s': %v", path, err)
 		}
 		cells, err := cellValues(path, m, f.Init[path])
 		if err != nil {
 			return err
 		}
-		l := m.Layout()
 		for _, key := range sortedKeys(cells) {
-			i, err := l.Lookup(key)
-			if err != nil {
+			if err := s.SetCell(path, key, cells[key].V); err != nil {
 				return specErr("init '%s': %v", path, err)
-			}
-			if !builtin.Fits(cells[key].V, l.Width) {
-				return specErr("init '%s': %d does not fit in a cell of %s", path, cells[key].V, diag.Count(l.Width, "bit"))
-			}
-			if !builtin.Put(lm, i, cells[key].V) {
-				return specErr("init '%s': cell '%s' is hardwired to %d, so it cannot be set to %d", path, key, m.Peek(i), cells[key].V)
 			}
 		}
 	}

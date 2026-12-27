@@ -77,15 +77,11 @@ func parseRange(s string) (uint64, int, error) {
 
 // load applies one --load.
 func load(sm *sim.Sim, ld memLoad, opt memfile.Options) error {
-	m, err := sm.FindMemory(ld.path)
+	m, err := sm.Loadable(ld.path)
 	if err != nil {
 		return fmt.Errorf("%s: %v", ld.flag, err)
 	}
-	lm, ok := m.(builtin.Loadable)
-	if !ok {
-		return fmt.Errorf("%s: '%s' cannot be loaded from outside the circuit", ld.flag, ld.path)
-	}
-	if err := memfile.Import(lm, ld.file, opt); err != nil {
+	if err := memfile.Import(m, ld.file, opt); err != nil {
 		return fmt.Errorf("%s: %v", ld.flag, err)
 	}
 	return nil

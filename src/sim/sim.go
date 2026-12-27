@@ -163,10 +163,7 @@ func (s *Sim) Fault() error {
 // Memory returns the memory of the instance at path ("top.pcReg", or
 // "pcReg" below the top chip).
 func (s *Sim) Memory(path string) (builtin.Memory, bool) {
-	if !strings.HasPrefix(path, "top.") && path != "top" {
-		path = "top." + path
-	}
-	m, ok := s.memories[path]
+	m, ok := s.memories[elab.FullPath(path)]
 	return m, ok
 }
 
@@ -220,10 +217,7 @@ func (s *Sim) cellParts(name string) (string, builtin.Memory, string, bool) {
 	}
 	prefix, key := name[:open], name[open+1:len(name)-1]
 	if m, ok := s.Memory(prefix); ok && m.Layout().Cell == "" && m.Layout().Depth > 1 {
-		if !strings.HasPrefix(prefix, "top.") && prefix != "top" {
-			prefix = "top." + prefix
-		}
-		return prefix, m, key, true
+		return elab.FullPath(prefix), m, key, true
 	}
 	dot := strings.LastIndex(prefix, ".")
 	if dot <= 0 {
@@ -233,10 +227,7 @@ func (s *Sim) cellParts(name string) (string, builtin.Memory, string, bool) {
 	if !ok || m.Layout().Cell != prefix[dot+1:] {
 		return "", nil, "", false
 	}
-	if !strings.HasPrefix(prefix, "top.") && prefix != "top" {
-		prefix = "top." + prefix
-	}
-	return prefix[:strings.LastIndex(prefix, ".")], m, key, true
+	return elab.FullPath(prefix[:dot]), m, key, true
 }
 
 // Stop says why a run ended.

@@ -460,7 +460,7 @@ func TestHardwiredCell(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct{ entry, want string }{
-		{`"init": { "rf": { "0": 5 } }`, "init 'rf': cell '0' is hardwired to 0, so it cannot be set to 5"},
+		{`"init": { "rf": { "0": 5 } }`, "init 'rf': 'rf.r[0]' is hardwired to 0, so it cannot be set to 5"},
 		{`"init": { "rf": { "0": 0, "1": 7 } }`, ""},
 		{`"load": { "rf": "bad.hex" }`, "the cell at address 0 is hardwired to 0"},
 	} {
@@ -943,15 +943,17 @@ func TestDriveAndPeriod(t *testing.T) {
 		{[]string{"--drive", "clk=0:1"}, "--drive clk: 'clk' is the clock of Counter<4>"},
 		{[]string{"--until", "clk==1"}, "--until: 'clk' is the clock, which has no value during a cycle"},
 		{[]string{"--until", "count==16"}, "--until: 16 does not fit in 'count', which has 4 bits"},
-		{[]string{"--drive", "en=0:1", "--drive", "top.en=3:0"}, "--drive top.en: 'top.en' is driven twice"},
+		{[]string{"--drive", "en=0:1", "--drive", "top.en=3:0"}, "--drive top.en: 'en' is driven twice"},
 		{[]string{"--drive", "en=15ns:1"}, "--drive en: '15ns' is inside cycle 1, which runs from 10 ns to 20 ns"},
 		{[]string{"--drive", "en=0:1", "--set", "en=1"}, "--drive en: --set also gives 'en'"},
 		{[]string{"--drive", "en=0:1", "--drive", "en=3:0"}, "--drive en: 'en' is driven twice"},
 		{[]string{"--drive", "count=0:1"}, "--drive count: 'count' is not an input of Counter<4>"},
 		{[]string{"--drive", "en=0:1,20:0", "--cycles", "20"}, "--drive en: '20' is cycle 20, but the run stops at its ceiling of 20 cycles (--cycles)"},
-		{[]string{"--drive", "en=0:1,1:0", "--cycles", "0"}, "--drive en: '1' is cycle 1, but --cycles 0 only settles the logic once"},
+		{[]string{"--drive", "en=0:1,1:0", "--cycles", "0"}, "--drive en: '1' is cycle 1, but a run of 0 cycles only settles the logic once (--cycles)"},
 		{[]string{"--drive", "en"}, "--drive: needs NAME=TIME:VALUE"},
 		{[]string{"--period", "10"}, "--period: '10' has no unit: write it as 10ns"},
+		{[]string{"--until", "nope==1"}, "--until: 'nope' is not a signal of Counter<4>"},
+		{[]string{"--set", "r.we=1"}, "--set r.we=1: 'r.we' is neither an input of the top chip nor a memory cell"},
 		{[]string{"--set", "inc.cout=1"}, "--set inc.cout=1: 'inc.cout' is neither an input of the top chip nor a memory cell"},
 	} {
 		code, _, errOut := mhdl(append([]string{"run", a, "--top", "Counter"}, tt.args...)...)

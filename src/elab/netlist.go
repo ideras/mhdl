@@ -80,13 +80,20 @@ type Netlist struct {
 	pins    map[string]Operand
 }
 
+// FullPath returns a path from the top chip: a path without the "top."
+// prefix is read below the top chip.
+func FullPath(path string) string {
+	if path == "top" || strings.HasPrefix(path, "top.") {
+		return path
+	}
+	return "top." + path
+}
+
 // Lookup returns the operand that path names: a signal ("top.fa[3].cout")
 // or a pin of a built-in instance ("top.alu.y"). A path without the "top."
 // prefix is read below the top chip.
 func (n *Netlist) Lookup(path string) (Operand, bool) {
-	if !strings.HasPrefix(path, "top.") && path != "top" {
-		path = "top." + path
-	}
+	path = FullPath(path)
 	if i, ok := n.paths[path]; ok {
 		return Operand{Sig: i, Width: n.Signals[i].Width}, true
 	}

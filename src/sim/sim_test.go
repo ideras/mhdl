@@ -7,6 +7,7 @@ import (
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/lib/core"
+	"github.com/ideras/mhdl/lib/mips"
 	"github.com/ideras/mhdl/parser"
 	"github.com/ideras/mhdl/source"
 )
@@ -17,7 +18,7 @@ func build(t *testing.T, src, top string) *Sim {
 	if len(diags) > 0 {
 		t.Fatal(diags)
 	}
-	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library}})
+	d := elab.New([]*ast.File{f}, elab.Options{Libraries: []*builtin.Library{core.Library, mips.Library}})
 	nl, err := d.Netlist(top)
 	if err != nil || nl == nil {
 		t.Fatalf("%v %v", err, d.Diagnostics())
