@@ -137,7 +137,7 @@ func TestArrayNetlist(t *testing.T) {
 	if counts["index"] != 2 {
 		t.Errorf("index chips: %v, want two (q[ra] and a[ra])", counts)
 	}
-	if mem == nil || !mem.Hidden || mem.Clock.Sig < 0 || len(mem.Outputs) != 2 || len(mem.Inputs) != 2+3 {
+	if mem == nil || !mem.Hidden || clockOf(mem).Sig < 0 || len(mem.Outputs) != 2 || len(mem.Inputs) != 2+3 {
 		t.Fatalf("top.r: %+v", mem)
 	}
 	if mem.Params["DEPTH"] != 8 || mem.Params["S"] != 3 || mem.Params["W"] != 8 {
@@ -149,7 +149,7 @@ func TestArrayNetlist(t *testing.T) {
 	if a := mem.Inputs[1]; a.Sig >= 0 || a.Const != 2 || a.Width != 3 {
 		t.Errorf("the read port of r[2] has address %+v", a)
 	}
-	if rom == nil || rom.Clock.Sig >= 0 || len(rom.Inputs) != 1 || rom.Params["BASE"] != 0x40 || rom.Params["STRIDE"] != 4 {
+	if rom == nil || clockOf(rom).Sig >= 0 || len(rom.Inputs) != 1 || rom.Params["BASE"] != 0x40 || rom.Params["STRIDE"] != 4 {
 		t.Errorf("top.rom: %+v", rom)
 	}
 }

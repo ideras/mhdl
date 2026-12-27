@@ -49,34 +49,23 @@ func (s *Sim) SignalWatch(sig int) Watch {
 		Op: elab.Operand{Sig: sig, Width: s.nl.Signals[sig].Width}}
 }
 
-// pin is one pin of a built-in instance.
+// pin is a pin of a built-in instance, with its path.
 type pin struct {
-	path      string
-	op        elab.Operand
-	discarded bool // an output connected to _, whose value is never stored
+	elab.Pin
+	path string
 }
 
+// builtinPins returns the pins of every built-in instance, in netlist order.
 func (s *Sim) builtinPins() []pin {
 	if s.pins != nil {
 		return s.pins
 	}
 	for _, n := range s.nl.Nodes {
-		if n.Spec == nil || n.Hidden {
+		if n.Hidden {
 			continue
 		}
-		in, out := 0, 0
-		for _, p := range n.Spec.Pins {
-			var op elab.Operand
-			switch {
-			case p.Clock:
-				op = n.Clock
-			case p.Dir == builtin.DirIn:
-				op, in = n.Inputs[in], in+1
-			default:
-				op, out = n.Outputs[out], out+1
-			}
-			s.pins = append(s.pins, pin{path: n.Path + "." + p.Name, op: op,
-				discarded: p.Dir == builtin.DirOut && op.Sig < 0})
+		for _, p := range n.Pins {
+			s.pins = append(s.pins, pin{p, n.Path + "." + p.Name})
 		}
 	}
 	return s.pins
@@ -95,8 +84,8 @@ func (s *Sim) Everything() []Watch {
 		}
 	}
 	for _, p := range s.builtinPins() {
-		if !p.discarded && !seen[p.path] {
-			out = append(out, Watch{Path: p.path, Width: p.op.Width, Op: p.op})
+		if !p.Discarded() && !seen[p.path] {
+			out = append(out, Watch{Path: p.path, Width: p.Op.Width, Op: p.Op})
 		}
 	}
 	return out
@@ -143,13 +132,8 @@ func (s *Sim) Resolve(path string) ([]Watch, error) {
 // discarded reports whether path names an output of a built-in that is
 // connected to _, whose value is never stored.
 func (s *Sim) discarded(path string) bool {
-	path = elab.FullPath(path)
-	for _, p := range s.builtinPins() {
-		if p.path == path {
-			return p.discarded
-		}
-	}
-	return false
+	p, ok := s.nl.Pin(path)
+	return ok && p.Discarded()
 }
 
 // elements returns the elements of the wire array at path, q[0] to q[N-1].
@@ -239,8 +223,8 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 		}
 	}
 	for _, p := range s.builtinPins() {
-		if !p.discarded && matchPath(pat, splitPath(p.path)) {
-			add(Watch{Path: p.path, Width: p.op.Width, Op: p.op})
+		if !p.Discarded() && matchPath(pat, splitPath(p.path)) {
+			add(Watch{Path: p.path, Width: p.Op.Width, Op: p.Op})
 		}
 	}
 	if last := pat[len(pat)-1]; strings.Contains(last, "[") {

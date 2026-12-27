@@ -85,6 +85,33 @@ type inst struct {
 	pins    []string // how a diagram names the inputs, when not by the chip's pins: a select's labels
 }
 
+// operands returns what each pin or port of the instance is connected to, in
+// the order its chip declares them.
+func (in *inst) operands() []operand {
+	ops := make([]operand, 0, len(in.inputs)+len(in.outputs)+1)
+	ii, oi := 0, 0
+	add := func(clock, input bool) {
+		switch {
+		case clock:
+			ops = append(ops, in.clock)
+		case input:
+			ops, ii = append(ops, in.inputs[ii]), ii+1
+		default:
+			ops, oi = append(ops, in.outputs[oi]), oi+1
+		}
+	}
+	if in.spec != nil {
+		for _, p := range in.spec.Pins {
+			add(p.Clock, p.Dir == builtin.DirIn)
+		}
+		return ops
+	}
+	for _, p := range in.child.ports {
+		add(p.clock, p.kind == sigIn)
+	}
+	return ops
+}
+
 // copyOp copies bits from src to dst: an assignment, or a part of a
 // concatenation.
 type copyOp struct {

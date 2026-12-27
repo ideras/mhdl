@@ -33,12 +33,54 @@ type Node struct {
 	Path    string // a built-in: its instance path, "top.alu"; a copy: the chip that holds it
 	Spec    *builtin.Spec
 	Params  builtin.Params
-	Inputs  []Operand // in pin order, without the clock pin
-	Outputs []Operand
-	Clock   Operand     // a built-in: what its clock pin is connected to (Sig < 0: none); never read
+	Pins    []Pin       // a built-in: every pin, in the order of Spec.Pins; nil for a copy
+	Inputs  []Operand   // what Eval and Tick take: the inputs in pin order, without the clock
+	Outputs []Operand   // what Eval gives, in pin order
 	Span    source.Span // the statement that made the node
 	Hidden  bool        // made by an operator or a select: its pins have no paths
 	trail   []step      // the instance statements from the top chip down to this node
+}
+
+// Pin is a pin of a built-in chip in the design: its declaration, and what
+// it is connected to.
+type Pin struct {
+	*builtin.Pin
+	Op Operand
+}
+
+// Discarded reports whether the pin is an output connected to _, whose value
+// is never stored.
+func (p Pin) Discarded() bool { return p.Dir == builtin.DirOut && p.Op.Sig < 0 }
+
+// connect gives a built-in node its pins. ops is what each pin of its chip
+// is connected to, in the order of Spec.Pins.
+func (n *Node) connect(ops []Operand) {
+	for i, op := range ops {
+		p := Pin{&n.Spec.Pins[i], op}
+		n.Pins = append(n.Pins, p)
+		switch {
+		case p.Clock: // nothing reads it during a cycle
+		case p.Dir == builtin.DirIn:
+			n.Inputs = append(n.Inputs, op)
+		default:
+			n.Outputs = append(n.Outputs, op)
+		}
+	}
+}
+
+// settlesFrom returns the operands that the outputs of the node depend on
+// within a cycle: its inputs, without those sampled at the edge.
+func (n *Node) settlesFrom() []Operand {
+	if n.Spec == nil {
+		return n.Inputs
+	}
+	var ops []Operand
+	for _, p := range n.Pins {
+		if p.Dir == builtin.DirIn && !p.Clock && !p.AtEdge {
+			ops = append(ops, p.Op)
+		}
+	}
+	return ops
 }
 
 type step struct {
@@ -77,7 +119,7 @@ type Netlist struct {
 	Nodes   []*Node   // in evaluation order: every node after the nodes it reads
 	Mems    []MemStmt // init and names, inner chips first
 	paths   map[string]int
-	pins    map[string]Operand
+	pins    map[string]Pin // of the built-ins that are not hidden, by path
 }
 
 // FullPath returns a path from the top chip: a path without the "top."
@@ -97,12 +139,29 @@ func (n *Netlist) Lookup(path string) (Operand, bool) {
 	if i, ok := n.paths[path]; ok {
 		return Operand{Sig: i, Width: n.Signals[i].Width}, true
 	}
-	op, ok := n.pins[path]
-	return op, ok
+	p, ok := n.pins[path]
+	return p.Op, ok
+}
+
+// Pin returns the pin of a built-in instance that path names.
+func (n *Netlist) Pin(path string) (Pin, bool) {
+	p, ok := n.pins[FullPath(path)]
+	return p, ok
+}
+
+// addBuiltin adds a built-in node, with its pins connected to ops.
+func (n *Netlist) addBuiltin(node *Node, ops []Operand) {
+	node.connect(ops)
+	n.Nodes = append(n.Nodes, node)
+	if !node.Hidden {
+		for _, p := range node.Pins {
+			n.pins[node.Path+"."+p.Name] = p
+		}
+	}
 }
 
 func newNetlist(top string) *Netlist {
-	return &Netlist{Top: top, Clock: -1, paths: map[string]int{}, pins: map[string]Operand{}}
+	return &Netlist{Top: top, Clock: -1, paths: map[string]int{}, pins: map[string]Pin{}}
 }
 
 // ClockName returns the name of the top chip's clock, if it has one.
@@ -124,24 +183,21 @@ func (n *Netlist) addSignal(path string, width int) int {
 // Its memory, if it has one, is "top" itself.
 func builtinNetlist(top string, spec *builtin.Spec, params builtin.Params, widths []int, at source.Span) *Netlist {
 	nl := newNetlist(top)
-	n := &Node{Path: "top", Spec: spec, Params: params, Span: at, Clock: Operand{Sig: -1}, trail: []step{{"top", at}}}
+	var ops []Operand
 	for i, pin := range spec.Pins {
 		sig := nl.addSignal("top."+pin.Name, widths[i])
-		op := Operand{Sig: sig, Width: widths[i]}
-		nl.pins["top."+pin.Name] = op
+		ops = append(ops, Operand{Sig: sig, Width: widths[i]})
 		switch {
 		case pin.Clock:
 			nl.Signals[sig].Clock = true
-			nl.Clock, n.Clock = sig, op
+			nl.Clock = sig
 		case pin.Dir == builtin.DirIn:
-			n.Inputs = append(n.Inputs, op)
 			nl.Inputs = append(nl.Inputs, sig)
 		default:
-			n.Outputs = append(n.Outputs, op)
 			nl.Outputs = append(nl.Outputs, sig)
 		}
 	}
-	nl.Nodes = []*Node{n}
+	nl.addBuiltin(&Node{Path: "top", Spec: spec, Params: params, Span: at, trail: []step{{"top", at}}}, ops)
 	return nl
 }
 
@@ -207,29 +263,12 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 		}
 		ipath := path + "." + in.label
 		here := append(slices.Clone(trail), step{in.label, in.at})
+		var ops []Operand
+		for _, o := range in.operands() {
+			ops = append(ops, op(o))
+		}
 		if in.spec != nil {
-			n := &Node{Path: ipath, Spec: in.spec, Params: in.params, Span: in.at, Hidden: in.hidden, trail: here}
-			n.Clock = op(in.clock)
-			ii, oi := 0, 0
-			for _, pin := range in.spec.Pins {
-				var o Operand
-				switch {
-				case pin.Clock:
-					o = n.Clock
-				case pin.Dir == builtin.DirIn:
-					o = op(in.inputs[ii])
-					n.Inputs = append(n.Inputs, o)
-					ii++
-				default:
-					o = op(in.outputs[oi])
-					n.Outputs = append(n.Outputs, o)
-					oi++
-				}
-				if !in.hidden {
-					nl.pins[ipath+"."+pin.Name] = o
-				}
-			}
-			nl.Nodes = append(nl.Nodes, n)
+			nl.addBuiltin(&Node{Path: ipath, Spec: in.spec, Params: in.params, Span: in.at, Hidden: in.hidden, trail: here}, ops)
 			continue
 		}
 		child := f.chip(in.child, ipath, here)
@@ -239,23 +278,16 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 		// The ports of a user chip are signals of their own, joined to the
 		// parent's signals by copies. The clock is not copied: nothing reads
 		// it during a cycle.
-		ii, oi := 0, 0
-		for _, p := range in.child.ports {
+		for i, p := range in.child.ports {
 			port := Operand{Sig: child[p], Width: p.width}
-			if p.clock {
+			from, to := ops[i], port
+			if p.kind != sigIn {
+				from, to = port, ops[i]
+			}
+			if p.clock || to.Sig < 0 { // an output connected to _ goes nowhere
 				continue
 			}
-			if p.kind == sigIn {
-				nl.Nodes = append(nl.Nodes, &Node{Path: path, Inputs: []Operand{op(in.inputs[ii])},
-					Outputs: []Operand{port}, Span: in.at, trail: here})
-				ii++
-				continue
-			}
-			if o := in.outputs[oi]; o.sig != nil {
-				nl.Nodes = append(nl.Nodes, &Node{Path: path, Inputs: []Operand{port},
-					Outputs: []Operand{op(o)}, Span: in.at, trail: here})
-			}
-			oi++
+			nl.Nodes = append(nl.Nodes, &Node{Path: path, Inputs: []Operand{from}, Outputs: []Operand{to}, Span: in.at, trail: here})
 		}
 	}
 	for _, cp := range t.copies {
@@ -289,16 +321,8 @@ func schedule(nl *Netlist) ([]*Node, [][]*Node) {
 	}
 	adj := make([][]int, len(nodes))
 	for i, n := range nodes {
-		var pins []builtin.Pin
-		if n.Spec != nil {
-			for _, p := range n.Spec.Pins {
-				if p.Dir == builtin.DirIn && !p.Clock {
-					pins = append(pins, p)
-				}
-			}
-		}
-		for j, o := range n.Inputs {
-			if o.Sig < 0 || (pins != nil && pins[j].AtEdge) {
+		for _, o := range n.settlesFrom() {
+			if o.Sig < 0 {
 				continue
 			}
 			for _, w := range writers[o.Sig] {
