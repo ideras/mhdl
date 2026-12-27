@@ -1,0 +1,4 @@
+examples/checks/e037_field_twice.hdl:12:13: error[E037]: 'ifid.pc4' is written twice, here and at line 11
+   12 |             ifid.pc4 <- '0;
+      |             ^^^^^^^^
+  help: write the register whole or field by field, each field in one statement

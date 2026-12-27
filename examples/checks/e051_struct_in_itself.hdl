@@ -1,0 +1,4 @@
+// expect: E051  a struct that holds itself
+//   mhdl check examples/checks/e051_struct_in_itself.hdl
+struct Node { value[8], Node next }
+chip List { in Node n; out y[8]; impl { y <- n.value; } }

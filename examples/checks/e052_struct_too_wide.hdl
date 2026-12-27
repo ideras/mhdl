@@ -1,0 +1,4 @@
+// expect: E052  a struct of more than 64 bits is not a bus
+//   mhdl check examples/checks/e052_struct_too_wide.hdl
+struct IdEx { rs[32], rt[32], rd[5] }
+chip Bus { in IdEx idex; out bits[64]; impl { bits <- idex; } }

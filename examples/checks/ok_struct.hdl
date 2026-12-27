@@ -1,0 +1,32 @@
+// expect: ok  a struct is its fields, and a bus of up to 64 bits
+//   mhdl check examples/checks/ok_struct.hdl
+enum Op[2] { Add = 0, Sub = 1 }
+struct Control { write, Op op }
+struct Stage { Control ctl, a[32], b[32], }    // 67 bits: used by field, or whole
+chip Inner { in Control c; in x[32]; out Stage s; impl { s <- Stage { ctl: c, a: x, _: '0 }; } }
+chip Structs {
+    in clock clk;
+    in  Control c;
+    in  raw[3], x[32], hold, struct;
+    out Control d, e, f;
+    out bits[3], same, y[32], sub;
+    reg Stage s;
+    reg Stage byField;
+    impl {
+        Inner inner(c <- raw, x <- x, s -> next);         // next takes the type of the pin
+        on rising clk {
+            s <- select {hold, struct} { 0: next, 1: Stage { _: '0 }, _: s };
+            byField.ctl <- select hold { 1: byField.ctl, 0: c };
+            byField.a   <- s.a;
+            byField.b   <- s.b;
+        }
+        d <- s.ctl;
+        e.write <- raw[2];
+        e.op    <- $Op.Sub;
+        f <- raw;                                         // a bus of its width
+        bits <- c;
+        same <- c == Control { write: '1, op: $Op.Add };
+        y    <- byField.a & byField.b;
+        sub  <- byField.ctl.op == $Op.Sub;
+    }
+}

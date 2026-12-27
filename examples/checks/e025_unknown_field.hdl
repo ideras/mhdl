@@ -1,0 +1,4 @@
+// expect: E025  'Control' has no field 'regDest'; did you mean 'regDst'?
+//   mhdl check examples/checks/e025_unknown_field.hdl
+struct Control { regDst, aluSrc, aluOp[2] }
+chip Field { in Control ctl; out y; impl { y <- ctl.regDest; } }

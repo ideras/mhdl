@@ -43,6 +43,10 @@ func (c *ctx) widthOf(v rValue) int {
 		return max(c.widthOf(v.parts[0]), c.widthOf(v.parts[1]))
 	case vNot:
 		return c.widthOf(v.parts[0])
+	case vStruct:
+		return v.strct.Width
+	case vBuilt:
+		return v.built.width
 	case vSelect:
 		for _, a := range v.sel.arms {
 			if w := c.widthOf(a.value); w > 0 {
@@ -119,6 +123,10 @@ func (c *ctx) resolve(v rValue, w int) (operand, resolution) {
 		return operand{width: v.width, value: v.value, text: v.text}, resolved
 	case vCat:
 		return done(c.catValue(v, w))
+	case vStruct:
+		return done(c.literalBus(v))
+	case vBuilt:
+		return v.built, resolved
 	case vOp, vNot, vSelect:
 		if w == 0 && c.widthOf(v) == 0 {
 			if c.unknownRefs(v) {
@@ -160,7 +168,7 @@ func (c *ctx) input(v rValue, w int, where string) (operand, bool) {
 // mismatch reports a value whose own width is not the w bits of what it
 // feeds (E020), with the help for its kind.
 func (c *ctx) mismatch(v rValue, op operand, w int, where string) {
-	what := "'" + v.text + "'"
+	what := "'" + v.short() + "'"
 	switch v.kind {
 	case vRef:
 		what = "signal " + what
@@ -168,7 +176,11 @@ func (c *ctx) mismatch(v rValue, op operand, w int, where string) {
 		what = "literal " + what
 	}
 	d := c.errorf("E020", v.span, "width mismatch on %s: expected %s, got %d (%s)", where, diag.Count(w, "bit"), op.width, what)
-	switch {
+	switch st := c.typeOf(v).strct; {
+	case st != nil && v.kind == vRef:
+		d.WithHelp("'%s' is %s, of %d bits: use one of its fields, such as %s", v.text, article(st.Name), st.Width, c.t.byName[v.ref.name].fields[0].name)
+	case st != nil:
+		d.WithHelp("%s has %d bits", article(st.Name), st.Width)
 	case v.kind == vRef && op.width < w:
 		d.WithHelp("widen '%s' with SignExt<%d, %d> or ZeroExt<%d, %d>", v.text, op.width, w, op.width, w)
 	case v.kind == vRef && w == 1:

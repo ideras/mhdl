@@ -689,6 +689,7 @@ func (s *session) simulate() int {
 	if err != nil {
 		return s.usageError("%v", err)
 	}
+	s.opts.dumps = dumpFields(sm, s.opts.dumps)
 	for i := range s.opts.dumps {
 		if err := s.opts.dumps[i].prepare(sm); err != nil {
 			return s.usageError("%v", err)

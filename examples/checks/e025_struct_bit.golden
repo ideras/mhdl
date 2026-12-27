@@ -1,0 +1,4 @@
+examples/checks/e025_struct_bit.hdl:4:47: error[E025]: 'ctl' is a Control, so its bits have names, not numbers
+    4 | chip Bit { in Control ctl; out y; impl { y <- ctl[3]; } }
+      |                                               ^^^^^^
+  help: use a field, such as ctl.regDst

@@ -120,7 +120,8 @@ type Netlist struct {
 	Nodes   []*Node   // in evaluation order: every node after the nodes it reads
 	Mems    []MemStmt // init and names, inner chips first
 	paths   map[string]int
-	pins    map[string]Pin // of the built-ins that are not hidden, by path
+	structs map[string][]string // the paths of the fields of each struct signal, by its path
+	pins    map[string]Pin      // of the built-ins that are not hidden, by path
 }
 
 // FullPath returns a path from the top chip: a path without the "top."
@@ -162,7 +163,7 @@ func (n *Netlist) addBuiltin(node *Node, ops []Operand) {
 }
 
 func newNetlist(top string) *Netlist {
-	return &Netlist{Top: top, Clock: -1, paths: map[string]int{}, pins: map[string]Pin{}}
+	return &Netlist{Top: top, Clock: -1, paths: map[string]int{}, structs: map[string][]string{}, pins: map[string]Pin{}}
 }
 
 // ClockName returns the name of the top chip's clock, if it has one.
@@ -246,6 +247,12 @@ func (f *flattener) chip(t *chipType, path string, trail []step) map[*signal]int
 	for _, s := range t.signals {
 		if s.count > 0 {
 			continue // an array: its elements are the signals, or its memory the cells
+		}
+		if s.strct != nil { // its fields are the signals
+			for _, l := range s.leaves() {
+				nl.structs[path+"."+s.name] = append(nl.structs[path+"."+s.name], path+"."+l.name)
+			}
+			continue
 		}
 		sigs[s] = nl.addSignal(path+"."+s.name, s.width)
 		nl.Signals[sigs[s]].Hidden = s.kind == sigHidden

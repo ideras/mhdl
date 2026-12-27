@@ -17,7 +17,8 @@ type chipType struct {
 	name    string // "RippleAdder<8>"
 	chip    *ast.Chip
 	params  map[string]uint64
-	ports   []*signal // in declaration order
+	pins    []*signal // the ports, in declaration order
+	ports   []*signal // the same, with the fields of a struct in its place
 	signals []*signal // every signal of the chip, ports first
 	byName  map[string]*signal
 	insts   []*inst
@@ -42,7 +43,8 @@ const (
 type signal struct {
 	name    string
 	width   int
-	enum    *Enum // the type it is declared with, or nil
+	enum    *Enum   // the type it is declared with, or nil
+	strct   *Struct // the same; its fields hold the bits
 	kind    sigKind
 	decl    source.Span
 	used    bool            // read somewhere, or probed
@@ -54,6 +56,9 @@ type signal struct {
 	elems   []*signal // a wire array: its elements, q[0] to q[N-1], which are its signals
 	elemOf  *signal   // an element of a wire array: the array
 	mem     *regArray // a register array: its memory
+	fields  []*signal // a struct: a signal for each field, ctl.regDst
+	fieldOf *signal   // a field: the struct
+	joined  operand   // a struct read as a bus: the bus, once made
 }
 
 type driver struct {
@@ -160,6 +165,16 @@ type pinInfo struct {
 	out   bool
 	width int
 	clock bool
+	typ   sigType
+}
+
+// parts returns the widths of what the pin connects: one, or those of the
+// fields of its struct.
+func (p pinInfo) parts() []int {
+	if p.typ.strct != nil {
+		return p.typ.strct.widths()
+	}
+	return []int{p.width}
 }
 
 // pendInst is an instance statement after pass 1: its chip and generics
@@ -206,6 +221,8 @@ const (
 	vOp      // a binary operator on signals: parts[0] op parts[1]
 	vNot     // ~parts[0]
 	vSelect  // parts[0] is the selector, then the arm values; sel has the arms
+	vStruct  // Control { regDst: '1, _: '0 }: parts has the value of each field
+	vBuilt   // a value that is resolved already, in built
 	vBare    // a bare integer, 4: always E023 (bare), reported where its width is known
 )
 
@@ -223,6 +240,9 @@ type rValue struct {
 	op     ast.SigOp
 	opAt   source.Span // vOp, vNot, vSelect: the operator or keyword, for messages
 	sel    *rSelect
+	strct  *Struct // vStruct
+	rest   bool    // in a vStruct: '_' gives it
+	built  operand // vBuilt
 }
 
 // rRef is a signal reference with its index evaluated. index, slice, hi and
@@ -230,7 +250,8 @@ type rValue struct {
 // an array; pick is a run-time index there instead, and elem the first of
 // two brackets (see array.go).
 type rRef struct {
-	name   string
+	name   string      // the signal, or the field: "ctl.regDst"
+	fields []fieldPath // a field: each name of the path, the signal first
 	index  bool
 	slice  bool
 	hi, lo uint64
@@ -278,7 +299,8 @@ func elaborate(d *Design, t *chipType) {
 			if s == nil {
 				continue
 			}
-			t.ports = append(t.ports, s)
+			t.pins = append(t.pins, s)
+			t.ports = append(t.ports, s.leaves()...)
 			switch {
 			case !port.Clock:
 			case c.clock != nil:
@@ -356,14 +378,18 @@ func (c *ctx) nearCT(d *diag.Diagnostic, name string, sc *scope) {
 func (c *ctx) declare(dcl *ast.Decl, kind sigKind, sc *scope) *signal {
 	name, width := dcl.Name, dcl.Width
 	w, bad := 1, false
-	var enum *Enum
+	var typ sigType
 	switch {
 	case dcl.Type != nil:
-		if enum = c.enumType(dcl.Type, name); enum == nil || enum.bad {
-			enum, bad = nil, true
-			break
+		t, ok := c.typeNamed(dcl.Type, name)
+		switch {
+		case !ok:
+			bad = true
+		case t.enum != nil:
+			typ, w = t, t.enum.Width
+		default:
+			typ, w = t, t.strct.Width
 		}
-		w = enum.Width
 	case width != nil:
 		v, ok := c.eval(width, sc)
 		switch {
@@ -378,7 +404,8 @@ func (c *ctx) declare(dcl *ast.Decl, kind sigKind, sc *scope) *signal {
 	}
 	s := c.addSignal(name.Name, w, kind, name.At)
 	if s != nil {
-		s.bad, s.enum = bad, enum
+		s.bad = bad
+		c.setType(s, typ)
 	}
 	return s
 }
@@ -498,10 +525,10 @@ func (c *ctx) stmts(list []ast.Stmt, sc *scope, inLoop bool) {
 }
 
 func (c *ctx) ref(r *ast.Ref, sc *scope) rRef {
-	rr := rRef{name: r.Name.Name, text: r.At.Text(), span: r.At}
-	if kind, ok := sc.kind(rr.name); ok {
-		c.errorf("E023", r.At, "'%s' is a %s, not a signal", rr.name, kind).
-			WithHelp("use '$%s' to make a signal from its value", rr.name)
+	rr := rRef{name: r.Path(), fields: fieldPaths(r), text: r.At.Text(), span: r.At}
+	if kind, ok := sc.kind(r.Name.Name); ok {
+		c.errorf("E023", r.At, "'%s' is a %s, not a signal", r.Name.Name, kind).
+			WithHelp("use '$%s' to make a signal from its value", r.Name.Name)
 		rr.bad = true
 		return rr
 	}
@@ -652,6 +679,9 @@ func (c *ctx) value(v ast.Value, sc *scope) rValue {
 				rv.width = int(w)
 			}
 		}
+	case *ast.StructLit:
+		rv.text = exprText(v)
+		c.structValue(v, sc, &rv)
 	case *ast.Discard:
 		rv.kind = vDiscard
 	case *ast.Concat:
@@ -792,8 +822,8 @@ func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
 				c.failed = true // its errors are reported in its own chip
 			}
 			pi.child = child
-			for _, p := range child.ports {
-				pi.pins = append(pi.pins, pinInfo{p.name, p.kind == sigOut, p.width, p.clock})
+			for _, p := range child.pins {
+				pi.pins = append(pi.pins, pinInfo{p.name, p.kind == sigOut, p.width, p.clock, sigType{p.enum, p.strct}})
 			}
 		}
 	} else if spec, ok := c.d.builtins[name]; ok {
@@ -809,7 +839,7 @@ func (c *ctx) instance(s *ast.InstanceStmt, sc *scope, inLoop bool) {
 		} else {
 			pi.spec, pi.params = spec, params
 			for i, p := range spec.Pins {
-				pi.pins = append(pi.pins, pinInfo{p.Name, p.Dir == builtin.DirOut, widths[i], p.Clock})
+				pi.pins = append(pi.pins, pinInfo{p.Name, p.Dir == builtin.DirOut, widths[i], p.Clock, sigType{}})
 			}
 		}
 	} else {
@@ -845,17 +875,21 @@ func (d *Design) allowList() string {
 // --- pass 2: implicit declarations ---
 
 // implicit declares the names that are driven without being declared, with
-// the width of what drives them: an output pin, or the source of an
-// assignment.
+// the width, and the enum or the struct, of what drives them: an output pin,
+// or the source of an assignment.
 func (c *ctx) implicit() {
-	declare := func(r rRef, width int, kind sigKind) bool {
-		if r.bad || r.index || r.indexed() || c.t.byName[r.name] != nil {
+	declare := func(r rRef, width int, typ sigType, kind sigKind) bool {
+		if r.bad || r.index || r.indexed() || r.fields != nil || c.t.byName[r.name] != nil {
 			return false
 		}
 		if _, ct := c.ctNames[r.name]; ct {
 			return false
 		}
-		return c.addSignal(r.name, width, kind, r.span) != nil
+		s := c.addSignal(r.name, width, kind, r.span)
+		if s != nil {
+			c.setType(s, typ)
+		}
+		return s != nil
 	}
 	for _, pi := range c.insts {
 		for _, cn := range pi.conns {
@@ -867,7 +901,7 @@ func (c *ctx) implicit() {
 				continue
 			}
 			if pin, ok := pi.pin(cn.pin.Name); ok && pin.out {
-				declare(cn.val.ref, pin.width, sigImplicit)
+				declare(cn.val.ref, pin.width, pin.typ, sigImplicit)
 			}
 		}
 	}
@@ -892,9 +926,16 @@ func (c *ctx) implicit() {
 			if pa.declare {
 				kind = sigWire
 			}
-			if w := c.widthOf(pa.src); w > 0 && declare(pa.target, w, kind) {
+			if w := c.widthOf(pa.src); w > 0 && declare(pa.target, w, c.typeOf(pa.src), kind) {
 				progress = true
 			}
+		}
+	}
+	// A signal that takes its width from a misspelled field: the field is the
+	// mistake.
+	for _, pa := range c.assigns {
+		if c.t.byName[pa.target.name] == nil && c.unknownField(pa.src) {
+			c.poisoned[pa.target.name] = true
 		}
 	}
 }
@@ -921,6 +962,13 @@ func (c *ctx) build() {
 				for _, e := range s.elems {
 					e.used = true
 					c.t.probes = append(c.t.probes, probe{text: e.name, op: operand{sig: e, width: e.width}})
+				}
+				continue
+			}
+			if s := c.t.byName[r.name]; s != nil && s.strct != nil && !r.index && !r.indexed() {
+				s.use()
+				for _, l := range s.leaves() {
+					c.t.probes = append(c.t.probes, probe{text: l.name, op: operand{sig: l, width: l.width}})
 				}
 				continue
 			}
@@ -953,7 +1001,7 @@ func (c *ctx) skipTarget(v rValue) {
 		return
 	}
 	if s := c.t.byName[v.ref.name]; s != nil {
-		s.bad = true
+		quiet(s)
 	} else {
 		c.poisoned[v.ref.name] = true
 	}
@@ -965,7 +1013,7 @@ func (c *ctx) markUsed(v rValue) {
 	}
 	if v.kind == vRef {
 		if s := c.t.byName[v.ref.name]; s != nil {
-			s.used = true
+			s.use()
 		}
 	}
 }
@@ -982,16 +1030,16 @@ func (c *ctx) buildInst(pi *pendInst) {
 		return
 	}
 	var nIn, nOut int
-	slot := map[string]int{}
+	slot := map[string]int{} // the first operand of each pin: a struct has one for each field
 	for _, p := range pi.pins {
 		switch {
 		case p.clock: // not an input of Eval, nor a port copied in
 		case p.out:
 			slot[p.name] = nOut
-			nOut++
+			nOut += len(p.parts())
 		default:
 			slot[p.name] = nIn
-			nIn++
+			nIn += len(p.parts())
 		}
 	}
 	in, out := make([]operand, nIn), make([]operand, nOut)
@@ -1033,9 +1081,10 @@ func (c *ctx) buildInst(pi *pendInst) {
 			if cn.val.kind == vDiscard || cn.val.kind == vBad {
 				continue
 			}
-			if op, ok := c.target(cn.val.ref, pin.width, where, "'"+pi.label+"."+pin.name+"'", cn.at); ok {
-				out[slot[pin.name]] = op
-			}
+			copy(out[slot[pin.name]:], c.outputPin(pi, pin, cn, where))
+		} else if pin.typ.strct != nil {
+			ops, _ := c.structInput(cn.val, pin.typ.strct, where)
+			copy(in[slot[pin.name]:], ops)
 		} else {
 			op, _ := c.input(cn.val, pin.width, where)
 			in[slot[pin.name]] = op
@@ -1073,6 +1122,37 @@ func (c *ctx) buildInst(pi *pendInst) {
 	}
 	c.t.insts = append(c.t.insts, &inst{label: pi.label, at: at, spec: pi.spec, params: pi.params,
 		child: pi.child, inputs: in, outputs: out, clock: clock})
+}
+
+// outputPin connects an output pin to what it drives, and returns the
+// operands that take its value, one for each field of a struct.
+func (c *ctx) outputPin(pi *pendInst, pin pinInfo, cn rConn, where string) []operand {
+	r, desc := cn.val.ref, "'"+pi.label+"."+pin.name+"'"
+	if st := pin.typ.strct; st != nil {
+		ops, _ := c.structTarget(r, st, st.Width, where, desc, cn.at)
+		return ops
+	}
+	if s := c.t.byName[r.name]; s == nil || s.strct == nil || r.index || r.indexed() {
+		if op, ok := c.target(r, pin.width, where, desc, cn.at); ok {
+			return []operand{op}
+		}
+		return nil
+	}
+	// A bus that drives a struct of its width: a hidden bus, split.
+	ops, ok := c.structTarget(r, nil, pin.width, where, desc, cn.at)
+	if !ok {
+		return nil
+	}
+	bus := c.hiddenSignal(pi.label+"."+pin.name, pin.width, cn.at)
+	c.copyFields(bus.cut(c.t.byName[r.name].strct.widths()), ops, cn.at, r.text)
+	return []operand{bus}
+}
+
+// copyFields copies the values of the fields of a struct, one by one.
+func (c *ctx) copyFields(src, dst []operand, at source.Span, name string) {
+	for i := range dst {
+		c.t.copies = append(c.t.copies, &copyOp{src: src[i], dst: dst[i], span: at, name: name})
+	}
 }
 
 // clockInput checks what drives a clock pin: only the chip's own clock can
@@ -1219,6 +1299,13 @@ func (c *ctx) read(r rRef) (operand, bool) {
 		return operand{}, false
 	}
 	s := c.t.byName[r.name]
+	if s == nil && r.fields != nil {
+		c.noField(r)
+		for _, p := range r.picks() {
+			c.markUsed(p)
+		}
+		return operand{}, false
+	}
 	if s == nil {
 		if c.poisoned[r.name] {
 			c.failed = true
@@ -1236,6 +1323,13 @@ func (c *ctx) read(r rRef) (operand, bool) {
 			WithHelp("the clock feeds only clock pins, as in 'clk <- %s'; to slow a circuit down, use an enable", r.name)
 		return operand{width: 1}, false
 	}
+	if s.strct != nil {
+		if r.index || r.indexed() {
+			c.noBits(s, r)
+			return operand{}, false
+		}
+		return c.bus(s, r.span)
+	}
 	if s.count > 0 || r.indexed() {
 		return c.readIndexed(s, r)
 	}
@@ -1243,12 +1337,12 @@ func (c *ctx) read(r rRef) (operand, bool) {
 	return operand{sig: s, lo: lo, width: width}, ok
 }
 
-// signalNames returns the names a chip declares, arrays included and their
-// elements not, for "did you mean".
+// signalNames returns the names a chip declares, arrays and structs included
+// and their elements and fields not, for "did you mean".
 func (c *ctx) signalNames() []string {
 	var names []string
 	for _, s := range c.t.signals {
-		if s.elemOf == nil && s.kind != sigHidden {
+		if s.elemOf == nil && s.fieldOf == nil && s.kind != sigHidden {
 			names = append(names, s.name)
 		}
 	}
@@ -1420,6 +1514,10 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 		return operand{}, false
 	}
 	s := c.t.byName[r.name]
+	if s == nil && r.fields != nil {
+		c.badField(r)
+		return operand{}, false
+	}
 	if s == nil {
 		if c.poisoned[r.name] {
 			c.failed = true
@@ -1446,6 +1544,11 @@ func (c *ctx) target(r rRef, w int, where, desc string, at source.Span) (operand
 		if r.index || r.indexed() {
 			c.poisoned[r.name] = true // its reads say nothing more
 		}
+		return operand{}, false
+	}
+	if s.strct != nil { // whole, it is a structTarget
+		c.noBits(s, r)
+		quiet(s)
 		return operand{}, false
 	}
 	if s.count > 0 || r.indexed() {
@@ -1492,7 +1595,12 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 		c.markUsed(pa.src)
 		return
 	}
-	if c.t.byName[pa.target.name] == nil && !pa.target.index && !pa.target.indexed() && !pa.target.bad && !c.poisoned[pa.target.name] {
+	if c.t.byName[pa.target.name] == nil && c.unknownField(pa.src) {
+		c.unknownRefs(pa.src) // reports the field
+		c.markUsed(pa.src)
+		return
+	}
+	if c.t.byName[pa.target.name] == nil && pa.target.fields == nil && !pa.target.index && !pa.target.indexed() && !pa.target.bad && !c.poisoned[pa.target.name] {
 		switch pa.src.kind {
 		case vOp, vNot, vSelect:
 			c.expr(pa.src, 0) // reports what hides the width
@@ -1513,12 +1621,24 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 			return
 		}
 	}
+	where := fmt.Sprintf("the assignment to '%s'", pa.target.text)
+	if s := c.t.byName[pa.target.name]; s != nil && s.strct != nil && !pa.target.bad && !pa.target.index && !pa.target.indexed() {
+		dst, ok := c.structTarget(pa.target, nil, -1, where, "'"+text+"'", pa.target.span)
+		if !ok {
+			c.markUsed(pa.src)
+			return
+		}
+		if src, ok := c.structInput(pa.src, s.strct, where); ok {
+			c.copyFields(src, dst, pa.target.span, pa.target.text)
+		}
+		return
+	}
 	dst, ok := c.target(pa.target, -1, "", "'"+text+"'", pa.target.span)
 	if !ok {
 		c.markUsed(pa.src)
 		return
 	}
-	src, ok := c.input(pa.src, dst.width, fmt.Sprintf("the assignment to '%s'", pa.target.text))
+	src, ok := c.input(pa.src, dst.width, where)
 	if !ok {
 		return
 	}
@@ -1529,12 +1649,14 @@ func (c *ctx) buildAssign(pa *pendAssign) {
 
 func (c *ctx) checkDrivers() {
 	quiet := c.checkArrays()
+	c.checkStructs(quiet)
+	twice := map[[2]source.Span]bool{} // the statements that drive one struct twice
 	for _, s := range c.t.signals {
-		if s.count > 0 || quiet[s] {
-			continue // checked as an array
+		if s.count > 0 || s.strct != nil || quiet[s] {
+			continue // checked as an array, or as a struct
 		}
 		if s.kind == sigReg {
-			if !s.used && !s.bad && s.written != nil {
+			if s.fieldOf == nil && !s.used && !s.bad && s.written != nil {
 				c.d.warnf("W001", s.decl, "register '%s' is never read", s.name).
 					WithHelp("remove it if the chip does not need it, with its statement in the clock block")
 			}
@@ -1565,6 +1687,12 @@ func (c *ctx) checkDrivers() {
 				}
 				reported[[2]int{prev, di}] = true
 				p := s.drivers[prev]
+				if both := [2]source.Span{p.span, dr.span}; s.fieldOf != nil {
+					if twice[both] {
+						continue // said for another field
+					}
+					twice[both] = true
+				}
 				lo, hi := max(p.lo, dr.lo), min(p.lo+p.width, dr.lo+dr.width)-1
 				c.errorf("E030", dr.span, "%s of '%s' %s two drivers: %s and %s",
 					bitRange(lo, hi), s.name, verb(lo, hi, "has", "have"), p.desc, dr.desc).
@@ -1584,9 +1712,8 @@ func (c *ctx) checkDrivers() {
 			b = lo
 		}
 		switch {
-		case len(s.drivers) == 0 && !s.used && s.kind == sigWire:
-			c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name).
-				WithHelp("remove it if the chip does not need it")
+		case len(s.drivers) == 0 && !s.used && s.kind == sigWire && s.fieldOf == nil:
+			c.unusedWire(s)
 		case len(undriven) == 1 && len(s.drivers) == 0:
 			c.errorf("E031", s.decl, "'%s' is never driven", s.name).
 				WithHelp("connect an instance output to it, as in 'y -> %s', or assign it: '%s <- ...;'", s.name, s.name)
@@ -1596,17 +1723,21 @@ func (c *ctx) checkDrivers() {
 		case len(undriven) > 0:
 			c.errorf("E031", s.decl, "bits %s of '%s' are never driven", joinAnd(undriven), s.name).
 				WithHelp("drive them too, as in '%s[%s] <- ...;'", s.name, undriven[0])
-		case !s.used && s.kind != sigOut && s.elemOf == nil:
-			switch s.kind {
-			case sigImplicit:
-				c.d.warnf("W001", s.decl, "'%s' is never used", s.name).
-					WithHelp("discard an output you do not need with 'pin -> _'")
-			default:
-				c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name).
-					WithHelp("remove it if the chip does not need it")
-			}
+		case !s.used && s.kind != sigOut && s.elemOf == nil && s.fieldOf == nil:
+			c.unusedWire(s)
 		}
 	}
+}
+
+// unusedWire warns about a signal inside the chip that nothing reads (W001).
+func (c *ctx) unusedWire(s *signal) {
+	if s.kind == sigImplicit {
+		c.d.warnf("W001", s.decl, "'%s' is never used", s.name).
+			WithHelp("discard an output you do not need with 'pin -> _'")
+		return
+	}
+	c.d.warnf("W001", s.decl, "wire '%s' is never used", s.name).
+		WithHelp("remove it if the chip does not need it")
 }
 
 // checkArrays checks what concerns a whole array: a register array that

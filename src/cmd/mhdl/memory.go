@@ -87,6 +87,24 @@ func load(sm *sim.Sim, ld memLoad, opt memfile.Options) error {
 	return nil
 }
 
+// dumpFields puts, in place of the dump of a register declared with a struct,
+// one of each of its fields.
+func dumpFields(sm *sim.Sim, dumps []memDump) []memDump {
+	var out []memDump
+	for _, d := range dumps {
+		fields := sm.Struct(d.path)
+		if fields == nil || d.ranged || d.file != "" {
+			out = append(out, d)
+			continue
+		}
+		for _, f := range fields {
+			d.path = f
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // prepare finds the memory and the cells of a dump, before the run, so that
 // a mistake in a --dump flag does not cost a whole run.
 func (d *memDump) prepare(sm *sim.Sim) error {

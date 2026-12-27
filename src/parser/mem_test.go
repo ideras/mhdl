@@ -79,7 +79,6 @@ func TestMemStatementErrors(t *testing.T) {
 		{`chip A { out y; impl { y <- ¦"a"; } }`, "a string names a memory cell, in 'names' or 'init'", ""},
 		{`chip A { out y; impl { Foo<¦"x"> u(); } }`, "a string names a memory cell, in 'names' or 'init'", ""},
 		{`chip A { out y; impl { init rf { 1 } y <- ¦"a"; } }`, "a string names a memory cell, in 'names' or 'init'", ""},
-		{"chip A { out y; impl { y <- top¦.y; } }", "unexpected '.'", "the target of 'init' and 'names'"},
 		{"chip A { impl { init rf¦ } }", "expected '{' after 'init rf'", "init table { 0x3F, 0x06 }"},
 		{"chip A { impl { names cpu.rf¦; } }", "expected '{' after 'names cpu.rf'", `names rf { "zero", "r1" }`},
 		{"chip A { impl { init rf { ¦} } }", "'init rf' is empty", "every cell starts at 0"},

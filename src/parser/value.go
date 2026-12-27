@@ -113,6 +113,9 @@ func (p *parser) primaryValue() ast.Value {
 	t := p.tok
 	switch t.Kind {
 	case lexer.Ident:
+		if p.structLitAhead() {
+			return p.structLit()
+		}
 		return p.ref("a signal name")
 	case lexer.Sized:
 		p.next()
@@ -168,6 +171,53 @@ func (p *parser) primaryValue() ast.Value {
 	}
 	p.fail(p.errHere("expected a signal or a literal, found %s", t.Describe()))
 	return nil
+}
+
+// structLitAhead reports whether the next tokens start the value of a
+// struct: a name, '{', and "FIELD:" or "_:".
+func (p *parser) structLitAhead() bool {
+	if p.tok.Kind != lexer.Ident || p.peek(1).Kind != lexer.LBrace {
+		return false
+	}
+	switch first := p.peek(2).Kind; first {
+	case lexer.RBrace:
+		return true
+	case lexer.Ident, lexer.Discard:
+		return p.peek(3).Kind == lexer.Colon
+	}
+	return false
+}
+
+// structLit parses "TYPE { FIELD: VALUE, ..., _: VALUE }".
+func (p *parser) structLit() ast.Value {
+	s := &ast.StructLit{Type: p.ident("")}
+	p.next()
+	for p.tok.Kind != lexer.RBrace {
+		f := &ast.FieldValue{At: p.tok.Span}
+		if p.tok.Kind == lexer.Discard {
+			p.next()
+		} else {
+			f.Name = p.ident(fmt.Sprintf("a field of '%s' or '_'", s.Type.Name))
+		}
+		text := f.At.Text()
+		if p.tok.Kind != lexer.Colon {
+			p.fail(p.errAt(p.afterPrev(), "expected ':' and the value of '%s'", text).
+				WithHelp("each field is written with its value, as in '%s: '0'", text))
+		}
+		p.next()
+		f.Value = p.value()
+		s.Fields = append(s.Fields, f)
+		if p.tok.Kind == lexer.Comma {
+			p.next()
+			continue
+		}
+		if p.tok.Kind != lexer.RBrace {
+			p.fail(p.errAt(p.afterPrev(), "expected ',' or '}' after the field '%s'", text))
+		}
+	}
+	end := p.expect(lexer.RBrace, fmt.Sprintf("to close '%s {'", s.Type.Name))
+	s.At = s.Type.At.To(end.Span)
+	return s
 }
 
 // selectValue parses "select SELECTOR { LABELS: VALUE, ... }".

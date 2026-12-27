@@ -6,8 +6,8 @@ import (
 )
 
 // Fprint writes f in canonical form: one statement per line, four spaces of
-// indentation per level, and a blank line between declarations, the enums
-// first. Comments and blank lines are not kept. Parsing the output gives back the same tree.
+// indentation per level, and a blank line between declarations: the enums,
+// the structs, then the chips. Comments and blank lines are not kept. Parsing the output gives back the same tree.
 func Fprint(w io.Writer, f *File) error {
 	var p printer
 	for i, e := range f.Enums {
@@ -16,8 +16,14 @@ func Fprint(w io.Writer, f *File) error {
 		}
 		p.enum(e)
 	}
-	for i, c := range f.Chips {
+	for i, s := range f.Structs {
 		if i > 0 || len(f.Enums) > 0 {
+			p.b.WriteByte('\n')
+		}
+		p.strct(s)
+	}
+	for i, c := range f.Chips {
+		if i > 0 || len(f.Enums)+len(f.Structs) > 0 {
 			p.b.WriteByte('\n')
 		}
 		p.chip(c)
@@ -61,6 +67,26 @@ func (p *printer) enum(e *Enum) {
 			comma = ""
 		}
 		p.line(m.Name.Name, " = ", value(m.Value), comma)
+	}
+	p.indent--
+	p.line("}")
+}
+
+func (p *printer) strct(s *Struct) {
+	p.line("struct ", s.Name.Name, " {")
+	p.indent++
+	for i, f := range s.Fields {
+		text := f.Name.Name
+		if f.Type != nil {
+			text = f.Type.Name + " " + text
+		}
+		if f.Width != nil {
+			text += "[" + expr(f.Width, ctx{compact: true}) + "]"
+		}
+		if i < len(s.Fields)-1 {
+			text += ","
+		}
+		p.line(text)
 	}
 	p.indent--
 	p.line("}")
@@ -269,7 +295,7 @@ func conns(cs []*Conn) string {
 }
 
 func ref(r *Ref) string {
-	s := r.Name.Name
+	s := r.Path()
 	if r.Elem != nil {
 		if r.Elem.Value != nil {
 			s += "[" + value(r.Elem.Value) + "]"
@@ -316,6 +342,16 @@ func value(v Value) string {
 			return "$" + v.Name.Name + "." + v.Member.Name
 		}
 		return "$" + v.Name.Name
+	case *StructLit:
+		var fs []string
+		for _, f := range v.Fields {
+			name := "_"
+			if f.Name != nil {
+				name = f.Name.Name
+			}
+			fs = append(fs, name+": "+value(f.Value))
+		}
+		return v.Type.Name + " { " + strings.Join(fs, ", ") + " }"
 	case *IntValue:
 		return v.Text
 	case *Discard:

@@ -1,0 +1,4 @@
+// expect: E026  a literal gives every field, or the rest with '_'
+//   mhdl check examples/checks/e026_missing_field.hdl
+struct Control { regDst, aluSrc, aluOp[2] }
+chip Literal { in a; out Control ctl; impl { ctl <- Control { regDst: a }; } }

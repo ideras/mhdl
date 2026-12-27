@@ -62,7 +62,7 @@ func (d *Design) addEnum(a *ast.Enum) {
 	d.enums[e.Name] = e
 	if spec := d.builtins[e.Name]; spec != nil {
 		d.errorf("E034", a.Name.At, "enum '%s' has the name of a built-in chip", e.Name).
-			WithHelp("chips and enums share one set of names: rename the enum")
+			WithHelp("chips, enums and structs share one set of names: rename the enum")
 		e.bad = true
 	}
 	w, err := ast.Eval(a.Width, func(string) (uint64, bool) { return 0, false })
@@ -135,20 +135,19 @@ func (d *Design) enumNames() []string {
 	return names
 }
 
-// enumType returns the enum that the type of a declaration names, or nil
-// after reporting that there is none.
-func (c *ctx) enumType(typ, name *ast.Ident) *Enum {
+// typeNamed returns the enum or the struct that the type of a declaration
+// names. ok is false when there is none, or it had an error.
+func (c *ctx) typeNamed(typ, name *ast.Ident) (t sigType, ok bool) {
 	if e := c.d.enums[typ.Name]; e != nil {
 		c.failed = c.failed || e.bad
-		return e
+		return sigType{enum: e}, !e.bad
 	}
-	d := c.errorf("E032", typ.At, "no enum named '%s'", typ.Name)
-	if near := Suggest(typ.Name, c.d.enumNames()); near != "" {
-		d.WithHelp("did you mean '%s'?", near)
-	} else {
-		d.WithHelp("two names in a row are a type and a signal, as in 'wire Light next;'; to declare two signals, separate them with a comma: '%s, %s'", typ.Name, name.Name)
+	if st := c.d.structs[typ.Name]; st != nil {
+		c.failed = c.failed || st.bad
+		return sigType{strct: st}, !st.bad
 	}
-	return nil
+	c.d.noType(c.errorf, typ, fmt.Sprintf("two names in a row are a type and a signal, as in 'wire Light next;'; to declare two signals, separate them with a comma: '%s, %s'", typ.Name, name.Name))
+	return sigType{}, false
 }
 
 // member evaluates $Light.Red, a constant with the width of its enum.
@@ -175,13 +174,10 @@ func (c *ctx) member(v *ast.CompValue, rv *rValue) {
 
 // enumOf returns the enum of a signal used whole, or nil.
 func (c *ctx) enumOf(v rValue) *Enum {
-	if v.kind != vRef || v.ref.index || v.ref.indexed() {
-		return nil
+	if v.kind == vBuilt {
+		return v.enum
 	}
-	if s := c.t.byName[v.ref.name]; s != nil {
-		return s.enum
-	}
-	return nil
+	return c.typeOf(v).enum
 }
 
 // valueText writes a value of e as a design does, $Light.Red, or as a

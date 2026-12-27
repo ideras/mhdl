@@ -406,7 +406,7 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 		case r == 0:
 			r, first = aw, arm.value
 		case aw != r:
-			c.errorf("E020", arm.value.span, "the arms of '%s' have %d and %d bits ('%s' and '%s')", v.text, r, aw, first.text, arm.value.text).
+			c.errorf("E020", arm.value.span, "the arms of '%s' have %d and %d bits ('%s' and '%s')", v.text, r, aw, first.short(), arm.value.short()).
 				WithHelp("give every arm the width of the result")
 			return operand{}, false
 		}
@@ -440,6 +440,9 @@ func (c *ctx) selectExpr(v rValue, w int) (operand, bool) {
 	// when it is a constant: "6'h23: 9'b0_1_1_1_1_0_0_00".
 	pin := func(labels string, a int) string {
 		if ins[1+a].sig == nil {
+			if v.sel.arms[a].value.kind == vStruct {
+				return labels + ": " + v.sel.arms[a].value.strct.constText(ins[1+a].value)
+			}
 			return labels + ": " + v.sel.arms[a].value.text
 		}
 		return labels

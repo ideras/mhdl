@@ -228,13 +228,13 @@ func TestSyntaxErrors(t *testing.T) {
 		{"chip A { impl { Nand(a <- ¦_); } }", "'_' only discards an output pin, as in y -> _", ""},
 		{"chip A { impl { const X = ¦-1; } }", "compile-time values are unsigned, so there is no unary '-'", ""},
 		{"chip A { impl { Nand(a <- x¦ b <- y); } }", "expected ',' or ')' in the connection list", ""},
-		{"chip A { impl { } } ¦}", "expected 'chip' or 'enum', found '}'", "no matching '{'"},
+		{"chip A { impl { } } ¦}", "expected 'chip', 'enum' or 'struct', found '}'", "no matching '{'"},
 		{"chip A { impl { y -> ¦8'd0; } }", "expected a signal name after '->', found '8'd0'", ""},
 		{"chip A { impl { Nand(y -> ¦8'd0); } }", "expected a signal name or '_' after '->', found '8'd0'", "'y -> _'"},
 		{"chip A { impl { 8'd0¦ x; } }", "expected '->' after '8'd0'", "8'd0 -> x;"},
 		{"chip A { impl { ¦+ } }", "expected a statement, found '+'", ""},
 		{"chip A { in a[N]¦ impl { } }", "expected ';' after the port list", ""},
-		{"chip A { impl { x <- a¦.b; } }", "unexpected '.'", "x[7..4]"},
+		{"chip A { impl { x <- a[0]¦.b; } }", "unexpected '.'", "x[7..4]"},
 	}
 	for _, tt := range tests {
 		at := strings.Index(tt.src, "¦") // -1: only the message is checked

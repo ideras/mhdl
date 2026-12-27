@@ -1,0 +1,4 @@
+// expect: E034  chips, enums and structs share one set of names
+//   mhdl check examples/checks/e034_struct_and_chip.hdl
+struct Control { regDst, aluOp[2] }
+chip Control { in a; out y; impl { y <- a; } }

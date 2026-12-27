@@ -1,0 +1,4 @@
+examples/checks/e051_struct_in_itself.hdl:3:25: error[E051]: struct 'Node' holds itself, in its field 'next'
+    3 | struct Node { value[8], Node next }
+      |                         ^^^^
+  help: a struct is a fixed number of bits, so it cannot hold a value of its own type

@@ -1,0 +1,4 @@
+examples/checks/e027_other_struct.hdl:6:65: error[E027]: 'idex' is an IdEx, but pin 'exmem' of Memory takes an ExMem
+    6 | chip Pipe { in IdEx idex; out y[32]; impl { Memory mem(exmem <- idex, y -> y); } }
+      |                                                                 ^^^^
+  help: two structs are two types, even with the same fields: build the value it takes, as in 'ExMem { aluY: ..., _: '0 }'

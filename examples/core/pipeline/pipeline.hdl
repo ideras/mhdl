@@ -1,0 +1,47 @@
+// A pipeline of two stages, with structs: the first stage adds a and b, and
+// the second limits the sum. Each stage hands over what the next one needs in
+// a register declared with a struct, so its fields have names and move
+// together.
+//
+//   mhdl test --spec examples/core/pipeline/pipeline.json
+//   mhdl run examples/core/pipeline/pipeline.hdl --drive 'valid=0:1, 10:0' --set a=200 --set b=100 --set limit=250 \
+//            --table --watch s1
+//
+// valid travels with the data: a stage whose valid is 0 holds a bubble, which
+// has no work to do.
+
+struct Sum { valid, total[9], limit[8] }
+struct Result { valid, value[8] }
+
+// min(a + b, limit), two cycles after its inputs.
+chip AddLimit {
+    in clock clk;
+    in  valid, a[8], b[8], limit[8];
+    in  stall, flush;
+    out Result result;
+    reg Sum s1;
+    reg Result s2;
+    impl {
+        // ---- stage 1: add ----
+        // A stall holds the stage, and a flush puts a bubble in it.
+        on rising clk {
+            s1 <- select {flush, stall} {
+                2'b00: Sum { valid: valid, total: {1'b0, a} + {1'b0, b}, limit: limit },
+                2'b01: s1,
+                _:     Sum { _: '0 }
+            };
+        }
+
+        // ---- stage 2: limit ----
+        wire over <- s1.total > {1'b0, s1.limit};
+        on rising clk {
+            s2 <- select {flush, stall} {
+                2'b00: Result { valid: s1.valid, value: select over { 1: s1.limit, 0: s1.total[7..0] } },
+                2'b01: s2,
+                _:     Result { _: '0 }
+            };
+        }
+
+        result <- s2;
+    }
+}

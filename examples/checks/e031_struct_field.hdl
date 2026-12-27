@@ -1,0 +1,4 @@
+// expect: E031  a field that nothing drives
+//   mhdl check examples/checks/e031_struct_field.hdl
+struct Control { regDst, aluOp[2] }
+chip Undriven { in a; out Control ctl; impl { ctl.regDst <- a; } }
