@@ -91,8 +91,8 @@ func TestRegNetlist(t *testing.T) {
 		chips = append(chips, n.Spec.Name)
 		if n.Spec.Name == "Reg" {
 			regs[n.Path] = n
-			if n.Hidden || n.Clock.Sig < 0 || nl.Signals[n.Clock.Sig].Path != "top.clk" {
-				t.Errorf("%s: hidden %v, clock %+v", n.Path, n.Hidden, n.Clock)
+			if n.Hidden || clockOf(n).Sig < 0 || nl.Signals[clockOf(n).Sig].Path != "top.clk" {
+				t.Errorf("%s: hidden %v, clock %+v", n.Path, n.Hidden, clockOf(n))
 			}
 		}
 	}
@@ -120,4 +120,14 @@ func TestRegNetlist(t *testing.T) {
 	if _, ok := nl.Lookup("top.hold.we"); !ok {
 		t.Errorf("the pins of a register's Reg have no paths")
 	}
+}
+
+// clockOf returns what the clock pin of a node is connected to.
+func clockOf(n *Node) Operand {
+	for _, p := range n.Pins {
+		if p.Clock {
+			return p.Op
+		}
+	}
+	return Operand{Sig: -1}
 }
