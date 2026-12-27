@@ -70,7 +70,7 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 		s.mem.written = true
 		cell, ok = c.wholeCell(s, r)
 	} else {
-		ok = c.wholeReg(r)
+		ok = c.wholeReg(s, r)
 	}
 	if ok && s.written != nil {
 		if array {
@@ -138,8 +138,8 @@ func (c *ctx) clockedReg(r rRef) *signal {
 }
 
 // wholeReg checks that a target names a whole register, not a part of it.
-func (c *ctx) wholeReg(r rRef) bool {
-	if !r.index {
+func (c *ctx) wholeReg(s *signal, r rRef) bool {
+	if r.names(s, nil) {
 		return true
 	}
 	c.errorf("E037", r.span, "a clock block writes a whole register, not '%s'", r.text).
