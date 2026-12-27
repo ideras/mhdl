@@ -527,97 +527,37 @@ func quiet(s *signal) {
 	}
 }
 
-// --- pass 3: the write of a register array, and its memory ---
+// --- pass 3: the cell a clock block writes, and the memory ---
 
-// buildArrayWrite builds the statement of a clock block that writes a
-// register array: its write port. A hold arm names the cell written.
-func (c *ctx) buildArrayWrite(pa *pendAssign, s *signal) {
-	r := pa.target
-	s.mem.written = true
-	fail := func() {
-		c.markUsed(pa.src)
-		for _, p := range r.picks() {
-			c.markUsed(p)
-		}
-	}
-	var el *rIndex
+// wholeCell returns the index of the cell that a statement of a clock block
+// writes, after checking that its target names one whole cell.
+func (c *ctx) wholeCell(s *signal, r rRef) (*rIndex, bool) {
 	switch {
 	case r.elem != nil:
 		c.errorf("E037", r.span, "a clock block writes a whole cell of '%s', not '%s'", s.name, r.text).
 			WithHelp("write all of the cell in one statement, joining its parts with a concatenation, as in '%s[...] <- {...};'", s.name)
 	case r.pick != nil:
-		el = r.pick
+		return r.pick, true
 	case r.index && !r.slice:
-		el = &rIndex{at: r.hi, key: fmt.Sprint(r.hi), span: r.span}
+		return &rIndex{at: r.hi, key: fmt.Sprint(r.hi), span: r.span}, true
 	default:
 		c.errorf("E037", r.span, "'%s' is a register array: a clock block writes one cell of it", s.name).
 			WithHelp("write the cell at an index: '%s[INDEX] <- ...;'", s.name)
 	}
-	if el == nil {
-		s.written = pa.stmt
-		fail()
-		return
+	return nil, false
+}
+
+// cellAddress builds the address of a cell of s.
+func (c *ctx) cellAddress(s *signal, cell *rIndex) (operand, bool) {
+	if cell.pick != nil {
+		return c.indexOperand(*cell.pick, s.name, s.count, "cells")
 	}
-	if s.written != nil {
-		c.errorf("E037", r.nameSpan(), "'%s' is written twice, but a register array has one write port", s.name).
-			WithHelp("write one cell per cycle, choosing its index and value with select; registers that all change at each edge are separate 'reg' lines")
-		fail()
-		return
+	if cell.at >= uint64(s.count) {
+		c.errorf("E021", cell.span, "'%s' has %s, so %s[%d] is outside it", s.name, diag.Count(s.count, "cell"), s.name, cell.at).
+			WithHelp("its cells are %s[0] to %s[%d]", s.name, s.name, s.count-1)
+		return operand{}, false
 	}
-	s.written = pa.stmt
-	if !pa.blockOK {
-		fail()
-		return
-	}
-	var addr operand
-	if el.pick == nil {
-		if el.at >= uint64(s.count) {
-			c.errorf("E021", el.span, "'%s' has %s, so %s[%d] is outside it", s.name, diag.Count(s.count, "cell"), s.name, el.at).
-				WithHelp("its cells are %s[0] to %s[%d]", s.name, s.name, s.count-1)
-			fail()
-			return
-		}
-		addr = operand{width: indexBits(s.count), value: el.at}
-	} else {
-		var ok bool
-		if addr, ok = c.indexOperand(*el.pick, s.name, s.count, "cells"); !ok {
-			fail()
-			return
-		}
-	}
-	// A hold arm is the cell being written: the same array, the same index.
-	isHold := func(v rValue) bool {
-		if v.kind != vRef || v.ref.name != s.name || v.ref.elem != nil {
-			return false
-		}
-		switch {
-		case v.ref.pick != nil:
-			return v.ref.pick.key == el.key
-		case v.ref.index && !v.ref.slice:
-			return fmt.Sprint(v.ref.hi) == el.key
-		}
-		return false
-	}
-	where := fmt.Sprintf("the register array '%s'", s.name)
-	data, en, hold := c.holds(pa.src, isHold)
-	// As for a register, the enable and the data are both built, even when
-	// one has an error.
-	we, weOK := operand{width: 1, value: 1}, true
-	if hold {
-		we, weOK = c.input(en, 1, where)
-	}
-	d, dataOK := operand{width: s.width}, true
-	if data != nil {
-		d, dataOK = c.input(*data, s.width, where)
-	}
-	if !weOK {
-		fail()
-		return
-	}
-	if !dataOK {
-		return
-	}
-	s.mem.write = &writePort{addr: addr, data: d, en: we}
+	return operand{width: indexBits(s.count), value: cell.at}, true
 }
 
 // finishArrays adds the memory of each register array, with its ports: a

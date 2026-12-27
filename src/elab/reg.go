@@ -48,15 +48,69 @@ func (c *ctx) blockClock(b *ast.ClockBlock) bool {
 	return false
 }
 
-// buildClocked builds a statement of a clock block: the Reg of its register.
+// buildClocked builds a statement of a clock block: the Reg of its register,
+// or the write port of its register array.
 func (c *ctx) buildClocked(pa *pendAssign) {
 	r := pa.target
+	skip := func() { // after an error: no W001 about what the statement reads
+		c.markUsed(pa.src)
+		for _, p := range r.picks() {
+			c.markUsed(p)
+		}
+	}
+	s := c.clockedReg(r)
+	if s == nil {
+		skip()
+		return
+	}
+	array := s.count > 0
+	var cell *rIndex // of an array: the cell written
+	var ok bool
+	if array {
+		s.mem.written = true
+		cell, ok = c.wholeCell(s, r)
+	} else {
+		ok = c.wholeReg(r)
+	}
+	if ok && s.written != nil {
+		if array {
+			c.errorf("E037", r.nameSpan(), "'%s' is written twice, but a register array has one write port", s.name).
+				WithHelp("write one cell per cycle, choosing its index and value with select; registers that all change at each edge are separate 'reg' lines")
+		} else {
+			c.errorf("E037", r.nameSpan(), "'%s' is written twice, here and at line %d", s.name, s.written.At.Position().Line).
+				WithHelp("write each register in one statement, and choose between its values with select")
+		}
+		skip()
+		return
+	}
+	s.written = pa.stmt
+	if !ok || !pa.blockOK {
+		skip()
+		return
+	}
+	if !array {
+		if d, we, ok := c.clockedValue(pa.src, s, nil, "the register"); ok {
+			c.addReg(s, d, we)
+		}
+		return
+	}
+	addr, ok := c.cellAddress(s, cell)
+	if !ok {
+		skip()
+		return
+	}
+	if d, we, ok := c.clockedValue(pa.src, s, cell, "the register array"); ok {
+		s.mem.write = &writePort{addr: addr, data: d, en: we}
+	}
+}
+
+// clockedReg returns the register or the register array that a statement of a
+// clock block writes, or nil after reporting that it names something else.
+func (c *ctx) clockedReg(r rRef) *signal {
 	s := c.t.byName[r.name]
-	fail := func() { c.markUsed(pa.src) }
 	switch {
 	case r.bad:
-		fail()
-		return
+		return nil
 	case s == nil:
 		if c.poisoned[r.name] {
 			c.failed = true
@@ -64,48 +118,41 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 			c.errorf("E032", r.nameSpan(), "unknown name '%s'", r.name).
 				WithHelp("declare the register after the ports: 'reg %s[N];'", r.name)
 		}
-		fail()
-		return
-	case s.kind == sigReg && s.count > 0:
-		c.buildArrayWrite(pa, s)
-		return
-	case s.kind != sigReg:
-		what := map[sigKind]string{sigIn: "an 'in' port", sigOut: "an 'out' port", sigWire: "a wire", sigImplicit: "a signal"}[s.kind]
-		if s.clock {
-			what = "the clock"
-		}
-		s.bad = true // its drivers are not checked: no E031 besides this error
-		d := c.errorf("E037", r.nameSpan(), "'%s' is %s, and a clock block writes only registers", r.name, what)
-		switch s.kind {
-		case sigOut:
-			d.WithHelp("declare a register, 'reg value[%d];', write it in the block, and drive the port from it: '%s <- value;'", s.width, r.name)
-		case sigWire, sigImplicit:
-			d.WithHelp("declare it as a register, 'reg %s[%d];', or drive it outside the block", r.name, s.width)
-		}
-		fail()
-		return
-	case r.index:
-		c.errorf("E037", r.span, "a clock block writes a whole register, not '%s'", r.text).
-			WithHelp("write all of '%s' in one statement, joining its parts with a concatenation, as in '%s <- {...};'", r.name, r.name)
-		s.written = pa.stmt
-		fail()
-		return
-	case s.written != nil:
-		c.errorf("E037", r.nameSpan(), "'%s' is written twice, here and at line %d", r.name, s.written.At.Position().Line).
-			WithHelp("write each register in one statement, and choose between its values with select")
-		fail()
-		return
+		return nil
+	case s.kind == sigReg:
+		return s
 	}
-	s.written = pa.stmt
-	if !pa.blockOK {
-		fail()
-		return
+	what := map[sigKind]string{sigIn: "an 'in' port", sigOut: "an 'out' port", sigWire: "a wire", sigImplicit: "a signal"}[s.kind]
+	if s.clock {
+		what = "the clock"
 	}
-	w := s.width
-	where := fmt.Sprintf("the register '%s'", r.name)
-	data, en, hold := c.holds(pa.src, func(v rValue) bool {
-		return v.kind == vRef && v.ref.name == r.name && !v.ref.index && !v.ref.indexed()
-	})
+	s.bad = true // its drivers are not checked: no E031 besides this error
+	d := c.errorf("E037", r.nameSpan(), "'%s' is %s, and a clock block writes only registers", r.name, what)
+	switch s.kind {
+	case sigOut:
+		d.WithHelp("declare a register, 'reg value[%d];', write it in the block, and drive the port from it: '%s <- value;'", s.width, r.name)
+	case sigWire, sigImplicit:
+		d.WithHelp("declare it as a register, 'reg %s[%d];', or drive it outside the block", r.name, s.width)
+	}
+	return nil
+}
+
+// wholeReg checks that a target names a whole register, not a part of it.
+func (c *ctx) wholeReg(r rRef) bool {
+	if !r.index {
+		return true
+	}
+	c.errorf("E037", r.span, "a clock block writes a whole register, not '%s'", r.text).
+		WithHelp("write all of '%s' in one statement, joining its parts with a concatenation, as in '%s <- {...};'", r.name, r.name)
+	return false
+}
+
+// clockedValue builds what a statement of a clock block writes to s, or to
+// one cell of it: the data, and the enable, which is 0 when a hold arm is
+// taken.
+func (c *ctx) clockedValue(v rValue, s *signal, cell *rIndex, what string) (d, we operand, ok bool) {
+	where := fmt.Sprintf("%s '%s'", what, s.name)
+	data, en, hold := c.holds(v, func(v rValue) bool { return v.kind == vRef && v.ref.names(s, cell) })
 	// The enable and the data are both built, even when one has an error, so
 	// that each construct is checked (E060 for both a select and the '+' in
 	// one of its arms).
@@ -113,18 +160,28 @@ func (c *ctx) buildClocked(pa *pendAssign) {
 	if hold {
 		we, weOK = c.input(en, 1, where)
 	}
-	d, dataOK := operand{width: w}, true
+	d, dataOK := operand{width: s.width}, true
 	if data != nil {
-		d, dataOK = c.input(*data, w, where)
+		d, dataOK = c.input(*data, s.width, where)
 	}
 	if !weOK {
-		fail()
-		return
+		c.markUsed(v)
 	}
-	if !dataOK {
-		return
+	return d, we, weOK && dataOK
+}
+
+// names reports whether a reference is all of the register s, or, when cell
+// is not nil, that cell of the register array s, with the same index.
+func (r rRef) names(s *signal, cell *rIndex) bool {
+	switch {
+	case r.name != s.name || r.elem != nil:
+		return false
+	case cell == nil:
+		return !r.index && r.pick == nil
+	case r.pick != nil:
+		return r.pick.key == cell.key
 	}
-	c.addReg(s, d, we)
+	return r.index && !r.slice && fmt.Sprint(r.hi) == cell.key
 }
 
 // addReg adds the Reg of register s, named after it.
