@@ -1,0 +1,4 @@
+// expect: E032  no enum named 'Ligth'
+//   mhdl check examples/checks/e032_enum_type.hdl
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+chip Id { in Ligth a; out Light y; impl { y <- a; } }

@@ -13,14 +13,18 @@ import (
 	"time"
 
 	"github.com/ideras/mhdl/builtin"
+	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/sim"
 )
 
 // view sets how a value prints in a table: hex (the default), dec, signed,
-// or the text a --view program gives. JSON and traces always carry the bits.
+// or the text a --view program gives. A signal declared with an enum prints
+// its names, unless it has a view: ":hex" is one only for such a signal. JSON
+// and traces always carry the bits.
 type view struct {
-	name   string  // "" for hex
-	filter *filter // the program of a --view, while it runs
+	name   string     // "" for hex, or for the names of enum
+	filter *filter    // the program of a --view, while it runs
+	enum   *elab.Enum // the names to print, or nil
 }
 
 const builtinViews = ":hex, :dec and :signed"
@@ -35,17 +39,14 @@ func splitView(s string) (path, name string) {
 	if i < 0 {
 		return s, ""
 	}
-	if name = s[i+1:]; name == "hex" {
-		name = ""
-	}
-	return s[:i], name
+	return s[:i], s[i+1:]
 }
 
 // checkView reports whether a view name is known: a view of mhdl, or one
 // given with --view.
 func (o *options) checkView(cmd, name string) error {
 	switch {
-	case name == "" || name == "dec" || name == "signed" || o.views[name] != nil:
+	case name == "" || name == "hex" || name == "dec" || name == "signed" || o.views[name] != nil:
 		return nil
 	case cmd == "run":
 		return fmt.Errorf("unknown view ':%s'; the views are %s, and those of a program, such as --view %s='python3 disasm.py'", name, builtinViews, name)
@@ -135,6 +136,10 @@ func (v view) format(x uint64, width int, addr string) string {
 	case v.name == "signed":
 		shift := 64 - width
 		return strconv.FormatInt(int64(x<<shift)>>shift, 10)
+	case v.name == "" && v.enum != nil:
+		if name := v.enum.NameOf(x); name != "" {
+			return name
+		}
 	}
 	return sim.Format(x, width)
 }
@@ -153,7 +158,13 @@ func (v view) widest(width int) int {
 	case v.name == "signed":
 		return len(strconv.FormatInt(math.MinInt64>>(64-width), 10))
 	}
-	return len(sim.Format(0, width))
+	n := len(sim.Format(0, width))
+	if v.name == "" && v.enum != nil {
+		for _, name := range v.enum.Names() {
+			n = max(n, len(name))
+		}
+	}
+	return n
 }
 
 // view returns the view of a name. Without the running program of a

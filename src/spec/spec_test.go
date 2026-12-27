@@ -135,11 +135,11 @@ func TestValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, v := range f.Vectors[0].Set {
-		if v.One.V != 10 {
-			t.Errorf("%s = %d", k, v.One.V)
+		if v.One.V.N != 10 {
+			t.Errorf("%s = %v", k, v.One.V)
 		}
 	}
-	for _, src := range []string{`-1`, `1.5`, `"ten"`, `true`} {
+	for _, src := range []string{`-1`, `1.5`, `"10x"`, `true`} {
 		p := write(t, filepath.Join(dir, "bad.json"), `{ "kind": "chip", "top": "X", "vectors": [ { "set": { "a": `+src+` } } ] }`)
 		if _, err := Load(p, nil, stdlib.Dir{}); err == nil {
 			t.Errorf("%s accepted", src)

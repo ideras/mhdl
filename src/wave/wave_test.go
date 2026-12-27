@@ -3,6 +3,8 @@ package wave
 import (
 	"strings"
 	"testing"
+
+	"github.com/ideras/mhdl/builtin"
 )
 
 func TestParseTime(t *testing.T) {
@@ -72,7 +74,7 @@ func TestCycle(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	w, err := New([]Point{{"0ns", 1}, {"10ns", 0}, {"5", 3}}, 10*NS, 2)
+	w, err := New([]Point{{"0ns", builtin.Number(1)}, {"10ns", builtin.Number(0)}, {"5", builtin.Number(3)}}, 10*NS, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,10 +85,10 @@ func TestNew(t *testing.T) {
 		points []Point
 		want   string
 	}{
-		{[]Point{{"10ns", 1}, {"1", 0}}, "'10ns' and '1' are both cycle 1"},
-		{[]Point{{"20ns", 1}, {"10ns", 0}}, "'10ns' (cycle 1) comes after '20ns' (cycle 2): write the changes in the order they happen"},
-		{[]Point{{"0", 4}}, "at '0': 4 does not fit in 2 bits"},
-		{[]Point{{"15ns", 1}}, "is inside cycle 1"},
+		{[]Point{{"10ns", builtin.Number(1)}, {"1", builtin.Number(0)}}, "'10ns' and '1' are both cycle 1"},
+		{[]Point{{"20ns", builtin.Number(1)}, {"10ns", builtin.Number(0)}}, "'10ns' (cycle 1) comes after '20ns' (cycle 2): write the changes in the order they happen"},
+		{[]Point{{"0", builtin.Number(4)}}, "at '0': 4 does not fit in 2 bits"},
+		{[]Point{{"15ns", builtin.Number(1)}}, "is inside cycle 1"},
 	} {
 		if _, err := New(tt.points, 10*NS, 2); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%v: %v, want %q", tt.points, err, tt.want)
@@ -96,14 +98,14 @@ func TestNew(t *testing.T) {
 
 func TestParseFlag(t *testing.T) {
 	name, points, err := ParseFlag("rst=0ns:1, 10ns:0,2:0x3")
-	if err != nil || name != "rst" || len(points) != 3 || points[2] != (Point{"2", 3}) {
+	if err != nil || name != "rst" || len(points) != 3 || points[2] != (Point{"2", builtin.Number(3)}) {
 		t.Errorf("ParseFlag = %q, %v, %v", name, points, err)
 	}
 	for s, want := range map[string]string{
-		"rst":          "needs NAME=TIME:VALUE",
-		"rst=":         "needs NAME=TIME:VALUE",
-		"rst=10ns":     "'10ns' needs TIME:VALUE",
-		"rst=10ns:two": "at '10ns': 'two' is not a number",
+		"rst":         "needs NAME=TIME:VALUE",
+		"rst=":        "needs NAME=TIME:VALUE",
+		"rst=10ns":    "'10ns' needs TIME:VALUE",
+		"rst=10ns:2x": "at '10ns': '2x' is not a number",
 	} {
 		if _, _, err := ParseFlag(s); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ParseFlag(%q): %v, want %q", s, err, want)

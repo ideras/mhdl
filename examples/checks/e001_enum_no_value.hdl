@@ -1,0 +1,4 @@
+// expect: E001  every value of an enum is written
+//   mhdl check examples/checks/e001_enum_no_value.hdl
+enum Light[2] { Green, Yellow, Red }
+chip Id { in Light a; out Light y; impl { y <- a; } }

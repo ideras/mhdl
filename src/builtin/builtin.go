@@ -253,3 +253,32 @@ func Mask(width int) uint64 {
 
 // Fits reports whether v fits in width bits.
 func Fits(v uint64, width int) bool { return v&^Mask(width) == 0 }
+
+// Literal is a value that a flag or a test spec gives: a number, or the name
+// of a value of an enum, which means something only for a signal declared
+// with that enum.
+type Literal struct {
+	N    uint64
+	Name string // "" for a number
+}
+
+// Number is the literal of a number.
+func Number(n uint64) Literal { return Literal{N: n} }
+
+// ParseLiteral reads a number, as ParseUint does, or a name.
+func ParseLiteral(s string) (Literal, error) {
+	n, err := ParseUint(s)
+	if err == nil {
+		return Number(n), nil
+	}
+	for i, r := range s {
+		letter := r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		if !letter && (i == 0 || r < '0' || r > '9') {
+			return Literal{}, err
+		}
+	}
+	if s == "" {
+		return Literal{}, err
+	}
+	return Literal{Name: s}, nil
+}

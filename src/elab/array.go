@@ -62,7 +62,7 @@ func indexBits(n int) int {
 // declareArray declares a wire array or a register array.
 func (c *ctx) declareArray(d *ast.Decl, kind sigKind, sc *scope) *signal {
 	n, ok := c.eval(d.Count, sc)
-	s := c.declare(d.Name, d.Width, kind, sc)
+	s := c.declare(d, kind, sc)
 	if s == nil {
 		return nil
 	}

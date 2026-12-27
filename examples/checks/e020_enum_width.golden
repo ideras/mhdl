@@ -1,0 +1,4 @@
+examples/checks/e020_enum_width.hdl:4:43: error[E020]: operands of '==' have 3 and 2 bits
+    4 | chip Lamp { in a[3]; out y; impl { y <- a == $Light.Red; } }
+      |                                           ^^
+  help: give them one width: extend '$Light.Red', as in {1'd0, $Light.Red}, or take a slice of 'a'

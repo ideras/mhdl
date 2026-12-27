@@ -43,6 +43,8 @@ type Options struct {
 // Design holds the chips of every source file of one design.
 type Design struct {
 	opts     Options
+	names    map[string]declared // the chips and the enums
+	enums    map[string]*Enum
 	chips    map[string]*ast.Chip
 	order    []*ast.Chip
 	builtins map[string]*builtin.Spec
@@ -52,11 +54,13 @@ type Design struct {
 	diags    diag.Set
 }
 
-// New collects the chips of files. Two chips with one name are E034; a chip
+// New collects the chips and the enums of files. Two with one name are E034; a chip
 // with the name of a built-in replaces it, with warning W003.
 func New(files []*ast.File, opts Options) *Design {
 	d := &Design{
 		opts:     opts,
+		names:    map[string]declared{},
+		enums:    map[string]*Enum{},
 		chips:    map[string]*ast.Chip{},
 		builtins: map[string]*builtin.Spec{},
 		types:    map[string]*chipType{},
@@ -75,27 +79,16 @@ func New(files []*ast.File, opts Options) *Design {
 		}
 	}
 	for _, f := range files {
+		enums := f.Enums
 		for _, c := range f.Chips {
+			// In the order of the file, so that the second of two
+			// declarations with one name gets the error.
+			for len(enums) > 0 && enums[0].At.Start < c.At.Start {
+				d.addEnum(enums[0])
+				enums = enums[1:]
+			}
 			name := c.Name.Name
-			if prev, ok := d.chips[name]; ok {
-				where := fmt.Sprintf("line %d", prev.Name.At.Position().Line)
-				if prev.Name.At.File != c.Name.At.File {
-					where = prev.Name.At.Position().String()
-				}
-				prevStd, std := stdlib.IsStd(prev.Name.At.File.Name), stdlib.IsStd(c.Name.At.File.Name)
-				if prevStd == std {
-					d.errorf("E034", c.Name.At, "chip '%s' is already defined at %s", name, where).
-						WithHelp("rename one of them, or leave one of the files out")
-					continue
-				}
-				// One is a std chip: the error goes to the one the student wrote.
-				own, stdChip := prev, c
-				if prevStd {
-					own, stdChip = c, prev
-				}
-				stdFile := stdChip.Name.At.File.Name
-				d.errorf("E034", own.Name.At, "chip '%s' is also defined in %s", name, stdFile).
-					WithHelp("leave %s out to use your own %s, or rename yours", stdFile, name)
+			if !d.define("chip", c.Name) {
 				continue
 			}
 			d.chips[name] = c
@@ -106,8 +99,56 @@ func New(files []*ast.File, opts Options) *Design {
 					WithHelp("rename it to keep the built-in, or hide this warning with -Wno-W003")
 			}
 		}
+		for _, e := range enums {
+			d.addEnum(e)
+		}
 	}
 	return d
+}
+
+// declared is a name of the top level of a file.
+type declared struct {
+	kind string // "chip", "enum"
+	name *ast.Ident
+}
+
+// define declares a name at the top level of a file. The chips and the enums
+// of a design share one set of names (E034).
+func (d *Design) define(kind string, id *ast.Ident) bool {
+	name, now := id.Name, declared{kind, id}
+	prev, ok := d.names[name]
+	if !ok {
+		d.names[name] = now
+		return true
+	}
+	where := fmt.Sprintf("line %d", prev.name.At.Position().Line)
+	if prev.name.At.File != id.At.File {
+		where = prev.name.At.Position().String()
+	}
+	as := func(x declared) string { // a chip and an enum: say which is the other
+		if prev.kind == kind {
+			return ""
+		}
+		if x.kind == "enum" {
+			return ", as an enum"
+		}
+		return ", as a " + x.kind
+	}
+	prevStd, std := stdlib.IsStd(prev.name.At.File.Name), stdlib.IsStd(id.At.File.Name)
+	if prevStd == std {
+		d.errorf("E034", id.At, "%s '%s' is already defined at %s%s", kind, name, where, as(prev)).
+			WithHelp("rename one of them, or leave one of the files out")
+		return false
+	}
+	// One is a std name: the error goes to the one the student wrote.
+	own, other := prev, now
+	if prevStd {
+		own, other = now, prev
+	}
+	stdFile := other.name.At.File.Name
+	d.errorf("E034", own.name.At, "%s '%s' is also defined in %s%s", own.kind, name, stdFile, as(other)).
+		WithHelp("leave %s out to use your own %s, or rename yours", stdFile, name)
+	return false
 }
 
 // Diagnostics returns every problem found so far, without duplicates.

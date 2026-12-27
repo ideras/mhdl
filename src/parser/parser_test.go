@@ -228,7 +228,7 @@ func TestSyntaxErrors(t *testing.T) {
 		{"chip A { impl { Nand(a <- ¦_); } }", "'_' only discards an output pin, as in y -> _", ""},
 		{"chip A { impl { const X = ¦-1; } }", "compile-time values are unsigned, so there is no unary '-'", ""},
 		{"chip A { impl { Nand(a <- x¦ b <- y); } }", "expected ',' or ')' in the connection list", ""},
-		{"chip A { impl { } } ¦}", "expected 'chip', found '}'", "no matching '{'"},
+		{"chip A { impl { } } ¦}", "expected 'chip' or 'enum', found '}'", "no matching '{'"},
 		{"chip A { impl { y -> ¦8'd0; } }", "expected a signal name after '->', found '8'd0'", ""},
 		{"chip A { impl { Nand(y -> ¦8'd0); } }", "expected a signal name or '_' after '->', found '8'd0'", "'y -> _'"},
 		{"chip A { impl { 8'd0¦ x; } }", "expected '->' after '8'd0'", "8'd0 -> x;"},

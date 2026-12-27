@@ -10,7 +10,7 @@
     "tick": { "0ns": 0, "40ns": 1, "50ns": 0, "90ns": 1, "100ns": 0 }
   },
   "expect": {
-    "state":   { "top.state": 1 },
+    "state":   { "top.state": "Yellow" },
     "signals": { "top.green": 0, "top.yellow": 1, "top.red": 0 }
   }
 }

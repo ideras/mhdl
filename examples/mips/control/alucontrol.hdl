@@ -4,28 +4,43 @@
 //
 //   mhdl test --spec examples/mips/control/alucontrol.json
 
+// The operations of the mips ALU, with its op codes.
+enum AluOp[4] {
+    And  = 4'b0000,
+    Or   = 4'b0001,
+    Add  = 4'b0010,
+    Xor  = 4'b0011,
+    Sll  = 4'b0100,
+    Srl  = 4'b0101,
+    Sub  = 4'b0110,
+    Slt  = 4'b0111,
+    Sltu = 4'b1000,
+    Sra  = 4'b1001,
+    Nor  = 4'b1100
+}
+
 chip ALUControl {
-    in  aluOp[2];   // 00: add (lw, sw, addi), 01: sub (beq), 10: from funct (R-type)
-    in  funct[6];   // bits 5..0 of the instruction
-    out aluCtl[4];  // the op code of the mips ALU
+    in  aluOp[2];      // 00: add (lw, sw, addi), 01: sub (beq), 10: from funct (R-type)
+    in  funct[6];      // bits 5..0 of the instruction
+    out AluOp aluCtl;  // the op code of the mips ALU
     impl {
         aluCtl <- select aluOp {
-            0: 4'b0010,                   // lw, sw, addi: add
-            1: 4'b0110,                   // beq: sub
+            0: $AluOp.Add,                     // lw, sw, addi
+            1: $AluOp.Sub,                     // beq
             2: select funct {
-                   0x20, 0x21: 4'b0010,   // add, addu
-                   0x22, 0x23: 4'b0110,   // sub, subu
-                   0x25: 4'b0001,         // or
-                   0x26: 4'b0011,         // xor
-                   0x27: 4'b1100,         // nor
-                   0x2A: 4'b0111,         // slt
-                   0x2B: 4'b1000,         // sltu
-                   0x00: 4'b0100,         // sll
-                   0x02: 4'b0101,         // srl
-                   0x03: 4'b1001,         // sra
-                   _: 4'b0000             // and (0x24), and any other funct
+                   0x20, 0x21: $AluOp.Add,     // add, addu
+                   0x22, 0x23: $AluOp.Sub,     // sub, subu
+                   0x25: $AluOp.Or,
+                   0x26: $AluOp.Xor,
+                   0x27: $AluOp.Nor,
+                   0x2A: $AluOp.Slt,
+                   0x2B: $AluOp.Sltu,
+                   0x00: $AluOp.Sll,
+                   0x02: $AluOp.Srl,
+                   0x03: $AluOp.Sra,
+                   _: $AluOp.And               // and (0x24), and any other funct
                },
-            3: 4'b0000
+            3: $AluOp.And
         };
     }
 }

@@ -19,6 +19,10 @@ One use of a **chip** inside another, with a label of its own.
 A named group of bits in a **chip**: a port or a wire.
 _Avoid_: Net, variable
 
+**Enum**:
+Names for values of one width, such as the states of a machine. A **signal** or a register declared with an enum shows its values by name.
+_Avoid_: Type (alone), constants
+
 **Pin**:
 A port of an **instance**, seen from the chip that holds it.
 

@@ -20,6 +20,7 @@ func TestExamplesParse(t *testing.T) {
 	parseErrors := map[string]string{
 		"e001_array_port.hdl":        "E001",
 		"e001_clock_line.hdl":        "E001",
+		"e001_enum_no_value.hdl":     "E001",
 		"e001_expression_arrow.hdl":  "E001",
 		"e001_missing_semicolon.hdl": "E001",
 		"e001_mixed_operators.hdl":   "E001",

@@ -17,7 +17,23 @@ type Node interface {
 // File is one parsed source file.
 type File struct {
 	Source *source.File
+	Enums  []*Enum
 	Chips  []*Chip
+}
+
+// Enum gives names to values of one width: "enum Light[2] { Green = 0,
+// Yellow = 1, Red = 2 }".
+type Enum struct {
+	At      source.Span // from "enum" to the closing brace
+	Name    *Ident
+	Width   Expr
+	Members []*Member
+}
+
+// Member is one name of an enum. Its value is an *IntValue or a *SizedLit.
+type Member struct {
+	Name  *Ident
+	Value Value
 }
 
 // Ident is a name. In an expression it refers to a parameter, a const or a
@@ -78,9 +94,11 @@ type Port struct {
 
 // Decl declares one port, wire or register. A wire may drive itself from a
 // value at once: "wire s[N] <- {$N{sel}};". An array has two brackets, the
-// count first: "wire q[8][32];".
+// count first: "wire q[8][32];". A type names the enum that gives the signal
+// its width: "reg Light state;".
 type Decl struct {
 	At    source.Span
+	Type  *Ident // the enum, for every name of the line; nil for bits
 	Name  *Ident
 	Count Expr  // an array: its number of elements; nil for a single signal
 	Width Expr  // nil for a 1-bit signal, or, with Init, for the width of Init
@@ -266,10 +284,11 @@ type BoolLit struct {
 }
 
 // CompValue is a compile-time value used as a signal: $LIMIT, ${LIMIT} or
-// ${LIMIT:N}.
+// ${LIMIT:N}, or a member of an enum, $Light.Red.
 type CompValue struct {
 	At     source.Span
 	Name   *Ident
+	Member *Ident // nil unless written $NAME.MEMBER
 	Braced bool
 	Width  Expr // nil unless written ${NAME:WIDTH}
 }
@@ -512,6 +531,7 @@ func (x *SizedLit) Span() source.Span     { return x.At }
 func (x *FillLit) Span() source.Span      { return x.At }
 func (x *BoolLit) Span() source.Span      { return x.At }
 func (x *CompValue) Span() source.Span    { return x.At }
+func (x *Enum) Span() source.Span         { return x.At }
 func (x *IntValue) Span() source.Span     { return x.At }
 func (x *Discard) Span() source.Span      { return x.At }
 func (x *UnsizedLit) Span() source.Span   { return x.At }

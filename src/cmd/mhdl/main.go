@@ -119,6 +119,8 @@ Flags for run and test:
                     ports, the probes and the watches, one cycle per period
                     (10 ns, or the spec's "period" on test)
   --trace-all       trace every signal and pin of the design
+  --enums HOW       the values of a signal declared with an enum: names, such
+                    as Red (default in text), or numbers (default in --json)
   --strict          an access outside a memory is a runtime error
   --endian E        the byte order of .bin files: little (default) or big
 
@@ -220,6 +222,7 @@ type options struct {
 	output                      string      // -o FILE
 	traceAll, changes           bool
 	noStd                       bool                // --no-std
+	enums                       string              // --enums: names, numbers, or "" for the default
 	color                       string              // --color: auto, always or never
 	views                       map[string][]string // --view NAME=COMMAND: the words of the command
 	includes                    []string            // -I directories
@@ -233,6 +236,7 @@ var (
 		"--spec": "test", "--cycles": "run", "--set": "run", "--until": "run", "--timeout": "run",
 		"--load": "run", "--dump": "run", "--endian": "run test", "--watch": "run test", "--trace": "run test",
 		"--view": "run", "--period": "run", "--drive": "run", "--color": "check run test chips graph", "-o": "graph",
+		"--enums": "run test",
 	}
 	boolFlags = map[string]string{
 		"--json": "check run test chips", "--table": "run", "--strict": "run test", "--no-halt-on-loop": "run",
@@ -342,6 +346,11 @@ func (o *options) setValue(name, val string) error {
 			return err
 		}
 		o.color = val
+	case "--enums":
+		if val != "names" && val != "numbers" {
+			return fmt.Errorf("--enums is names or numbers, got '%s'", val)
+		}
+		o.enums = val
 	case "--top":
 		o.top = val
 	case "--lib":
@@ -691,7 +700,7 @@ func (s *session) simulate() int {
 		if !ok {
 			return s.usageError("--until needs PATH==VALUE, got '%s'", s.opts.until)
 		}
-		v, err := builtin.ParseUint(strings.TrimSpace(val))
+		v, err := builtin.ParseLiteral(strings.TrimSpace(val))
 		if err != nil {
 			return s.usageError("--until: %v", err)
 		}
@@ -712,7 +721,7 @@ func (s *session) simulate() int {
 	}
 	if s.opts.changes {
 		s.onWrite = func(path string, cell int, prev, next uint64) {
-			c := newChange(sm, path, cell, prev, next)
+			c := s.newChange(sm, path, cell, prev, next)
 			if s.opts.json {
 				doc.Changes = append(doc.Changes, c)
 			} else {
@@ -721,7 +730,7 @@ func (s *session) simulate() int {
 		}
 	}
 
-	cols := dedup(withoutClock(sm, append(defaultColumns(sm), watched...)))
+	cols := dedup(withoutClock(sm, append(s.defaultColumns(sm), watched...)))
 	keepRows := s.opts.table || len(s.opts.watches) > 0
 	var last []string
 	if s.opts.table && !s.opts.json {
@@ -736,7 +745,7 @@ func (s *session) simulate() int {
 		Sample: func(cycle int) {
 			switch {
 			case s.opts.json:
-				doc.Signals = rawValues(sm, cols)
+				doc.Signals = s.rawValues(sm, cols)
 				if keepRows {
 					doc.Rows = append(doc.Rows, jsonRow{cycle, doc.Signals})
 				}
@@ -805,10 +814,10 @@ func (s *session) simulate() int {
 			if doc.Dumps == nil {
 				doc.Dumps = map[string]any{}
 			}
-			doc.Dumps[d.path] = memoryJSON(d.mem, d.first, d.size, false)
+			doc.Dumps[d.path] = s.memoryJSON(sm, d.path, d.mem, d.first, d.size, false)
 			continue
 		}
-		if err := d.write(s.stdout, opt, s.view(d.view)); err != nil {
+		if err := d.write(s.stdout, opt, s.dumpView(sm, d)); err != nil {
 			problem(err)
 		}
 	}
@@ -821,7 +830,7 @@ func (s *session) simulate() int {
 		if code == exitRuntime {
 			doc.Error = msg
 		}
-		doc.State = finalState(sm)
+		doc.State = s.finalState(sm)
 		writeJSON(s.stdout, doc)
 	}
 	return code
@@ -836,7 +845,7 @@ func setValue(sets *sim.Settings, kv string) error {
 	if !ok {
 		return fmt.Errorf("needs NAME=VALUE")
 	}
-	v, err := builtin.ParseUint(val)
+	v, err := builtin.ParseLiteral(val)
 	if err != nil {
 		return err
 	}
@@ -928,7 +937,7 @@ func (s *session) test() int {
 	if !s.opts.json {
 		s.writeText(diags) // warnings
 	}
-	opts := spec.Options{Mem: memfile.Options{BigEndian: s.opts.bigEndian}}
+	opts := spec.Options{Names: s.names(), Mem: memfile.Options{BigEndian: s.opts.bigEndian}}
 	closeTrace := func() error { return nil }
 	if s.opts.trace != "" {
 		rec, closer, err := s.openTrace(sm, watched, f.Period())

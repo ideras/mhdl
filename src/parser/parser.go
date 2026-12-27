@@ -18,13 +18,18 @@ import (
 	"github.com/ideras/mhdl/source"
 )
 
-// ParseFile parses one source file. On a syntax error it returns the chips
+// ParseFile parses one source file. On a syntax error it returns what it
 // parsed before the error, and the diagnostics include the error.
 func ParseFile(f *source.File) (*ast.File, diag.List) {
 	p := newParser(f)
 	file := &ast.File{Source: f}
 	p.run(func() {
 		for p.tok.Kind != lexer.EOF {
+			// 'enum' is a word only here: a signal may be called enum.
+			if p.tok.Kind == lexer.Ident && p.tok.Text == "enum" {
+				file.Enums = append(file.Enums, p.enum())
+				continue
+			}
 			file.Chips = append(file.Chips, p.chip())
 		}
 	})
@@ -185,13 +190,66 @@ func (p *parser) ident(what string) *ast.Ident {
 	return id
 }
 
+// enum parses "enum NAME[WIDTH] { MEMBER = VALUE, ... }". A comma may follow
+// the last member.
+func (p *parser) enum() *ast.Enum {
+	start := p.tok.Span
+	p.next()
+	e := &ast.Enum{Name: p.ident("a name after 'enum'")}
+	name := e.Name.Name
+	if p.tok.Kind != lexer.LBrack {
+		p.fail(p.errAt(p.afterPrev(), "expected the width of enum '%s', in brackets", name).
+			WithHelp("write the bits its values have after the name, as in 'enum %s[2] { ... }'", name))
+	}
+	p.next()
+	e.Width = p.expr(false)
+	p.expect(lexer.RBrack, fmt.Sprintf("after the width of '%s'", name))
+	p.expect(lexer.LBrace, fmt.Sprintf("after 'enum %s'", p.textSince(e.Name.At)))
+	for p.tok.Kind != lexer.RBrace {
+		m := &ast.Member{Name: p.ident("the name of a value")}
+		if p.tok.Kind != lexer.Assign {
+			p.fail(p.errAt(p.afterPrev(), "expected '=' and the value of '%s'", m.Name.Name).
+				WithHelp("every value of an enum is written, since the hardware works with the codes: '%s = %d'", m.Name.Name, len(e.Members)))
+		}
+		p.next()
+		switch t := p.tok; t.Kind {
+		case lexer.Int, lexer.Sized:
+			m.Value = p.primaryValue()
+		default:
+			p.fail(p.errHere("expected the value of '%s', found %s", m.Name.Name, t.Describe()).
+				WithHelp("a value is a number or a sized literal, such as 2 or 4'b0010"))
+		}
+		e.Members = append(e.Members, m)
+		if p.tok.Kind == lexer.Comma {
+			p.next()
+			continue
+		}
+		if p.tok.Kind != lexer.RBrace {
+			p.fail(p.errAt(p.afterPrev(), "expected ',' or '}' after '%s'", p.textSince(m.Name.At)))
+		}
+	}
+	if len(e.Members) == 0 {
+		p.fail(p.errHere("enum '%s' has no values", name).
+			WithHelp("give each value a name, as in 'enum Light[2] { Green = 0, Yellow = 1, Red = 2 }'"))
+	}
+	end := p.expect(lexer.RBrace, fmt.Sprintf("to close enum '%s'", name))
+	e.At = start.To(end.Span)
+	return e
+}
+
 func (p *parser) chip() *ast.Chip {
 	start := p.tok.Span
 	if p.tok.Kind != lexer.Chip {
-		d := p.errHere("expected 'chip', found %s", p.tok.Describe())
+		want := "'chip' or 'enum'"
+		if p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip") {
+			want = "'chip'"
+		}
+		d := p.errHere("expected %s, found %s", want, p.tok.Describe())
 		switch {
 		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "chip"):
 			d.WithHelp("keywords are lower case: write 'chip'")
+		case p.tok.Kind == lexer.Ident && strings.EqualFold(p.tok.Text, "enum"):
+			d.WithHelp("write it in lower case: 'enum'")
 		case p.tok.Kind == lexer.RBrace:
 			d.WithHelp("this '}' has no matching '{'")
 		}
@@ -332,9 +390,19 @@ func (p *parser) regLine() *ast.RegLine {
 func (p *parser) decls(what string, kind declKind) []*ast.Decl {
 	wire := kind == declWire
 	var ds []*ast.Decl
+	// Two names in a row: the first is the type of the line. "out clock clk"
+	// keeps the message of a clock that is an output.
+	var typ *ast.Ident
+	if p.tok.Kind == lexer.Ident && p.peek(1).Kind == lexer.Ident && !(kind == declPort && p.tok.Text == "clock") {
+		typ = p.ident("")
+	}
 	for {
 		name := p.ident(what)
-		d := &ast.Decl{At: name.At, Name: name}
+		d := &ast.Decl{At: name.At, Type: typ, Name: name}
+		if typ != nil && p.tok.Kind == lexer.LBrack {
+			p.fail(p.errHere("'%s' takes its width from %s, so it has no brackets", name.Name, typ.Name).
+				WithHelp("write '%s %s', or leave the type out; arrays of a type are not part of the language yet", typ.Name, name.Name))
+		}
 		if p.tok.Kind == lexer.LBrack {
 			p.next()
 			d.Width = p.expr(false)
@@ -804,6 +872,9 @@ func (p *parser) instance() *ast.InstanceStmt {
 		d := p.errAt(p.afterPrev(), "expected '(' after '%s'", p.textSince(start))
 		if len(s.Args) > 0 && continuesExpr(p.tok.Kind) {
 			d.WithHelp("a '>' inside '<...>' ends the list; put a comparison in parentheses, as in Foo<(N > 2)>")
+		}
+		if s.Chip.Name == "enum" {
+			d.WithHelp("an enum is declared at the top level of a file, outside the chips")
 		}
 		p.fail(d)
 	}

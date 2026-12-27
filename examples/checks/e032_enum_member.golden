@@ -1,0 +1,4 @@
+examples/checks/e032_enum_member.hdl:4:56: error[E032]: Light has no value named 'Blue'
+    4 | chip Lamp { in Light a; out y; impl { y <- a == $Light.Blue; } }
+      |                                                        ^^^^
+  help: its values are Green, Yellow and Red

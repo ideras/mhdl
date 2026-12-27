@@ -1,0 +1,4 @@
+// expect: E034  'Light' is a chip and an enum
+//   mhdl check examples/checks/e034_enum_and_chip.hdl
+enum Light[2] { Green = 0, Yellow = 1, Red = 2 }
+chip Light { in a; out y; impl { y <- a; } }

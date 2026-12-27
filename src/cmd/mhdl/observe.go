@@ -11,6 +11,7 @@ import (
 	"github.com/ideras/mhdl/builtin"
 	"github.com/ideras/mhdl/compile"
 	"github.com/ideras/mhdl/diag"
+	"github.com/ideras/mhdl/elab"
 	"github.com/ideras/mhdl/memfile"
 	"github.com/ideras/mhdl/sim"
 	"github.com/ideras/mhdl/source"
@@ -21,7 +22,7 @@ import (
 // watchFlag is one entry of --watch: a path or pattern, and a view.
 type watchFlag struct {
 	path string
-	view string // the name of a view, "" for hex
+	view string // the name of a view, "" for the default
 }
 
 // column is one column of a table: the top chip's ports, the probes, then
@@ -33,20 +34,30 @@ type column struct {
 	width int // of the printed text
 }
 
-func newColumn(w sim.Watch, v view) column {
+// newColumn makes the column of w. A signal declared with an enum shows its
+// names, unless --enums or a view says otherwise.
+func (s *session) newColumn(sm *sim.Sim, w sim.Watch, v view) column {
+	switch e := sm.Enum(w); {
+	case e == nil || !s.names():
+		if v.name == "hex" { // what it prints anyway
+			v.name = ""
+		}
+	default:
+		v.enum = e
+	}
 	name := w.Name() + v.suffix()
 	return column{name: name, w: w, view: v, width: max(len(name), v.widest(w.Width))}
 }
 
 // defaultColumns are the top chip's ports, then every probed signal.
-func defaultColumns(sm *sim.Sim) []column {
+func (s *session) defaultColumns(sm *sim.Sim) []column {
 	nl := sm.Netlist()
 	var cols []column
 	for _, i := range append(append([]int{}, nl.Inputs...), nl.Outputs...) {
-		cols = append(cols, newColumn(sm.SignalWatch(i), view{}))
+		cols = append(cols, s.newColumn(sm, sm.SignalWatch(i), view{}))
 	}
 	for _, p := range nl.Probes {
-		cols = append(cols, newColumn(sim.Watch{Path: "top." + p.Name, Width: p.Op.Width, Op: p.Op}, view{}))
+		cols = append(cols, s.newColumn(sm, sim.Watch{Path: "top." + p.Name, Width: p.Op.Width, Op: p.Op}, view{}))
 	}
 	return cols
 }
@@ -68,7 +79,7 @@ func (s *session) watchedColumns(d *compile.Design, sm *sim.Sim) []column {
 		}
 		clocks := 0
 		for _, w := range ws {
-			cols = append(cols, newColumn(w, s.view(wf.view)))
+			cols = append(cols, s.newColumn(sm, w, s.view(wf.view)))
 			if sm.IsClock(w) {
 				clocks++
 			}
@@ -131,11 +142,21 @@ func printRow(w io.Writer, cells []string, cols []column) {
 	fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
 }
 
-// rawValues are the values of a row as JSON carries them: hex, by name.
-func rawValues(sm *sim.Sim, cols []column) map[string]string {
+// names reports whether to print the values of an enum by name: what --enums
+// asks for, else in text but not in JSON, which programs read.
+func (s *session) names() bool {
+	if s.opts.enums == "" {
+		return !s.opts.json
+	}
+	return s.opts.enums == "names"
+}
+
+// rawValues are the values of a row as JSON carries them, by the name of the
+// signal: hex, or, with --enums names, the names of an enum.
+func (s *session) rawValues(sm *sim.Sim, cols []column) map[string]string {
 	vals := map[string]string{}
 	for _, c := range cols {
-		vals[c.w.Name()] = sim.Format(sm.Value(c.w), c.w.Width)
+		vals[c.w.Name()] = sm.Text(c.w, sm.Value(c.w), s.names())
 	}
 	return vals
 }
@@ -163,10 +184,10 @@ type change struct {
 	To     string `json:"to"`
 }
 
-func newChange(sm *sim.Sim, path string, cell int, prev, next uint64) change {
+func (s *session) newChange(sm *sim.Sim, path string, cell int, prev, next uint64) change {
 	m, _ := sm.Memory(path)
-	w := m.Layout().Width
-	return change{Cycle: sm.Cycle(), Memory: path, Cell: cellText(m, path, cell), From: sim.Format(prev, w), To: sim.Format(next, w)}
+	w := sm.CellWatch(path, m, cell)
+	return change{Cycle: sm.Cycle(), Memory: path, Cell: cellText(m, path, cell), From: sm.Text(w, prev, s.names()), To: sm.Text(w, next, s.names())}
 }
 
 // String is the text form: "cycle 2  top.rf  $t2  0x00000000 -> 0x0000000f".
@@ -185,12 +206,15 @@ func (s *session) openTrace(sm *sim.Sim, watched []column, period wave.Time) (*t
 	if s.opts.traceAll {
 		ws = sm.Everything()
 	} else {
-		for _, c := range defaultColumns(sm) {
+		for _, c := range s.defaultColumns(sm) {
 			ws = append(ws, c.w)
 		}
 	}
 	for _, c := range watched {
 		ws = append(ws, c.w)
+	}
+	if err := s.writeEnumFilters(sm, ws); err != nil {
+		return nil, nil, err
 	}
 	f, err := os.Create(s.opts.trace)
 	if err != nil {
@@ -207,6 +231,28 @@ func (s *session) openTrace(sm *sim.Sim, watched []column, period wave.Time) (*t
 		}
 		return nil
 	}, nil
+}
+
+// writeEnumFilters writes, next to the trace, a file for each enum of the
+// traced signals: run.vcd.Light.txt. GTKWave reads it as a translate filter
+// file and shows the names in place of the values.
+func (s *session) writeEnumFilters(sm *sim.Sim, ws []sim.Watch) error {
+	if s.opts.enums == "numbers" {
+		return nil
+	}
+	done := map[*elab.Enum]bool{}
+	for _, w := range ws {
+		e := sm.Enum(w)
+		if e == nil || done[e] {
+			continue
+		}
+		done[e] = true
+		path := fmt.Sprintf("%s.%s.txt", s.opts.trace, e.Name)
+		if err := os.WriteFile(path, []byte(trace.EnumFilter(e)), 0o644); err != nil {
+			return fmt.Errorf("--trace: cannot write '%s': %v", path, unwrapPath(err))
+		}
+	}
+	return nil
 }
 
 // runJSON is the document of mhdl run --json.
@@ -239,10 +285,10 @@ var stopNames = map[sim.Stop]string{
 // memoryJSON is a memory in the shape of a test spec's expect.state: a
 // value for a one-cell memory, else an object from cell names or addresses
 // to values. With nonZero, cells that hold 0 are left out.
-func memoryJSON(m builtin.Memory, first, n int, nonZero bool) any {
+func (s *session) memoryJSON(sm *sim.Sim, path string, m builtin.Memory, first, n int, nonZero bool) any {
 	l := m.Layout()
 	if l.Depth == 1 {
-		return sim.Format(m.Peek(0), l.Width)
+		return sm.Text(sm.CellWatch(path, m, 0), m.Peek(0), s.names())
 	}
 	cells := map[string]string{}
 	for i := first; i < first+n; i++ {
@@ -257,12 +303,12 @@ func memoryJSON(m builtin.Memory, first, n int, nonZero bool) any {
 
 // finalState is every memory the circuit can write (not the ROMs, whose
 // contents are the program), without the cells that hold 0.
-func finalState(sm *sim.Sim) map[string]any {
+func (s *session) finalState(sm *sim.Sim) map[string]any {
 	state := map[string]any{}
 	for _, p := range sm.Memories() {
 		m, _ := sm.Memory(p)
 		if _, ok := m.(builtin.Clocked); ok {
-			state[p] = memoryJSON(m, 0, m.Layout().Depth, true)
+			state[p] = s.memoryJSON(sm, p, m, 0, m.Layout().Depth, true)
 		}
 	}
 	return state
