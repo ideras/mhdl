@@ -105,7 +105,7 @@ func (s *Sim) Everything() []Watch {
 // Resolve returns what a watch path names, in netlist order:
 //
 //   - a signal ("pc", "top.fa[3].cout") or a pin of a built-in ("top.alu.y");
-//   - a memory cell ("top.rf.r[$t0]", "top.dmem.w[4]");
+//   - a memory cell ("top.rf.r[$t0]", "top.dmem.w[0x10010004]");
 //   - a memory: a one-cell memory ("top.pcReg") is its cell, and a larger
 //     one ("top.rf") is every cell.
 //
@@ -210,7 +210,7 @@ func joinAnd(items []string) string {
 }
 
 // cells returns the watches of n cells of a memory from cell first, named
-// by cell name when the memory has names: top.rf.r[$t0], top.dmem.w[4].
+// by their keys: top.rf.r[$t0], top.dmem.w[0x10010004].
 func cells(path string, m builtin.Memory, first, n int) []Watch {
 	l := m.Layout()
 	if l.Depth == 1 {
@@ -218,18 +218,9 @@ func cells(path string, m builtin.Memory, first, n int) []Watch {
 	}
 	var out []Watch
 	for i := first; i < first+n; i++ {
-		out = append(out, Watch{Path: l.CellPrefix(path) + "[" + cellKey(l, i) + "]", Width: l.Width, Mem: m, MemAt: path, Cell: i})
+		out = append(out, Watch{Path: l.CellPrefix(path) + "[" + l.Key(i) + "]", Width: l.Width, Mem: m, MemAt: path, Cell: i})
 	}
 	return out
-}
-
-// cellKey is what a cell's path has in brackets: its name ($t0), or its
-// number when it has none.
-func cellKey(l builtin.Layout, i int) string {
-	if name := l.Name(i); name != "" {
-		return name
-	}
-	return fmt.Sprint(i)
 }
 
 func (s *Sim) match(pattern string) ([]Watch, error) {
@@ -261,8 +252,9 @@ func (s *Sim) match(pattern string) ([]Watch, error) {
 				continue
 			}
 			for _, w := range cells(mp, m, 0, l.Depth) {
+				// A cell with a name matches by its address too.
 				label := splitPath(w.Path)[len(parts)-1]
-				if matchPart(last, label) || matchPart(last, fmt.Sprintf("%s[%d]", l.CellLabel(mp), w.Cell)) {
+				if matchPart(last, label) || matchPart(last, l.CellLabel(mp)+"["+l.FormatAddr(l.Addr(w.Cell))+"]") {
 					add(w)
 				}
 			}

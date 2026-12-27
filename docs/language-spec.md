@@ -593,13 +593,13 @@ Because every write uses the values from step (a), the order of sequential chips
 
 Any signal can be observed without changing the design, and memories are loaded from files named on the command line.
 
-**Hierarchical names.** Every signal and instance pin has a dotted path from the top chip: `top.pcReg.q`, `top.alu.y`, `top.fa[3].cout`. Every memory also exposes its cells: `top.rf.r[8]`, `top.dmem.w[4]`, and for a one-cell memory such as `top.pcReg`, the instance path itself. The cells of a register array take the array's own path: `top.rf[8]` for `reg rf[32][32];` in the top chip. The elements of a wire array are signals: `top.q[3]`. Brackets hold a cell index, or a cell name that the design gives with `names`: `top.rf.r[$t0]` in the worked example. Patterns accept `*`, so `top.alu.*` means every pin of the ALU. On the command line, quote any path that contains `[`, `*` or `$` (`--watch 'top.rf.r[$t0]'`), because shells such as bash and zsh expand those characters.
+**Hierarchical names.** Every signal and instance pin has a dotted path from the top chip: `top.pcReg.q`, `top.alu.y`, `top.fa[3].cout`. Every memory also exposes its cells: `top.rf.r[8]`, `top.dmem.w[0x10010004]`, and for a one-cell memory such as `top.pcReg`, the instance path itself. The cells of a register array take the array's own path: `top.rf[8]` for `reg rf[32][32];` in the top chip. The elements of a wire array are signals: `top.q[3]`. Brackets hold a cell's address, which for a register file is the register number, or a cell name that the design gives with `names`: `top.rf.r[$t0]` in the worked example. Patterns accept `*`, so `top.alu.*` means every pin of the ALU. On the command line, quote any path that contains `[`, `*` or `$` (`--watch 'top.rf.r[$t0]'`), because shells such as bash and zsh expand those characters.
 
 **Probes in source.** `probe pc, inst, aluY;` marks signals of the current chip for the default trace. The default trace holds the top chip's ports plus every probed signal in the whole hierarchy, the same columns as `--table`. `--trace-all` records every internal signal and every pin of a built-in chip, and `--watch 'top.alu.y,top.rf.r[8]'` adds paths at run time.
 
 **Watching.** `--watch PATHS` takes a comma-separated list and can repeat. On `mhdl run`, the watched values become columns of the table (and of the last row), JSON rows and the trace; on `mhdl test`, which has no table, they add to the trace (`--trace`).
 
-- A path names a signal (`pc`, `top.fa[3].cout`), a pin of a built-in (`top.alu.y`), a memory cell (`top.rf.r[$t0]`, `top.dmem.w[4]`), or a memory: a one-cell memory such as `top.pcReg` is its cell, and a larger one such as `top.rf` is every cell.
+- A path names a signal (`pc`, `top.fa[3].cout`), a pin of a built-in (`top.alu.y`), a memory cell (`top.rf.r[$t0]`, `top.dmem.w[0x10010004]`), or a memory: a one-cell memory such as `top.pcReg` is its cell, and a larger one such as `top.rf` is every cell.
 - `*` matches any characters within one part of a path: `top.alu.*` is every pin of the ALU, `top.fa[*].cout` every carry. Memory cells match only a pattern for cells, such as `top.rf.r[*]` or `top.rf.r[$t*]`, so `top.dmem.*` is the pins of the memory, not its 1024 words.
 - A path or pattern that matches nothing, or an output connected to `_` (which has no value), is warning W002 and the run goes on: watching never changes a result.
 - The clock has no value during a cycle, so tables and JSON rows leave it out; on `mhdl run` without `--trace`, watching it is W002. A trace draws it.
@@ -621,12 +621,12 @@ cycle  pc          inst        aluY        regWrite
 2      0x00400008  0x01095020  0x0000000f  1          # add  $t2, $t0, $t1
 ```
 
-A dump table has one row per cell: its address when addresses are not cell numbers, its label, its name when the memory names its cells, and its value.
+A dump table has one row per cell: its label (`r[4]`), or its address when addresses are not cell numbers, its name when the memory names its cells, and its value.
 
 ```
 top.rf: 32 cells of 32 bits             top.dmem: 6 of 1024 cells of 32 bits
-r[0]   $zero  0x00000000                0x10010000  w[0]  0x00000003
-r[1]   $at    0x00000000                0x10010004  w[1]  0x00000005
+r[0]   $zero  0x00000000                0x10010000  0x00000003
+r[1]   $at    0x00000000                0x10010004  0x00000005
 r[2]   $v0    0x0000000c                ...
 ```
 
@@ -643,10 +643,10 @@ The tool knows no instruction set, so a disassembly is a program: `--view asm=mi
 ```
 $ mhdl run cpu.hdl std/mips.hdl --top Cpu --load top.imem=arraysum.hex --view asm=mips-disasm --cycles 0 --dump top.imem:asm@0x00400000:4
 top.imem: 4 of 1024 cells of 32 bits
-0x00400000  w[0]  0x20080005  addi $t0, $zero, 5
-0x00400004  w[1]  0x03804820  add  $t1, $gp, $zero
-0x00400008  w[2]  0x00001020  add  $v0, $zero, $zero
-0x0040000c  w[3]  0x11000005  beq  $t0, $zero, 0x00400024
+0x00400000  0x20080005  addi $t0, $zero, 5
+0x00400004  0x03804820  add  $t1, $gp, $zero
+0x00400008  0x00001020  add  $v0, $zero, $zero
+0x0040000c  0x11000005  beq  $t0, $zero, 0x00400024
 ```
 
 **Changes.** `--changes` prints a line for every cell the circuit writes with a new value, at the edge of the cycle whose instruction wrote it. The cell is shown by its name (`$t2`), else by its address in a memory whose addresses are not cell numbers (`0x10010014`), else by its label (`w[3]`); a one-cell memory needs none, so the PC shows as `cycle 2  top.pcReg  0x00400008 -> 0x0040000c`, once a cycle. Loads, `--set` and `init` are not circuit writes and do not appear.
@@ -996,7 +996,7 @@ This draft makes forty-three choices on your behalf, and each is easy to reverse
 - All files on the command line form one design; there is no `import` statement.
 - `RegFile` and `ALU` exist only in the `mips` library, and `core` has only single-port `ROM` and `RAM`, so a lab with `--lib core` has no register file.
 - `Reg` and `DFF` are one-cell memories, so the tool can set and check them like any other memory (`--set top.pcReg=...`).
-- In paths, brackets hold cell indices (`top.dmem.w[4]`). In `@` ranges, `.hex` `@` lines and test-spec keys, numbers are addresses (`0x10010000`). For a register file the two are the same.
+- In a cell's path, a number in brackets is the cell's address (`top.dmem.w[0x10010004]`), as in `@` ranges, `.hex` `@` lines and test-spec keys. For a register file it is the register number. Inside a design, an index is the number of the element: `imem[1]` reads the second register of the array, whatever `BASE` and `STRIDE` are.
 - Each chip has at most one memory. A chip with two arrays, such as a cache with tags and data, would need a later extension.
 - A user chip with a built-in's name replaces the built-in in the whole design, with warning W003, rather than being error E034.
 - Constants that depend on parameters are written as compile-time values, `$LIMIT` (also `${LIMIT}`) or `${LIMIT:N}`, rather than with a `Const<N, V>` chip. An expression goes through a `const` first: `const LAST = N - 1;`, then `$LAST`.

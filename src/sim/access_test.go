@@ -122,6 +122,32 @@ func TestGivenTwice(t *testing.T) {
 	}
 }
 
+// The path the tool prints for a cell is the path of that cell, also when
+// addresses are not cell numbers.
+func TestCellPaths(t *testing.T) {
+	s := build(t, `chip M { in clock clk; in a[32]; out q[32]; impl {
+		DataMem<DEPTH = 8, BASE = 0> dm(clk <- clk, addr <- a, wd <- 32'd0, re <- true, we <- false, rd -> q);
+	} }`, "M")
+	if err := s.Settings().Path("dm.w[4]", 7); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := s.Resolve("dm.w[*]")
+	if err != nil || len(ws) != 8 || ws[1].Path != "top.dm.w[0x00000004]" || s.Value(ws[1]) != 7 {
+		t.Fatalf("dm.w[*]: %v %+v", err, ws)
+	}
+	for _, w := range ws {
+		if again, err := s.Cell(w.Path); err != nil || again != w {
+			t.Errorf("%s is %+v, %v", w.Path, again, err)
+		}
+	}
+	s = build(t, `chip M { in clock clk; in a[32]; out q[32]; impl {
+		DataMem<DEPTH = 8, BASE = 64> dm(clk <- clk, addr <- a, wd <- 32'd0, re <- true, we <- false, rd -> q);
+	} }`, "M")
+	if _, err := s.Cell("dm"); err == nil || err.Error() != "'dm' has 8 cells: name one, as in dm.w[0x00000040]" {
+		t.Errorf("dm: %v", err)
+	}
+}
+
 func TestExpect(t *testing.T) {
 	s := build(t, outside, "Top")
 	l := s.Settings()

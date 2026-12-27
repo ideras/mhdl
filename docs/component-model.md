@@ -22,7 +22,7 @@ Each built-in chip becomes a plain Go type that implements a few small interface
 | Dumps print MIPS register names; tests use `"$t2"` | Names are hard-coded in the tool | Names are data in the memory's `Layout`, given by the design's `names` statement; any memory can have them, and no built-in has names of its own |
 | `InstrMem`, `DataMem`: 32-bit words, byte addresses, low two bits ignored | The MIPS memory model | Generic `ROM` and `RAM` with `DW`, `DEPTH`, `BASE`, `STRIDE`; `InstrMem` and `DataMem` are presets |
 | `--rom`, `--ram`, `regs`, `mem` mean "the only InstrMem / DataMem / RegFile" | The tool knows chip names | Removed: every memory is named by its path (`--load top.imem=...`, `--dump top.rf`, `state` by path) |
-| `top.rf.r[8]`, `top.dmem.w[4]` | Paths special-cased per chip | A cell label in the `Layout`; works for any memory |
+| `top.rf.r[8]`, `top.dmem.w[0x10010004]` | Paths special-cased per chip | A cell label in the `Layout`; works for any memory |
 | Halt when "no register, memory word or PC" changes | The tool knows which chips hold state | `Tick` reports whether anything changed |
 | ALU operation codes | The textbook encoding | One ALU engine; the library supplies the op table |
 | Disassembly comments in `--table` | A MIPS decoder inside the tracer | A view printed by a program, `--view asm=mips-disasm`; the tool knows no instruction set |
@@ -684,7 +684,7 @@ These changes are now part of the language spec.
 
 - `RegFile` and `ALU` exist only in the `mips` library, and `core` has only single-port `ROM` and `RAM`. A gate-level lab with `--lib core` has no register file.
 - `Reg` and `DFF` are one-cell memories, which is what makes `--set top.pcReg=...` and state checks on registers work.
-- In paths, brackets are cell indices (`top.dmem.w[4]`). In `@` ranges and test-spec keys, numbers are addresses (`0x10010000`). For a register file the two are the same.
+- In a cell's path, a number in brackets is the cell's address (`top.dmem.w[0x10010004]`), as in `@` ranges and test-spec keys. For a register file it is the register number.
 - Each chip has at most one memory. A chip with two arrays, such as a cache with tags and data, would need a later extension.
 - A chip decides which of its accesses `--strict` checks, by whether it reads at all: `RAM` and `DataMem` read only while `re` is 1.
 - Memories are named only by their path. A `Layout` has no role, and there are no shortcuts such as `--rom`.

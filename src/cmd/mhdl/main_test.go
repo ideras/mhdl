@@ -370,7 +370,7 @@ func TestMemoryFlags(t *testing.T) {
 	// The address column, for a memory whose addresses are not cell numbers.
 	bin := write(t, dir, "c.bin", "\x01\x02\x03\x04")
 	_, out, _ = mhdl("run", src, "--top", "Cell", "--load", "top.m="+bin, "--cycles", "0", "--dump", "top.m")
-	if !strings.HasSuffix(out, "top.m: 4 cells of 8 bits\n0x00000010  w[0]  0x01\n0x00000014  w[1]  0x02\n0x00000018  w[2]  0x03\n0x0000001c  w[3]  0x04\n") {
+	if !strings.HasSuffix(out, "top.m: 4 cells of 8 bits\n0x00000010  0x01\n0x00000014  0x02\n0x00000018  0x03\n0x0000001c  0x04\n") {
 		t.Errorf("dump:\n%s", out)
 	}
 	// --dump PATH=FILE exports, in a form that loads back.
@@ -385,7 +385,7 @@ func TestMemoryFlags(t *testing.T) {
 	big := write(t, dir, "big.bin", "\x00\x00\x00\x2a")
 	cpuish := write(t, dir, "w.hdl", `chip W { in clock clk; in a[32]; out y[32]; impl {
 		DataMem<4, 0x100> m(clk <- clk, addr <- a, re <- true, wd <- '0, we <- false, rd -> y); } }`)
-	if _, out, _ := mhdl("run", cpuish, "--load", "top.m="+big, "--endian", "big", "--cycles", "0", "--dump", "top.m@0x100:1"); !strings.HasSuffix(out, "0x00000100  w[0]  0x0000002a\n") {
+	if _, out, _ := mhdl("run", cpuish, "--load", "top.m="+big, "--endian", "big", "--cycles", "0", "--dump", "top.m@0x100:1"); !strings.HasSuffix(out, "0x00000100  0x0000002a\n") {
 		t.Errorf("--endian big:\n%s", out)
 	}
 

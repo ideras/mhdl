@@ -129,13 +129,13 @@ func (d *memDump) write(w io.Writer, opt memfile.Options, v view) error {
 }
 
 // writeTable prints size cells of a memory from cell first: one row per
-// cell, with its address when addresses are not cell numbers, its label
-// (w[4]), its name when the memory names its cells, and its value. A view
+// cell, with its label (r[4]), or its address when addresses are not cell
+// numbers, its name when the memory names its cells, and its value. A view
 // adds a column, so the value is always there in hex too.
 //
 //	top.imem: 2 of 1024 cells of 32 bits
-//	0x00400000  w[0]  0x20080005  addi $t0, $zero, 5
-//	0x00400004  w[1]  0x2009000a  addi $t1, $zero, 10
+//	0x00400000  0x20080005  addi $t0, $zero, 5
+//	0x00400004  0x2009000a  addi $t1, $zero, 10
 func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v view) {
 	l := m.Layout()
 	cell := func(i int) []string {
@@ -158,10 +158,11 @@ func writeTable(w io.Writer, path string, m builtin.Memory, first, size int, v v
 	var rows [][]string
 	for i := first; i < first+size; i++ {
 		var r []string
-		if !l.Indexed() {
+		if l.Indexed() {
+			r = append(r, fmt.Sprintf("%s[%d]", l.CellLabel(path), i))
+		} else {
 			r = append(r, l.FormatAddr(l.Addr(i)))
 		}
-		r = append(r, fmt.Sprintf("%s[%d]", l.CellLabel(path), i))
 		if len(l.Names) > 0 {
 			r = append(r, l.Name(i))
 		}
