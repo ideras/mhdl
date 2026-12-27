@@ -138,7 +138,7 @@ func (a *accumulator) Tick(in []uint64) bool {
 | --- | --- |
 | `Width` | bits per cell, 1 to 64 |
 | `Depth` | the number of cells |
-| `Cell` | the label of a cell in paths: `"w"` names the cells `top.dmem.w[4]`; `""` for one cell, whose path is the instance's |
+| `Cell` | the label of a cell in paths: `"w"` names the cells `top.dmem.w[0x10010004]`; `""` for one cell, whose path is the instance's |
 | `Base`, `Stride` | the address of cell 0, and the distance between two cells: `4` for words at byte addresses. Dumps, `.hex` `@` lines and spec keys use addresses |
 
 A memory such as `RAM` is the same chip with a larger `Depth`: see `NewRAM` in `src/lib/core/memory.go`.

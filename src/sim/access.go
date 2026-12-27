@@ -267,11 +267,11 @@ var errNoCell = errors.New("not a memory cell")
 
 // Cell finds the memory cell that name gives: the path of a one-cell memory,
 // such as top.pcReg, or PATH.LABEL[KEY], such as top.rf.r[$t0] or
-// top.dmem.w[4]. KEY is a cell name or a number read as an address.
+// top.dmem.w[0x10010004]. KEY is a cell name or a number read as an address.
 func (s *Sim) Cell(name string) (Watch, error) {
 	if m, ok := s.Memory(name); ok {
 		if l := m.Layout(); l.Depth != 1 {
-			return Watch{}, invalid("'%s' has %d cells: name one, as in %s[0]", name, l.Depth, l.CellPrefix(name))
+			return Watch{}, invalid("'%s' has %d cells: name one, as in %s[%s]", name, l.Depth, l.CellPrefix(name), l.FormatAddr(l.Base))
 		}
 		return cellAt(name, m, 0, ""), nil
 	}
