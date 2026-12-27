@@ -460,7 +460,7 @@ func TestHardwiredCell(t *testing.T) {
 		}
 	}
 	for _, tt := range []struct{ entry, want string }{
-		{`"init": { "rf": { "0": 5 } }`, "init 'rf': 'rf.r[0]' is hardwired to 0, so it cannot be set to 5"},
+		{`"init": { "rf": { "0": 5 } }`, "init 'rf': 'top.rf.r[0]' is hardwired to 0, so it cannot be set to 5"},
 		{`"init": { "rf": { "0": 0, "1": 7 } }`, ""},
 		{`"load": { "rf": "bad.hex" }`, "the cell at address 0 is hardwired to 0"},
 	} {
@@ -930,6 +930,10 @@ func TestDriveAndPeriod(t *testing.T) {
 	if !strings.Contains(out, `"period": "1us"`) || !strings.Contains(out, `"time": "3us"`) {
 		t.Errorf("--json:\n%s", out)
 	}
+	// --until takes a cell as well as a signal.
+	if code, _, errOut := mhdl("run", a, "--top", "Counter", "--set", "en=1", "--until", "r==5"); code != 0 || !strings.Contains(errOut, "after 6 cycles") {
+		t.Errorf("--until with a cell: exit %d %s", code, errOut)
+	}
 	// Watching the clock: a warning without a trace, and no column.
 	code, out, errOut = mhdl("run", a, "--top", "Counter", "--cycles", "1", "--watch", "clk,r.clk")
 	if code != 0 || strings.Contains(out, "clk") || strings.Count(errOut, "warning[W002]: --watch '") != 2 || !strings.Contains(errOut, "is the clock, which has no value during a cycle") {
@@ -952,7 +956,8 @@ func TestDriveAndPeriod(t *testing.T) {
 		{[]string{"--drive", "en=0:1,1:0", "--cycles", "0"}, "--drive en: '1' is cycle 1, but a run of 0 cycles only settles the logic once (--cycles)"},
 		{[]string{"--drive", "en"}, "--drive: needs NAME=TIME:VALUE"},
 		{[]string{"--period", "10"}, "--period: '10' has no unit: write it as 10ns"},
-		{[]string{"--until", "nope==1"}, "--until: 'nope' is not a signal of Counter<4>"},
+		{[]string{"--until", "nope==1"}, "--until: 'nope' is neither a signal nor a memory cell of Counter<4>"},
+		{[]string{"--set", "en=1", "--set", "top.en=0"}, "--set top.en=0: 'top.en' is given twice, also as 'en'"},
 		{[]string{"--set", "r.we=1"}, "--set r.we=1: 'r.we' is neither an input of the top chip nor a memory cell"},
 		{[]string{"--set", "inc.cout=1"}, "--set inc.cout=1: 'inc.cout' is neither an input of the top chip nor a memory cell"},
 	} {

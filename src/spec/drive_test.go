@@ -69,12 +69,12 @@ func TestDrive(t *testing.T) {
 			"drive 'en': '50ns' is cycle 5, but the run stops at its ceiling of 5 cycles (\"maxCycles\")"},
 		{`{ "kind": "run", "drive": { "clk": { "0": 1 } } }`, "drive 'clk': 'clk' is the clock of Counter: the tool drives it, and \"period\" sets the length of a cycle"},
 		{`{ "kind": "run", "drive": { "en": { "0": 0 }, "top.en": { "0": 1 } } }`, "drive 'top.en': 'en' is driven twice: give all its changes together"},
-		{`{ "kind": "chip", "vectors": [ { "set": { "en": 0, "top.en": 1 } } ] }`, "vector 1 sets 'en' twice, as 'en' and 'top.en'"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "en": 0, "top.en": 1 } } ] }`, "vector 1: 'top.en' is given twice, also as 'en'"},
 		{`{ "kind": "run", "drive": { "en": {} } }`, "drive 'en' has no changes"},
 		{`{ "kind": "run", "drive": { "en": 1 } }`, "give an object of times and values"},
 		{`{ "kind": "run", "expect": { "signals": { "clk": 1 } } }`, "\"final state\": 'clk' is the clock, which has no value during a cycle"},
 		{`{ "kind": "chip", "vectors": [ { "set": { "clk": 1 } } ] }`, "vector 1: 'clk' is the clock of Counter: \"tick\" advances it"},
-		{`{ "kind": "chip", "vectors": [ { "name": "start", "expect": { "nope": 1 } } ] }`, "vector \"start\": 'nope' is not a signal of Counter"},
+		{`{ "kind": "chip", "vectors": [ { "name": "start", "expect": { "nope": 1 } } ] }`, "vector \"start\": 'nope' is neither a signal nor a memory cell of Counter"},
 	} {
 		_, err := runSpec(t, tt.json, "Counter")
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -95,5 +95,35 @@ func TestDrive(t *testing.T) {
 	f := &File{}
 	if f.Period() != wave.DefaultPeriod {
 		t.Errorf("default period %v", f.Period())
+	}
+}
+
+// A vector sets and expects cells of memories, one by its path or many in
+// an object, and so does a run test's expect.signals.
+func TestCells(t *testing.T) {
+	r, err := runSpec(t, `{ "kind": "chip", "vectors": [
+		{ "set": { "r": 9 }, "expect": { "count": 9, "r": 9, "top.r": 9 } },
+		{ "set": { "en": 1, "r": { "0": 14 } }, "expect": { "r": { "0": 14 }, "r.q": 14 }, "tick": 1 },
+		{ "expect": { "count": 15, "r": 15 }, "tick": 1 },
+		{ "expect": { "r": 1 } } ] }`, "Counter")
+	if err != nil || r.Passed != 3 || r.Failed != 1 || r.Results[3].Actual["r"] != "0x0" {
+		t.Errorf("cells in vectors: %+v %v", r, err)
+	}
+	r, err = runSpec(t, `{ "kind": "run", "drive": { "en": { "0": 1, "3": 0 } }, "expect": { "signals": { "r": 3 }, "state": { "r": 3 } } }`, "Counter")
+	if err != nil || !r.OK {
+		t.Errorf("a cell in signals: %+v %v", r, err)
+	}
+	for _, tt := range []struct{ json, want string }{
+		{`{ "kind": "chip", "vectors": [ { "set": { "en": { "0": 1 } } } ] }`, "vector 1: 'en': 'en' is not a memory of Counter"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "r": 16 } } ] }`, "vector 1: 16 does not fit in 'r', a cell of 4 bits"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "r": { "$t0": 1 } } } ] }`, "vector 1: 'r': no cell is named '$t0'"},
+		{`{ "kind": "chip", "vectors": [ { "set": { "r": { "0": 1 }, "top.r": 1 } } ] }`, "vector 1: 'top.r' is given twice"},
+		{`{ "kind": "chip", "vectors": [ { "expect": { "inc.cout": 0 } } ] }`, "vector 1: 'inc.cout' is connected to _, so it has no value"},
+		{`{ "kind": "chip", "init": { "en": 1 } }`, "init 'en': 'en' is not a memory of Counter"},
+		{`{ "kind": "chip", "init": { "r": 1, "top.r": 2 } }`, "init 'top.r': 'top.r' is given twice"},
+	} {
+		if _, err := runSpec(t, tt.json, "Counter"); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s:\n got  %v\n want %s", tt.json, err, tt.want)
+		}
 	}
 }

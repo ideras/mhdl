@@ -97,7 +97,7 @@ Flags for run:
                     (can repeat)
   --period TIME     the length of a cycle (default 10ns), such as 500ps: the
                     time of traces, waveforms and the report
-  --until PATH==V   stop at the first cycle where the signal PATH is V
+  --until PATH==V   stop at the first cycle where the signal or cell PATH is V
   --no-halt-on-loop keep running when a cycle changes no state
   --table           print every cycle, not only the last one
   --timeout D       the wall-clock limit (default 10s)
@@ -827,12 +827,13 @@ func (s *session) simulate() int {
 			return s.usageError("%v", err)
 		}
 	}
+	sets := sm.Settings()
 	for _, kv := range s.opts.sets {
-		if err := setValue(sm, kv); err != nil {
+		if err := setValue(sets, kv); err != nil {
 			return s.usageError("--set %s: %v", kv, err)
 		}
 	}
-	inputs, err := s.driven(sm)
+	inputs, err := s.driven(sm, sets)
 	if err != nil {
 		return s.usageError("%v", err)
 	}
@@ -987,7 +988,7 @@ func (s *session) simulate() int {
 const clockAdvice = ": the tool drives it, one rising edge per cycle, and --period sets the length of a cycle"
 
 // setValue applies one --set NAME=VALUE.
-func setValue(sm *sim.Sim, kv string) error {
+func setValue(sets *sim.Settings, kv string) error {
 	name, val, ok := strings.Cut(kv, "=")
 	if !ok {
 		return fmt.Errorf("needs NAME=VALUE")
@@ -996,26 +997,19 @@ func setValue(sm *sim.Sim, kv string) error {
 	if err != nil {
 		return err
 	}
-	return sim.Advise(sm.SetPath(name, v), map[sim.Reason]string{sim.IsClock: clockAdvice})
+	return sim.Advise(sets.Path(name, v), map[sim.Reason]string{sim.IsClock: clockAdvice})
 }
 
 // driven reads --drive: a waveform for each input it names. An input that
 // --set also gives is an error.
-func (s *session) driven(sm *sim.Sim) ([]sim.Input, error) {
-	setBy := map[string]bool{}
-	for _, kv := range s.opts.sets {
-		name, _, _ := strings.Cut(kv, "=")
-		if in, err := sm.TopInput(name); err == nil {
-			setBy[in.Path] = true
-		}
-	}
+func (s *session) driven(sm *sim.Sim, sets *sim.Settings) ([]sim.Input, error) {
 	var inputs []sim.Input
 	for _, flag := range s.opts.drives {
 		name, points, err := wave.ParseFlag(flag)
 		if err != nil {
 			return nil, fmt.Errorf("--drive: %v", err)
 		}
-		if in, err := sm.TopInput(name); err == nil && setBy[in.Path] {
+		if sets.GivesInput(name) {
 			return nil, fmt.Errorf("--drive %s: --set also gives '%s'; a --set is a waveform with one value, so keep one of them", name, name)
 		}
 		inputs, err = sm.Drive(inputs, name, points, s.opts.period, s.opts.cycles)

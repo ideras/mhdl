@@ -11,12 +11,12 @@ import (
 )
 
 // This file is how a test, a flag or anything else outside the circuit
-// reaches a simulation: it sets a value (SetPath, SetCell), drives an input
-// with a waveform (Drive) or compares a value (Expect, ExpectCell), each by
-// path. The rules are here, once: what a path may name, that the tool
-// drives the clock, that a value fits, that a hardwired cell keeps its
-// value. A caller parses its own syntax, and adds to an error what it was
-// reading and its own advice.
+// reaches a simulation: it sets values (Settings), drives an input with a
+// waveform (Drive) or compares a value (Expect, ExpectCell), each by path.
+// The rules are here, once: what a path may name, that the tool drives the
+// clock, that a value fits, that a hardwired cell keeps its value, that a
+// place gets one value. A caller parses its own syntax, and adds to an
+// error what it was reading and its own advice.
 //
 // One name may be both a signal and a memory: top.value, for a reg, is its
 // signal and the one-cell memory that holds it. Comparing reads the signal;
@@ -54,9 +54,9 @@ func invalid(format string, args ...any) error {
 	return &AccessError{Msg: fmt.Sprintf(format, args...)}
 }
 
-// TopInput returns the input of the top chip that path names, by the
+// topInput returns the input of the top chip that path names, by the
 // input's own name: a pin that an input feeds is not the input.
-func (s *Sim) TopInput(path string) (Watch, error) {
+func (s *Sim) topInput(path string) (Watch, error) {
 	if op, ok := s.nl.Lookup(path); ok && s.IsClock(Watch{Op: op}) {
 		return Watch{}, &AccessError{IsClock, fmt.Sprintf("'%s' is the clock of %s", path, s.nl.Top)}
 	}
@@ -69,49 +69,94 @@ func (s *Sim) TopInput(path string) (Watch, error) {
 	return Watch{}, invalid("'%s' is not an input of %s", path, s.nl.Top)
 }
 
-// SetPath sets the top input or the memory cell that path names. It is not
-// a circuit write: --changes does not show it. An input holds the value
-// until it is set again; the circuit may write the cell at the next edge.
-func (s *Sim) SetPath(path string, v uint64) error {
-	in, err := s.TopInput(path)
-	if err == nil {
-		if err := fits(path, in, v); err != nil {
+// Settings is one list of values from outside, such as the --set flags of a
+// command or the "set" of a vector. Each value applies at once, but no
+// place takes two values in one list, whatever names the list gives it.
+//
+// A setting is not a circuit write: --changes does not show it. An input
+// holds the value until it is set again; the circuit may write a cell at
+// the next edge.
+type Settings struct {
+	sim   *Sim
+	given map[place]string // the name that gave each place its value
+}
+
+// place is a top input, by its path, or a cell of a memory.
+type place struct {
+	path string
+	cell int // -1 for an input
+}
+
+func placeOf(w Watch) place {
+	if w.Mem == nil {
+		return place{w.Path, -1}
+	}
+	return place{w.MemAt, w.Cell}
+}
+
+// Settings starts a list of values.
+func (s *Sim) Settings() *Settings {
+	return &Settings{sim: s, given: map[place]string{}}
+}
+
+// Path sets the top input or the memory cell that path names.
+func (l *Settings) Path(path string, v uint64) error {
+	w, err := l.sim.topInput(path)
+	if err != nil {
+		if err.(*AccessError).Reason == IsClock {
 			return err
 		}
-		s.Set(in.Op, v)
-		return nil
+		w, err = l.sim.Cell(path)
+		if err == errNoCell {
+			return invalid("'%s' is neither an input of the top chip nor a memory cell", path)
+		}
 	}
-	if err.(*AccessError).Reason == IsClock {
-		return err
-	}
-	m, i, err := s.Cell(path)
 	if err != nil {
 		return err
 	}
-	return setCell(path, m, i, v)
+	return l.set(path, w, v)
 }
 
-// SetCell sets one cell of the memory at path. key is a cell name or a
-// number read as an address.
-func (s *Sim) SetCell(path, key string, v uint64) error {
-	m, i, err := s.cellOf(path, key)
+// Cell sets one cell of the memory at path. key is a cell name or a number
+// read as an address.
+func (l *Settings) Cell(path, key string, v uint64) error {
+	w, err := l.sim.cellOf(path, key)
 	if err != nil {
 		return err
 	}
-	return setCell(cellPath(path, key, m), m, i, v)
+	return l.set(w.Path, w, v)
 }
 
-func setCell(name string, m builtin.Memory, i int, v uint64) error {
-	lm, err := loadable(name, m)
-	if err != nil {
+// GivesInput reports whether the list gives a value to the top input that
+// path names.
+func (l *Settings) GivesInput(path string) bool {
+	in, err := l.sim.topInput(path)
+	return err == nil && l.given[placeOf(in)] != ""
+}
+
+func (l *Settings) set(name string, w Watch, v uint64) error {
+	switch prev := l.given[placeOf(w)]; prev {
+	case "":
+	case name:
+		return invalid("'%s' is given twice", name)
+	default:
+		return invalid("'%s' is given twice, also as '%s'", name, prev)
+	}
+	if err := fits(name, w, v); err != nil {
 		return err
 	}
-	if err := fits(name, Watch{Width: m.Layout().Width, Mem: m}, v); err != nil {
-		return err
+	if w.Mem == nil {
+		l.sim.Set(w.Op, v)
+	} else {
+		lm, err := loadable(name, w.Mem)
+		if err != nil {
+			return err
+		}
+		if !builtin.Put(lm, w.Cell, v) {
+			return invalid("'%s' is hardwired to %d, so it cannot be set to %d", name, w.Mem.Peek(w.Cell), v)
+		}
 	}
-	if !builtin.Put(lm, i, v) {
-		return invalid("'%s' is hardwired to %d, so it cannot be set to %d", name, m.Peek(i), v)
-	}
+	l.given[placeOf(w)] = name
 	return nil
 }
 
@@ -135,7 +180,7 @@ func loadable(name string, m builtin.Memory) (builtin.Loadable, error) {
 // Drive adds to inputs the waveform of the top input that path names, for a
 // run of at most cycles cycles.
 func (s *Sim) Drive(inputs []Input, path string, points []wave.Point, period wave.Time, cycles int) ([]Input, error) {
-	in, err := s.TopInput(path)
+	in, err := s.topInput(path)
 	if err != nil {
 		return nil, err
 	}
@@ -174,55 +219,93 @@ func (e Expectation) Texts() (want, got string) {
 	return Format(e.Want, e.Watch.Width), Format(e.sim.Value(e.Watch), e.Watch.Width)
 }
 
-// Expect prepares the comparison of the signal, or the pin of a built-in,
-// that path names.
+// Expect prepares the comparison of the signal, the pin of a built-in or
+// the memory cell that path names.
 func (s *Sim) Expect(path string, want uint64) (Expectation, error) {
-	op, ok := s.nl.Lookup(path)
-	if !ok {
-		return Expectation{}, invalid("'%s' is not a signal of %s", path, s.nl.Top)
+	var w Watch
+	if op, ok := s.nl.Lookup(path); ok {
+		w = Watch{Path: elab.FullPath(path), Width: op.Width, Op: op}
+		if s.IsClock(w) {
+			return Expectation{}, &AccessError{IsClock, fmt.Sprintf("'%s' is the clock, which has no value during a cycle", path)}
+		}
+		if s.discarded(path) {
+			return Expectation{}, invalid("'%s' is connected to _, so it has no value", path)
+		}
+	} else {
+		var err error
+		w, err = s.Cell(path)
+		if err == errNoCell {
+			return Expectation{}, invalid("'%s' is neither a signal nor a memory cell of %s", path, s.nl.Top)
+		}
+		if err != nil {
+			return Expectation{}, err
+		}
 	}
-	w := Watch{Path: elab.FullPath(path), Width: op.Width, Op: op}
-	if s.IsClock(w) {
-		return Expectation{}, &AccessError{IsClock, fmt.Sprintf("'%s' is the clock, which has no value during a cycle", path)}
-	}
-	if err := fits(path, w, want); err != nil {
-		return Expectation{}, err
-	}
-	return Expectation{w, want, s}, nil
+	return s.expect(path, w, want)
 }
 
 // ExpectCell prepares the comparison of one cell of the memory at path. key
 // is a cell name or a number read as an address.
 func (s *Sim) ExpectCell(path, key string, want uint64) (Expectation, error) {
-	m, i, err := s.cellOf(path, key)
+	w, err := s.cellOf(path, key)
 	if err != nil {
 		return Expectation{}, err
 	}
-	full := elab.FullPath(path)
-	w := Watch{Path: cellPath(full, key, m), Width: m.Layout().Width, Mem: m, MemAt: full, Cell: i}
-	if err := fits(path, w, want); err != nil {
+	return s.expect(w.Path, w, want)
+}
+
+func (s *Sim) expect(name string, w Watch, want uint64) (Expectation, error) {
+	if err := fits(name, w, want); err != nil {
 		return Expectation{}, err
 	}
 	return Expectation{w, want, s}, nil
 }
 
-func (s *Sim) cellOf(path, key string) (builtin.Memory, int, error) {
-	m, err := s.FindMemory(path)
-	if err != nil {
-		return nil, 0, err
+// errNoCell is the error of Cell for a name that is no memory cell. The
+// caller says what else the name could have been.
+var errNoCell = errors.New("not a memory cell")
+
+// Cell finds the memory cell that name gives: the path of a one-cell memory,
+// such as top.pcReg, or PATH.LABEL[KEY], such as top.rf.r[$t0] or
+// top.dmem.w[4]. KEY is a cell name or a number read as an address.
+func (s *Sim) Cell(name string) (Watch, error) {
+	if m, ok := s.Memory(name); ok {
+		if l := m.Layout(); l.Depth != 1 {
+			return Watch{}, invalid("'%s' has %d cells: name one, as in %s[0]", name, l.Depth, l.CellPrefix(name))
+		}
+		return cellAt(name, m, 0, ""), nil
 	}
-	i, err := m.Layout().Lookup(key)
-	return m, i, err
+	if at, _, key, ok := s.cellParts(name); ok {
+		w, err := s.cellOf(at, key)
+		if err != nil {
+			return Watch{}, invalid("'%s': %v", name, err)
+		}
+		return w, nil
+	}
+	return Watch{}, errNoCell
 }
 
-// cellPath is the path of a cell as the outside wrote it: top.rf.r[$t0], or
-// the path of the memory when it has one cell.
-func cellPath(path, key string, m builtin.Memory) string {
-	l := m.Layout()
-	if l.Depth == 1 {
-		return path
+// cellOf returns the cell that key names in the memory at path.
+func (s *Sim) cellOf(path, key string) (Watch, error) {
+	m, err := s.FindMemory(path)
+	if err != nil {
+		return Watch{}, err
 	}
-	return l.CellPrefix(path) + "[" + key + "]"
+	i, err := m.Layout().Lookup(key)
+	if err != nil {
+		return Watch{}, err
+	}
+	return cellAt(path, m, i, key), nil
+}
+
+// cellAt returns cell i of the memory m at path, with key as its name.
+func cellAt(path string, m builtin.Memory, i int, key string) Watch {
+	l, at := m.Layout(), elab.FullPath(path)
+	w := Watch{Path: at, Width: l.Width, Mem: m, MemAt: at, Cell: i}
+	if l.Depth != 1 {
+		w.Path = l.CellPrefix(at) + "[" + key + "]"
+	}
+	return w
 }
 
 func fits(name string, w Watch, v uint64) error {
@@ -230,7 +313,7 @@ func fits(name string, w Watch, v uint64) error {
 	case builtin.Fits(v, w.Width):
 		return nil
 	case w.Mem != nil:
-		return invalid("%d does not fit in a cell of %s", v, diag.Count(w.Width, "bit"))
+		return invalid("%d does not fit in '%s', a cell of %s", v, name, diag.Count(w.Width, "bit"))
 	}
 	return invalid("%d does not fit in '%s', which has %s", v, name, diag.Count(w.Width, "bit"))
 }

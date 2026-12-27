@@ -128,7 +128,7 @@ shows 4 "'clk' is the clock"         -- run $C/counter/counter.hdl --top Counter
 
 echo "== mips"
 for spec in control/control control/alucontrol alu/alu regfile/regfile regfile/toy regfile/mipsregs \
-            cpu/sum cpu/aluops cpu/arraysum cpu/behavioral_sum cpu/behavioral_aluops cpu/behavioral_arraysum; do
+            cpu/sum cpu/steps cpu/aluops cpu/arraysum cpu/behavioral_sum cpu/behavioral_aluops cpu/behavioral_arraysum; do
     expect 0  -- test --spec $M/$spec.json
 done
 # a register file with names of its own, and a preset, from the design

@@ -42,7 +42,7 @@ func TestSet(t *testing.T) {
 		{"rf.we", 1, "'rf.we' is neither an input of the top chip nor a memory cell"}, // the pin that en feeds
 		{"count", 1, "'count' is neither an input of the top chip nor a memory cell"},
 		{"value", 5, ""}, // the cell of the register
-		{"value", 16, "16 does not fit in a cell of 4 bits"},
+		{"value", 16, "16 does not fit in 'value', a cell of 4 bits"},
 		{"rf.r[$at]", 7, ""},
 		{"top.rf.r[2]", 8, ""},
 		{"rf.r[0]", 0, ""},
@@ -50,25 +50,25 @@ func TestSet(t *testing.T) {
 		{"rf.r[32]", 1, "outside the memory"},
 		{"rf", 1, "'rf' has 32 cells: name one, as in rf.r[0]"},
 	} {
-		err := s.SetPath(tt.path, tt.v)
+		err := s.Settings().Path(tt.path, tt.v)
 		if (tt.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("SetPath(%s, %d): %v; want %q", tt.path, tt.v, err, tt.want)
+			t.Errorf("Path(%s, %d): %v; want %q", tt.path, tt.v, err, tt.want)
 		}
 		if isClock := strings.Contains(tt.want, "is the clock"); isClock != (reasonOf(err) == IsClock) {
-			t.Errorf("SetPath(%s): reason %v", tt.path, reasonOf(err))
+			t.Errorf("Path(%s): reason %v", tt.path, reasonOf(err))
 		}
 	}
 	s.Settle()
 	for path, want := range map[string]uint64{"en": 1, "a": 31, "value": 5} {
 		if e, err := s.Expect(path, want); err != nil || !e.Holds() {
-			t.Errorf("%s is not %d after SetPath: %v", path, want, err)
+			t.Errorf("%s is not %d after it is set: %v", path, want, err)
 		}
 	}
 
-	if err := s.SetCell("rf", "3", 9); err != nil {
+	if err := s.Settings().Cell("rf", "3", 9); err != nil {
 		t.Error(err)
 	}
-	if err := s.SetCell("value", "0", 2); err != nil {
+	if err := s.Settings().Cell("value", "0", 2); err != nil {
 		t.Error(err)
 	}
 	for _, tt := range []struct {
@@ -78,20 +78,56 @@ func TestSet(t *testing.T) {
 	}{
 		{"nope", "0", 1, "'nope' is not a memory of Top (its memories: "},
 		{"rf", "$sp", 1, "$sp"},
-		{"rf", "1", 1 << 32, "4294967296 does not fit in a cell of 32 bits"},
-		{"rf", "$zero", 5, "'rf.r[$zero]' is hardwired to 0, so it cannot be set to 5"},
+		{"rf", "1", 1 << 32, "4294967296 does not fit in 'top.rf.r[1]', a cell of 32 bits"},
+		{"rf", "$zero", 5, "'top.rf.r[$zero]' is hardwired to 0, so it cannot be set to 5"},
 	} {
-		if err := s.SetCell(tt.mem, tt.key, tt.v); err == nil || !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("SetCell(%s, %s, %d): %v; want %q", tt.mem, tt.key, tt.v, err, tt.want)
+		if err := s.Settings().Cell(tt.mem, tt.key, tt.v); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("Cell(%s, %s, %d): %v; want %q", tt.mem, tt.key, tt.v, err, tt.want)
 		}
+	}
+}
+
+// A place takes one value in a list, whatever names the list gives it; a
+// second list may give it another.
+func TestGivenTwice(t *testing.T) {
+	s := build(t, outside, "Top")
+	l := s.Settings()
+	for _, err := range []error{l.Path("en", 1), l.Path("rf.r[1]", 7), l.Path("value", 3), l.Path("rf.r[2]", 7)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{l.Path("en", 0), "'en' is given twice"},
+		{l.Path("top.en", 1), "'top.en' is given twice, also as 'en'"},
+		{l.Path("rf.r[$at]", 8), "'rf.r[$at]' is given twice, also as 'rf.r[1]'"},
+		{l.Cell("rf", "0x2", 8), "'top.rf.r[0x2]' is given twice, also as 'rf.r[2]'"},
+		{l.Cell("value", "0", 4), "'top.value' is given twice, also as 'value'"},
+	} {
+		if tt.err == nil || tt.err.Error() != tt.want {
+			t.Errorf("%v; want %q", tt.err, tt.want)
+		}
+	}
+	if e, err := s.Expect("rf.r[1]", 7); err != nil || !e.Holds() {
+		t.Errorf("a rejected value was set: %v", err)
+	}
+	if !l.GivesInput("top.en") || l.GivesInput("a") || l.GivesInput("value") {
+		t.Error("GivesInput")
+	}
+	if err := s.Settings().Path("en", 0); err != nil {
+		t.Errorf("another list: %v", err)
 	}
 }
 
 func TestExpect(t *testing.T) {
 	s := build(t, outside, "Top")
-	s.SetPath("en", 1)
-	s.SetPath("value", 5)
-	s.SetPath("rf.r[$at]", 7)
+	l := s.Settings()
+	l.Path("en", 1)
+	l.Path("value", 5)
+	l.Path("rf.r[$at]", 7)
 	s.Settle()
 	e, err := s.Expect("count", 6)
 	if want, got := e.Texts(); err != nil || e.Holds() || want != "0x6" || got != "0x5" {
@@ -114,7 +150,10 @@ func TestExpect(t *testing.T) {
 		v    uint64
 		want string
 	}{
-		{"nope", 1, "'nope' is not a signal of Top"},
+		{"nope", 1, "'nope' is neither a signal nor a memory cell of Top"},
+		{"rf", 1, "'rf' has 32 cells: name one, as in rf.r[0]"},
+		{"rf.r[40]", 1, "'rf.r[40]': address 40 is outside the memory (0 to 31)"},
+		{"top.rf.rd2", 0, "'top.rf.rd2' is connected to _, so it has no value"},
 		{"clk", 1, "'clk' is the clock, which has no value during a cycle"},
 		{"count", 16, "16 does not fit in 'count', which has 4 bits"},
 	} {
@@ -122,7 +161,12 @@ func TestExpect(t *testing.T) {
 			t.Errorf("Expect(%s, %d): %v; want %q", tt.path, tt.v, err, tt.want)
 		}
 	}
-	if _, err := s.ExpectCell("rf", "1", 1<<32); err == nil || err.Error() != "4294967296 does not fit in a cell of 32 bits" {
+	for _, path := range []string{"rf.r[$at]", "top.rf.r[1]"} {
+		if e, err := s.Expect(path, 7); err != nil || !e.Holds() {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if _, err := s.ExpectCell("rf", "1", 1<<32); err == nil || err.Error() != "4294967296 does not fit in 'top.rf.r[1]', a cell of 32 bits" {
 		t.Errorf("ExpectCell: %v", err)
 	}
 }

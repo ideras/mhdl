@@ -59,8 +59,8 @@ func TestMemApplied(t *testing.T) {
 	if m, _ := s.Memory("top.v.table"); m.Peek(1) != 0x11 {
 		t.Errorf("v.table[1] = %#x: the init of u.table reached v", m.Peek(1))
 	}
-	if _, i, err := s.Cell("top.u.table.w[last]"); err != nil || i != 15 {
-		t.Errorf("top.u.table.w[last]: %d %v", i, err)
+	if w, err := s.Cell("top.u.table.w[last]"); err != nil || w.Cell != 15 {
+		t.Errorf("top.u.table.w[last]: %d %v", w.Cell, err)
 	}
 	set(t, s, "a", 1)
 	s.Settle()
@@ -170,9 +170,9 @@ func TestMemArrays(t *testing.T) {
 		init u.r { "a": 7, "sp": 0xEE }
 	} }`
 	s := build(t, src, "A")
-	m, i, err := s.Cell("top.u.r[sp]")
-	if err != nil || i != 3 || m.Peek(3) != 0xEE || m.Peek(1) != 7 {
-		t.Fatalf("top.u.r[sp]: %d %v", i, err)
+	w, err := s.Cell("top.u.r[sp]")
+	if err != nil || w.Cell != 3 || w.Mem.Peek(3) != 0xEE || w.Mem.Peek(1) != 7 {
+		t.Fatalf("top.u.r[sp]: %d %v", w.Cell, err)
 	}
 	set(t, s, "ra", 1)
 	s.Settle()

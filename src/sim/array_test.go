@@ -57,10 +57,10 @@ func TestArrays(t *testing.T) {
 	if err != nil || m.Layout().Depth != 4 || m.Peek(2) != mem[2] {
 		t.Fatalf("top.m: %v", err)
 	}
-	if _, i, err := s.Cell("top.m[2]"); err != nil || i != 2 {
-		t.Errorf("top.m[2]: %d %v", i, err)
+	if w, err := s.Cell("top.m[2]"); err != nil || w.Cell != 2 || w.MemAt != "top.m" {
+		t.Errorf("top.m[2]: %+v %v", w, err)
 	}
-	if _, _, err := s.Cell("top.m"); err == nil || !strings.Contains(err.Error(), "as in top.m[0]") {
+	if _, err := s.Cell("top.m"); err == nil || !strings.Contains(err.Error(), "as in top.m[0]") {
 		t.Errorf("top.m as a cell: %v", err)
 	}
 	// Watching a wire array is watching its elements; a pattern of cells
