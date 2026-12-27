@@ -54,3 +54,26 @@ func TestRegisters(t *testing.T) {
 		t.Errorf("top.r as a memory: %v %v", m, ok)
 	}
 }
+
+// Two arms that load different selects on one signal stay two values, though
+// messages write both as "select b { … }".
+func TestRegisterArmsWithEqualText(t *testing.T) {
+	s := build(t, `chip H { in clock clk; in a[2], b, x[4], y[4]; out q[4]; reg r[4]; impl {
+		on rising clk {
+			r <- select a { 0: select b { 0: x, 1: y }, 1: select b { 0: y, 1: x }, _: r };
+		}
+		q <- r;
+	} }`, "H")
+	set(t, s, "x", 3)
+	set(t, s, "y", 9)
+	for _, tt := range []struct{ a, b, want uint64 }{{0, 0, 3}, {1, 0, 9}, {2, 0, 9}, {1, 1, 3}, {0, 1, 9}} {
+		set(t, s, "a", tt.a)
+		set(t, s, "b", tt.b)
+		s.Settle()
+		s.Edge()
+		s.Settle()
+		if got := get(t, s, "q"); got != tt.want {
+			t.Errorf("a = %d, b = %d: r takes %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
