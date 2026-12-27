@@ -2,6 +2,7 @@ package elab
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ideras/mhdl/ast"
 	"github.com/ideras/mhdl/builtin"
@@ -258,7 +259,7 @@ func (c *ctx) holds(v rValue, isHold func(rValue) bool) (data *rValue, en rValue
 			continue
 		}
 		kept = append(kept, rArm{labels: append([]rLabel{}, arm.labels...), value: *arms[i].data})
-		texts[arms[i].data.text] = true
+		texts[arms[i].data.fullText()] = true
 		for _, lb := range arm.labels {
 			if lb.any {
 				anyArm = true
@@ -283,4 +284,21 @@ func (c *ctx) holds(v rValue, isHold func(rValue) bool) (data *rValue, en rValue
 		sel.parts = append(sel.parts, arm.value)
 	}
 	return &sel, en, true
+}
+
+// fullText is the text of a value with the arms of a select, which its text
+// leaves out, so that two values with one full text are the same value.
+func (v rValue) fullText() string {
+	if v.kind != vSelect {
+		return v.text
+	}
+	var b strings.Builder
+	b.WriteString("select " + v.parts[0].fullText() + " {")
+	for _, arm := range v.sel.arms {
+		for _, lb := range arm.labels {
+			b.WriteString(" " + lb.text)
+		}
+		b.WriteString(": " + arm.value.fullText() + ";")
+	}
+	return b.String() + " }"
 }
